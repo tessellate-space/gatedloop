@@ -1,0 +1,1 @@
+Adds eval case directories (prompts and graders), which are test data graded only by a model run; no offline test observes them.
