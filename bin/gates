@@ -8666,6 +8666,31 @@ def _plan_require_change(root: Path, change: str) -> None:
         sys.exit(1)
 
 
+def _ref_tree(root: Path, commit: str) -> str:
+    return _git(root, "rev-parse", f"{commit}^{{tree}}").stdout.strip()
+
+
+def _plan_bind_tree(root: Path, change: str, tree: str) -> None:
+    """Write `x-gatedloop-preflight-tree: <tree>` into the change's
+    `.openspec.yaml`: replace the line where it is, else append it, keeping
+    every other line. Without the file the snapshot stays unbound (D1)."""
+    path = root / "openspec" / "changes" / change / ".openspec.yaml"
+    if not path.is_file():
+        print(f"gatedloop: {path.relative_to(root).as_posix()} is absent — the approval will "
+              "bind no snapshot.")
+        return
+    text = path.read_text()
+    line = f"{PREFLIGHT_TREE_KEY}: {tree}"
+    if _PREFLIGHT_TREE_RE.search(text):
+        new = _PREFLIGHT_TREE_RE.sub(lambda _m: line, text, count=1)
+    else:
+        new = text + ("" if not text or text.endswith("\n") else "\n") + line + "\n"
+    if new != text:
+        path.write_text(new)
+    print(f"gatedloop: bound the snapshot's tree {tree[:12]} in "
+          f"{path.relative_to(root).as_posix()} — commit it with the plan.")
+
+
 def _plan_save(m: dict, root: Path, args) -> int:
     change = args.change
     _plan_require_change(root, change)
@@ -8686,7 +8711,7 @@ def _plan_save(m: dict, root: Path, args) -> int:
     loop, rnd = _plan_loop_position(_read_ledger_rows(root, change))
     msg = (f"gatedloop preflight snapshot: {change}\n\n"
            f"loop {loop}, round {rnd}\n"
-           f"plan_sha: {_approval_sha_worktree(root, change)}\n"
+           f"plan_sha: {_approval_sha_worktree(root, change, preflight=False)}\n"
            f"tasks_sha: {_plan_tasks_sha(root, change)}\n")
     cmd = ["git", "commit-tree", tree, "-F", "-"]
     if old:
@@ -8704,6 +8729,7 @@ def _plan_save(m: dict, root: Path, args) -> int:
     print(f"gatedloop: saved the preflight store ({len(files)} file(s)) to "
           f"{_preflight_branch(change)} at {tip} (loop {loop}, round {rnd}"
           f"{', parent ' + old[:12] if old else ', first snapshot'}).")
+    _plan_bind_tree(root, change, _ref_tree(root, tip))
     print(f"Push it with the plan branch:  git push origin {_preflight_branch(change)}")
     return 0
 
@@ -9092,7 +9118,7 @@ PLAN_CLASSIFIER_FILE = "classifier.json"
 
 
 def _plan_digests(root: Path, change: str) -> dict:
-    return {"plan_sha": _approval_sha_worktree(root, change),
+    return {"plan_sha": _approval_sha_worktree(root, change, preflight=False),
             "tasks_sha": _plan_tasks_sha(root, change)}
 
 
@@ -11158,7 +11184,31 @@ def _update_with_oracle_tags(h, tasks_text: str | None) -> None:
         h.update(f"{tid} {tag}\n".encode())
 
 
-def _approval_sha_worktree(root: Path, change: str) -> str | None:
+PREFLIGHT_TREE_KEY = "x-gatedloop-preflight-tree"
+_PREFLIGHT_TREE_RE = re.compile(r"^" + re.escape(PREFLIGHT_TREE_KEY) + r"[ \t]*:(.*)$", re.M)
+
+
+def _preflight_tree_value(openspec_yaml: str | None) -> str | None:
+    """The value of `x-gatedloop-preflight-tree` in a change's `.openspec.yaml`
+    text, stripped, or None when the key is absent (approved-tests D1)."""
+    if not openspec_yaml:
+        return None
+    m = _PREFLIGHT_TREE_RE.search(openspec_yaml)
+    if not m:
+        return None
+    return m.group(1).strip() or None
+
+
+def _update_with_preflight_tree(h, openspec_yaml: str | None) -> None:
+    """Bind the preflight snapshot's tree into an approval hash, only when the
+    key is present: a plan without it hashes exactly as before."""
+    value = _preflight_tree_value(openspec_yaml)
+    if value is None:
+        return
+    h.update(b".openspec.yaml#x-gatedloop-preflight-tree\n" + value.encode() + b"\n")
+
+
+def _approval_sha_worktree(root: Path, change: str, preflight: bool = True) -> str | None:
     change_dir = root / "openspec" / "changes" / change
     if not change_dir.exists():
         return None
@@ -11181,6 +11231,9 @@ def _approval_sha_worktree(root: Path, change: str) -> str | None:
         h.update(b"\n")
     tasks_md = change_dir / "tasks.md"
     _update_with_oracle_tags(h, tasks_md.read_text() if tasks_md.is_file() else None)
+    if preflight:
+        oy = change_dir / ".openspec.yaml"
+        _update_with_preflight_tree(h, oy.read_text() if oy.is_file() else None)
     return h.hexdigest()
 
 
@@ -11210,6 +11263,7 @@ def _approval_sha_ref(root: Path, change: str, ref: str) -> str | None:
         h.update(content.stdout.encode())
         h.update(b"\n")
     _update_with_oracle_tags(h, _blob_at(root, ref, f"{prefix}tasks.md"))
+    _update_with_preflight_tree(h, _blob_at(root, ref, f"{prefix}.openspec.yaml"))
     return h.hexdigest()
 
 
@@ -11397,6 +11451,7 @@ class _BatchPlanReader:
             h.update(content.encode())
             h.update(b"\n")
         _update_with_oracle_tags(h, blobs.get(f"{prefix}tasks.md"))
+        _update_with_preflight_tree(h, blobs.get(f"{prefix}.openspec.yaml"))
         return h.hexdigest()
 
 
