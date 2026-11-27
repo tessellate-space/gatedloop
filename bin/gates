@@ -5285,6 +5285,12 @@ LEDGER_ROW_FIELDS = (
     # other row kind. Appended per the union rule.
     "loop", "round", "plan_sha", "tasks_sha", "signals", "floor", "classifier", "override",
     "tier", "checker", "report", "snapshot",
+    # plan-send-backs D2: on `plan-returned` rows only -- `by` is the sender
+    # (PLAN_RETURN_SENDERS), `words` what the sender said, exactly as given,
+    # `ref` free text locating it (a PR or comment URL, or nothing). The
+    # class goes in `cause`, as an intervention's kind does. `None` on every
+    # other row kind. Appended per the union rule; the row version stays 1.
+    "by", "words", "ref",
     # stability-contract D1: the row version, set by `_append_ledger_row`
     # itself on every row (as `session` is), so no caller can omit or forge
     # it. A row without the key was written before the field existed and is
@@ -6115,6 +6121,17 @@ HALT_CAUSES = (
 )
 
 
+# plan-send-backs D3: the two closed sets of a recorded send-back, defined
+# once here and resolved by the writer and by `gates stats --plans`. `checker`
+# is not a sender: a checker's send-back is already a `plan-review` row.
+PLAN_RETURN_EVENT = "plan-returned"
+PLAN_RETURN_SENDERS = ("human", "reviewer")
+PLAN_RETURN_CLASSES = (
+    "scope", "approach", "spec-gap", "decision", "collision", "drift",
+    "safety", "nit", "other",
+)
+
+
 def cmd_review(m: dict, root: Path, args) -> int:
     if args.review_cmd != "record":
         sys.exit(f"gatedloop: unknown review subcommand '{args.review_cmd}'")
@@ -6194,6 +6211,8 @@ def _escalation_refusal(event: str, cause: str | None, accepted: tuple,
 
 
 def _escalation_noun(event: str) -> str:
+    if event == PLAN_RETURN_EVENT:
+        return "class"
     return "cause" if event == HALT_EVENT else "kind"
 
 
@@ -9691,6 +9710,57 @@ def _plan_record(m: dict, root: Path, args) -> int:
     return 0 if checker != "dry-run" else exit_code
 
 
+def _plan_returned_fields(args) -> tuple[str | None, dict | None]:
+    """Validate a send-back's flags (D2, D3) before anything is written:
+    `(refusal, None)` or `(None, fields)`. The class goes in `cause`; the
+    words are kept exactly as given, a file's trailing newlines included."""
+    by = getattr(args, "by", None)
+    if by not in PLAN_RETURN_SENDERS:
+        return (f"gatedloop: refusing to record a {PLAN_RETURN_EVENT} with sender '{by}' — "
+                f"it is not in the closed set. Accepted: {', '.join(PLAN_RETURN_SENDERS)}. "
+                "Nothing was written."), None
+    cls = getattr(args, "cls", None)
+    detail = getattr(args, "detail", None)
+    refusal = _escalation_refusal(PLAN_RETURN_EVENT, cls, PLAN_RETURN_CLASSES, detail, ("other",))
+    if refusal:
+        return refusal, None
+    words, words_file = getattr(args, "words", None), getattr(args, "words_file", None)
+    if (words is None) == (words_file is None):
+        return ("gatedloop: give exactly one of --words <text> or --words-file <path>. "
+                "Nothing was written."), None
+    if words_file is not None:
+        try:
+            words = Path(words_file).read_bytes().decode("utf-8")
+        except (OSError, UnicodeDecodeError) as e:
+            why = e.strerror if isinstance(e, OSError) and e.strerror else "not valid UTF-8"
+            return (f"gatedloop: cannot read --words-file {words_file} ({why}). "
+                    "Nothing was written."), None
+    if not words.strip():
+        return ("gatedloop: refusing to record a send-back with empty words — the sender's "
+                "exact words are the record. Nothing was written."), None
+    return None, {"by": by, "cause": cls, "detail": detail, "words": words,
+                  "ref": getattr(args, "ref", None)}
+
+
+def _plan_write_returned(root: Path, change: str, fields: dict) -> None:
+    digests = _plan_digests(root, change)
+    loop, _rnd = _plan_loop_position(_plan_rows(root, change))
+    _plan_row(root, change, PLAN_RETURN_EVENT, loop=loop, plan_sha=digests["plan_sha"],
+              tasks_sha=digests["tasks_sha"], **fields)
+
+
+def _plan_returned(m: dict, root: Path, args) -> int:
+    change = args.change
+    _plan_require_change(root, change)
+    refusal, fields = _plan_returned_fields(args)
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return 1
+    _plan_write_returned(root, change, fields)
+    print(f"gatedloop: recorded a {fields['cause']} send-back by {fields['by']} for '{change}'.")
+    return 0
+
+
 def _plan_resume(m: dict, root: Path, args) -> int:
     change = args.change
     _plan_require_change(root, change)
@@ -9894,6 +9964,7 @@ def cmd_plan(m: dict, root: Path, args) -> int:
         "round": _plan_round,
         "record": _plan_record,
         "resume": _plan_resume,
+        "returned": _plan_returned,
         "status": _plan_status,
         "save": _plan_save,
         "restore": _plan_restore,
@@ -16503,6 +16574,15 @@ def _build_parser() -> argparse.ArgumentParser:
     sp_pu.add_argument("change")
     sp_pu.add_argument("--reason", required=True, help="what the human decided")
     sp_pu.set_defaults(fn=cmd_plan)
+    sp_pw = plan_sub.add_parser("returned", help="record a send-back: who sent the plan back, its class and their exact words (a `plan-returned` row; decides nothing)")
+    sp_pw.add_argument("change")
+    sp_pw.add_argument("--by", required=True, help="the sender: " + ", ".join(PLAN_RETURN_SENDERS))
+    sp_pw.add_argument("--class", dest="cls", required=True, help="one of: " + ", ".join(PLAN_RETURN_CLASSES) + " (`other` requires --detail)")
+    sp_pw.add_argument("--words", help="what the sender said, exactly")
+    sp_pw.add_argument("--words-file", metavar="PATH", help="a UTF-8 file holding what the sender said, kept exactly")
+    sp_pw.add_argument("--ref", help="where it was said: a PR or comment URL, or nothing")
+    sp_pw.add_argument("--detail", help="what `other` means (required for it)")
+    sp_pw.set_defaults(fn=cmd_plan)
     sp_pz = plan_sub.add_parser("status", help="the plan loop's record from its rows: each loop and round, the tier's layers, each checker's verdict, every resume, the state")
     sp_pz.add_argument("change")
     fmt = sp_pz.add_mutually_exclusive_group()

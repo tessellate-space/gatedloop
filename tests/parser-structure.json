@@ -3229,6 +3229,134 @@
   "help_in_parent": "start a new plan loop with a fresh round budget, after a human's answer (a `plan-round` resume row)",
   "prog": "gates plan resume"
  },
+ "plan returned": {
+  "args": [
+   {
+    "action": "_HelpAction",
+    "choices": null,
+    "const": null,
+    "default": "==SUPPRESS==",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "action": "_StoreAction",
+    "choices": null,
+    "const": null,
+    "default": null,
+    "dest": "change",
+    "help": null,
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [],
+    "required": null,
+    "type": null
+   },
+   {
+    "action": "_StoreAction",
+    "choices": null,
+    "const": null,
+    "default": null,
+    "dest": "by",
+    "help": "the sender: human, reviewer",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--by"
+    ],
+    "required": true,
+    "type": null
+   },
+   {
+    "action": "_StoreAction",
+    "choices": null,
+    "const": null,
+    "default": null,
+    "dest": "cls",
+    "help": "one of: scope, approach, spec-gap, decision, collision, drift, safety, nit, other (`other` requires --detail)",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--class"
+    ],
+    "required": true,
+    "type": null
+   },
+   {
+    "action": "_StoreAction",
+    "choices": null,
+    "const": null,
+    "default": null,
+    "dest": "words",
+    "help": "what the sender said, exactly",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--words"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "action": "_StoreAction",
+    "choices": null,
+    "const": null,
+    "default": null,
+    "dest": "words_file",
+    "help": "a UTF-8 file holding what the sender said, kept exactly",
+    "metavar": "PATH",
+    "nargs": null,
+    "option_strings": [
+     "--words-file"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "action": "_StoreAction",
+    "choices": null,
+    "const": null,
+    "default": null,
+    "dest": "ref",
+    "help": "where it was said: a PR or comment URL, or nothing",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--ref"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "action": "_StoreAction",
+    "choices": null,
+    "const": null,
+    "default": null,
+    "dest": "detail",
+    "help": "what `other` means (required for it)",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--detail"
+    ],
+    "required": false,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "formatter_class": "HelpFormatter",
+  "help_in_parent": "record a send-back: who sent the plan back, its class and their exact words (a `plan-returned` row; decides nothing)",
+  "prog": "gates plan returned"
+ },
  "plan round": {
   "args": [
    {

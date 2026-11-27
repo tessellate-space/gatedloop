@@ -64,6 +64,9 @@ LEDGER_FIELDS = {
     "tokens", "window", "messages", "source",
     # plan-preflight D5: plan-round / plan-review fields.
     "loop", "round", "plan_sha", "tasks_sha", "signals", "floor", "classifier", "override", "tier", "checker", "report", "snapshot",
+    # plan-send-backs D2: the send-back row's sender, the sender's words and
+    # the ref, on `plan-returned` rows only; `None` on every other row.
+    "by", "words", "ref",
     "v",
 }
 

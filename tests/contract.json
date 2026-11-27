@@ -73,6 +73,9 @@
   "checker",
   "report",
   "snapshot",
+  "by",
+  "words",
+  "ref",
   "v"
  ],
  "ledger_row_version": 1,
@@ -606,6 +609,20 @@
   "plan resume": {
    "options": [
     "--reason"
+   ],
+   "positionals": [
+    "change"
+   ],
+   "visibility": "public"
+  },
+  "plan returned": {
+   "options": [
+    "--by",
+    "--class",
+    "--detail",
+    "--ref",
+    "--words",
+    "--words-file"
    ],
    "positionals": [
     "change"
