@@ -1,0 +1,1 @@
+Prompt edits only (skills/tdd-apply/SKILL.md, commands/orchestrator.md, agents/test-author.md, commands/propose.md, commands/planner.md): no code path a unit test can observe, and the shipped prompts are untested by design. The adoption behaviour they describe is tested by tasks 2.1 and 2.2.

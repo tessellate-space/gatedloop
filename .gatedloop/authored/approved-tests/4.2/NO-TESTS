@@ -1,0 +1,1 @@
+Documentation only (SETUP.md, AUTOMATION.md, README.md, docs/status.md); the task's own check is scripts/release docs, which is not a unit test.
