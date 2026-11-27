@@ -7483,8 +7483,9 @@ def _lock_problems(root: Path, change: str, rows: list[dict], state: dict,
         return problems
     current = only or _current_task_after_handoff(rows)
     staged_paths = _staged_diff_paths(root)
+    sync_own = _sync_own_paths(root, change, staged_paths) if staged_paths else set()
     implementing = staged_paths is None or any(
-        not p.startswith(STATE_PREFIXES) for p in staged_paths
+        not p.startswith(STATE_PREFIXES) and p not in sync_own for p in staged_paths
     )
     if current and implementing and current not in active:
         if current in state["tests"]:
@@ -12987,6 +12988,99 @@ def _staged_diff_paths(root: Path) -> list[str] | None:
     if out.returncode != 0:
         return None
     return [p for p in out.stdout.splitlines() if p.strip()]
+
+
+def _sync_own_paths(root: Path, change: str, staged_paths: list[str]) -> set[str]:
+    """The staged paths that are a qualifying sync's own result (design D1-D4
+    of `sync-merge-lock`): empty unless a one-parent merge in progress brings
+    a commit the merge target already contains. A path is the sync's own
+    when its staged state equals its state at `MERGE_HEAD`, in the tree
+    `git merge-tree --write-tree HEAD MERGE_HEAD` prints, or -- for the
+    change's `tasks.md` -- `MERGE_HEAD`'s text with `HEAD`'s ticks applied.
+    Anything else (a hand resolution, an edit after the merge started) is
+    not, and keeps counting as implementing."""
+    def git(*args, **kw):
+        return subprocess.run(["git", *args], cwd=root, capture_output=True, **kw)
+
+    mh_file = git("rev-parse", "--git-path", "MERGE_HEAD", text=True)
+    if mh_file.returncode != 0:
+        return set()
+    mh_path = Path(mh_file.stdout.strip())
+    if not mh_path.is_absolute():
+        mh_path = root / mh_path
+    try:
+        heads = mh_path.read_text().split()
+    except OSError:
+        return set()
+    if len(heads) != 1:
+        return set()
+    merge_head = heads[0]
+    target, _why = _resolve_merge_target(root)
+    if target is None:
+        return set()
+    if git("merge-base", "--is-ancestor", merge_head, target).returncode != 0:
+        return set()
+
+    staged: dict[str, str] = {}
+    ls = git("ls-files", "--stage", "-z")
+    if ls.returncode != 0:
+        return set()
+    for rec in ls.stdout.split(b"\0"):
+        meta, sep, path = rec.partition(b"\t")
+        parts = meta.split()
+        if sep and len(parts) == 3 and parts[2] == b"0":
+            staged[path.decode()] = parts[1].decode()
+
+    def state_in(tree_ish: str, path: str) -> str | None:
+        out = git("rev-parse", "--verify", "--quiet", f"{tree_ish}:{path}", text=True)
+        return out.stdout.strip() if out.returncode == 0 else None
+
+    merged_tree = None
+    mt = git("merge-tree", "--write-tree", "HEAD", merge_head, text=True)
+    if mt.returncode in (0, 1) and mt.stdout.strip():
+        merged_tree = mt.stdout.splitlines()[0].strip()
+
+    tasks_rel = f"openspec/changes/{change}/tasks.md"
+    expected_tasks = None
+    head_text = _blob_at(root, "HEAD", tasks_rel)
+    target_text = _blob_at(root, merge_head, tasks_rel)
+    if head_text is not None and target_text is not None:
+        ticked = _checked_task_ids(head_text)
+        present = {m.group(1) for m in map(_TASK_LINE_RE.match, target_text.splitlines()) if m}
+        if ticked <= present:
+            lines = []
+            for line in target_text.splitlines(keepends=True):
+                m = _TASK_LINE_RE.match(line)
+                if m and m.group(1) in ticked:
+                    line = re.sub(r"\[ \]", "[x]", line, count=1)
+                lines.append(line)
+            expected_tasks = "".join(lines)
+
+    own: set[str] = set()
+    for path in staged_paths:
+        if path not in staged:
+            if path in {p for p in _unmerged_paths(git)}:
+                continue  # still conflicted: not resolved by the sync
+        have = staged.get(path)
+        if have == state_in(merge_head, path):
+            own.add(path)
+        elif merged_tree is not None and have == state_in(merged_tree, path):
+            own.add(path)
+        elif path == tasks_rel and expected_tasks is not None and have is not None:
+            h = git("hash-object", "--stdin", input=expected_tasks.encode())
+            if h.returncode == 0 and h.stdout.decode().strip() == have:
+                own.add(path)
+    return own
+
+
+def _unmerged_paths(git) -> list[str]:
+    out = git("ls-files", "--unmerged", "-z")
+    paths = []
+    for rec in out.stdout.split(b"\0"):
+        _meta, sep, path = rec.partition(b"\t")
+        if sep:
+            paths.append(path.decode())
+    return paths
 
 
 def _staged_change_dirs(staged: list[str]) -> list[str]:
