@@ -226,7 +226,7 @@ class LockNamesTheCauseTests(_Tmp):
         rel = held_test("1.1")
         sha = repo.edit_past_the_hooks(rel, TEST_V1 + "# edited\n")
         write(repo, rel, TEST_V1)
-        out = combined(repo.check_ref(sha))
+        out = combined(repo.check_ref(sha, "--change", CHANGE))
         self.assertIn(
             f"{rel}: the held test for task 1.1 differs from the handoff — "
             f"a held test changes only through `gates tests handoff {CHANGE} "
