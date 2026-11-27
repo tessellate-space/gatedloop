@@ -6479,6 +6479,18 @@ def _hash_blob(root: Path, data: bytes) -> str | None:
     return out.stdout.decode().strip() or None
 
 
+def _blob_id(data: bytes, root: Path) -> str | None:
+    """The git blob id of `data` without writing it: a check must leave the
+    object store as it found it. `None` when git cannot answer."""
+    out = subprocess.run(
+        ["git", "hash-object", "--stdin"], cwd=root, input=data,
+        capture_output=True,
+    )
+    if out.returncode != 0:
+        return None
+    return out.stdout.decode().strip() or None
+
+
 def _file_blob(root: Path, rel: str) -> str | None:
     """The blob id of the working-tree file at `rel`, or `None` if absent."""
     p = root / rel
@@ -7393,34 +7405,85 @@ def _lock_problems(root: Path, change: str, rows: list[dict], state: dict,
         _characterization_rel(root, change, task): reason
         for task, reason in state["characterization"].items() if task not in active
     }
+    state_rel = _state_rel(root)
+
+    def _held_cause(rel: str, kind: str, matches, differs: str) -> str:
+        """held-file-diagnostics D1/D3: name why an index entry mismatches,
+        staged mode only -- the working tree decides not staged, missing or
+        differs. `matches` takes the working-tree bytes."""
+        task = rel[len(held_prefix):].split("/", 1)[0]
+        p = root / rel
+        if p.is_file():
+            try:
+                if matches(p.read_bytes()):
+                    return (f"{rel}: not staged — the file on disk matches the "
+                            f"handoff, but the index does not hold it. Run "
+                            f"`git add {state_rel}` and re-check")
+            except OSError:
+                pass
+            return differs
+        if rel in staged:
+            return differs
+        if kind == "reason":
+            return (
+                f"{rel}: missing from the holding area — task {task} is "
+                f"declared behaviour-free in the handoff, and `gates tests "
+                f"handoff {change} --task {task}` writes its recorded reason "
+                f"back; then `git add {state_rel}` and re-check"
+            )
+        in_head = subprocess.run(
+            ["git", "cat-file", "-e", f"HEAD:{rel}"], cwd=root,
+            capture_output=True,
+        ).returncode == 0
+        if in_head:
+            return (f"{rel}: missing from the holding area — `git checkout "
+                    f"HEAD -- {rel}` restores it; then re-check")
+        return (
+            f"{rel}: missing from the holding area, and HEAD has no copy — it "
+            f"returns only through its author: re-dispatch the author for task "
+            f"{task}, then `gates tests handoff {change} --task {task}`"
+        )
+
+    def _text_matches(reason: str):
+        return lambda data: data.decode("utf-8", "replace").strip() == reason
+
     for rel, blob in sorted(wanted_held.items()):
         if staged.get(rel) != blob:
             task = rel[len(held_prefix):].split("/", 1)[0]
-            problems.append(
+            differs = (
                 f"{rel}: the held test for task {task} differs from the handoff — "
                 f"a held test changes only through `gates tests handoff {change} "
                 f"--task {task}`"
             )
+            problems.append(
+                differs if short is not None else _held_cause(
+                    rel, "test", lambda d, b=blob: _blob_id(d, root) == b, differs))
     for rel, reason in sorted(reasons_held.items()):
         blob = staged.get(rel)
         text = _blob_text(root, blob) if blob else None
         if text is None or text.strip() != reason:
             task = rel[len(held_prefix):].split("/", 1)[0]
-            problems.append(
+            differs = (
                 f"{rel}: task {task}'s behaviour-free reason differs from the "
                 f"handoff — it changes only through `gates tests handoff {change} "
                 f"--task {task}`"
             )
+            problems.append(
+                differs if short is not None else _held_cause(
+                    rel, "reason", _text_matches(reason), differs))
     for rel, reason in sorted(declared_held.items()):
         blob = staged.get(rel)
         text = _blob_text(root, blob) if blob else None
         if text is None or text.strip() != reason:
             task = rel[len(held_prefix):].split("/", 1)[0]
-            problems.append(
+            differs = (
                 f"{rel}: task {task}'s characterization declaration differs from "
                 f"the handoff — only the author declares it, through `gates tests "
                 f"handoff {change} --task {task}`"
             )
+            problems.append(
+                differs if short is not None else _held_cause(
+                    rel, "declaration", _text_matches(reason), differs))
     for rel in sorted(staged):
         if (rel.startswith(held_prefix) and rel not in wanted_held
                 and rel not in reasons_held and rel not in declared_held):
