@@ -1,0 +1,1 @@
+Prompt-only edit (commands/propose.md and commands/planner.md): the behaviour is a prompt's, which has no oracle; the shim it calls is covered by tasks 1.1 to 4.1, and the convention review of the prompts surface is the check.
