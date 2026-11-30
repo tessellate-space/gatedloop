@@ -1,6 +1,6 @@
 """A sync of the merge target is not implementation, and placement holds a
-task's held tests to its current tag (change `sync-merge-lock`, task 1.1,
-design D1-D4).
+task's held tests to its current tag (change `sync-merge-lock`, tasks 1.1
+and 1.2, design D1-D5).
 
 Two behaviours, both observed on real git in temporary repositories driven
 through the shim, because the lock reads git's index and `MERGE_HEAD`, which
@@ -10,6 +10,9 @@ only a real repository has:
   target is in progress, `gates tests check` does not read the merge's own
   result as implementing the current, unplaced task. Anything else staged
   still does.
+- `PlacementTagTest` (task 1.2): `gates tests place <task>` refuses, before
+  moving a file or writing a row, a handoff the task's current tag
+  contradicts.
 
 `LockRepo` (a bare `origin`, a lane worktree, the loop's own steps) is the
 fixture. Stdlib only, per `zero-dep-shim`. Run with:
@@ -24,10 +27,12 @@ from pathlib import Path
 from unittest import mock
 
 import _lock_fixture
-from _lock_fixture import TEST_REL, TEST_V1, TEST_V2, LockRepo
-from _merge_fixture import CHANGE, combined, git
+from _lock_fixture import TEST_BASE, TEST_REL, TEST_V1, TEST_V2, LockRepo
+from _merge_fixture import CHANGE, LEDGER_REL, combined, git, rows_from_text
 
 TASKS_REL = f"openspec/changes/{CHANGE}/tasks.md"
+HOLDING = f".gatedloop/authored/{CHANGE}"
+LEGACY_REL = "tests/test_legacy.py"
 OTHER_REL = "tests/test_other.py"
 OTHER_V1 = "def test_other():\n    assert other() == 3\n"
 NOT_PLACED = "its authored tests are not placed"
@@ -316,6 +321,177 @@ class SyncDroppedATaskTest(unittest.TestCase):
 
         self.assertEqual(r.returncode, 1, combined(r))
         self.assertIn(f"task 1.3: {NOT_PLACED}", r.stderr)
+
+
+# ---- task 1.2: placement against the task's current tag -------------------
+
+def tagged(t1: str = "", t2: str = "", t3: str = "") -> str:
+    return tasks_md(
+        f"- [ ] 1.1 Add the thing{t1}",
+        f"- [ ] 1.2 Extend the thing{t2}",
+        f"- [ ] 1.3 Document it{t3}",
+    )
+
+
+UNIT = " [oracle: unit]"
+NONE = " [oracle: none]"
+CHARACTERIZATION = " [oracle: unit characterization]"
+ALL_TAGGED = tagged(UNIT, UNIT, NONE)
+
+
+class PlacementBase(unittest.TestCase):
+    """Tasks 1.1 and 1.2 hold tests at their handoff and 1.3 a NO-TESTS reason.
+    A sync then brings amended task lines, and a task is placed. No tests here."""
+
+    MANIFEST_EXTRA = ""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.repo = LockRepo(Path(self._tmp.name), manifest_extra=self.MANIFEST_EXTRA)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def handed_off(self, tasks: str, characterization: tuple = ()) -> None:
+        """Plan with `tasks`, then hold every task's tests (1.1, 1.2) or reason
+        (1.3), hand them off and commit the authoring."""
+        plan(self.repo, tasks, {TEST_REL: TEST_BASE, LEGACY_REL: "# legacy\n"})
+        self.repo.start_change(lane=True)
+        self.hold(f"1.1/{TEST_REL}.authored", TEST_V1)
+        self.hold(f"1.2/{TEST_REL}.authored", TEST_V2)
+        self.hold("1.3/NO-TESTS", "docs only\n")
+        for task in characterization:
+            self.hold(f"{task}/CHARACTERIZATION", "pins what the tree already does\n")
+        self.repo.must("tests", "handoff", CHANGE)
+        self.repo.gated_commit(f"author tests: {CHANGE}")
+
+    def hold(self, rel: str, content: str) -> None:
+        f = self.repo.lane / HOLDING / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(content)
+
+    def sync_brings(self, tasks: str) -> None:
+        """The target amends tasks.md, and the lane syncs it (a clean merge
+        commit, as the loop's sync leaves the tree)."""
+        target_commit(self.repo, {TASKS_REL: tasks})
+        git(self.repo.lane, "merge", "-q", "--no-edit", "origin/main")
+
+    def snapshot(self) -> dict:
+        lane = self.repo.lane
+        files = {}
+        for sub in (".gatedloop/authored", "tests"):
+            for p in sorted((lane / sub).rglob("*")):
+                if p.is_file():
+                    files[p.relative_to(lane).as_posix()] = p.read_bytes()
+        files[LEDGER_REL] = (lane / LEDGER_REL).read_bytes()
+        return files
+
+    def placed_rows(self, task: str) -> list:
+        text = (self.repo.lane / LEDGER_REL).read_text()
+        return [r for r in rows_from_text(text) if r.get("gate") == "tests-placed" and r.get("task") == task]
+
+    def place(self, task: str):
+        self.repo.must("task", "start", task)
+        return self.repo.gates("tests", "place", task, cwd=self.repo.lane)
+
+
+class PlacementTagTest(PlacementBase):
+    def assert_refused_and_untouched(self, task: str, *mentions: str):
+        self.repo.must("task", "start", task)
+        before = self.snapshot()
+        r = self.repo.gates("tests", "place", task, cwd=self.repo.lane)
+
+        self.assertEqual(r.returncode, 1, combined(r))
+        route = f"gates tests handoff {CHANGE} --task {task}"
+        for needle in (route, *mentions):
+            self.assertIn(needle, r.stderr)
+        self.assertEqual(self.snapshot(), before, "a refused placement moves nothing and writes no row")
+        self.assertEqual(self.placed_rows(task), [])
+
+    # ---- refusals --------------------------------------------------------
+
+    def test_a_synced_rewrites_clause_with_no_held_full_file(self):
+        """Fails if placement moves tests for a task whose synced tag declares a
+        rewrites: path the handoff holds no full file for."""
+        self.handed_off(ALL_TAGGED)
+        self.sync_brings(tagged(f" [oracle: unit rewrites: {LEGACY_REL}]", UNIT, NONE))
+
+        self.assert_refused_and_untouched("1.1", LEGACY_REL)
+
+    def test_a_synced_move_to_none(self):
+        """Fails if tests held for a task are placed after a sync moved it to
+        `[oracle: none]`, a tag that says it adds no tests."""
+        self.handed_off(ALL_TAGGED)
+        self.sync_brings(tagged(NONE, UNIT, NONE))
+
+        self.assert_refused_and_untouched("1.1", "[oracle: none]")
+
+    def test_a_synced_move_from_none_over_a_no_tests_handoff(self):
+        """Fails if a NO-TESTS task is placed as 'no behaviour' after a sync
+        moved it to a gate: the reason file would be deleted and a
+        `tests-placed` row written for a task that now requires tests."""
+        self.handed_off(ALL_TAGGED)
+        self.sync_brings(tagged(UNIT, UNIT, UNIT))
+
+        self.assert_refused_and_untouched("1.3", "[oracle: unit]")
+        self.assertTrue((self.repo.lane / HOLDING / "1.3" / "NO-TESTS").is_file())
+
+    def test_a_synced_move_to_characterization_without_the_declaration(self):
+        """Fails if tests with no CHARACTERIZATION reason are placed after a sync
+        tagged their task `characterization`."""
+        self.handed_off(ALL_TAGGED)
+        self.sync_brings(tagged(CHARACTERIZATION, UNIT, NONE))
+
+        self.assert_refused_and_untouched("1.1", "CHARACTERIZATION")
+
+    def test_a_synced_move_from_characterization_with_the_declaration_held(self):
+        """Fails if tests declared CHARACTERIZATION are placed after a sync
+        moved their task to a plain gate tag, which requires a red first run."""
+        self.handed_off(tagged(CHARACTERIZATION, UNIT, NONE), characterization=("1.1",))
+        self.sync_brings(tagged(UNIT, UNIT, NONE))
+
+        self.assert_refused_and_untouched("1.1", "CHARACTERIZATION")
+
+    # ---- what still places ----------------------------------------------
+
+    def test_a_consistent_tagged_task_places(self):
+        """Fails if the new check refuses a handoff that agrees with its tag."""
+        self.handed_off(ALL_TAGGED)
+
+        r = self.place("1.1")
+
+        self.assertEqual(r.returncode, 0, combined(r))
+        self.assertEqual((self.repo.lane / TEST_REL).read_text(), TEST_V1)
+        self.assertFalse((self.repo.lane / HOLDING / "1.1" / f"{TEST_REL}.authored").exists())
+        self.assertEqual(len(self.placed_rows("1.1")), 1)
+
+    def test_an_untagged_task_places_under_the_default_mode(self):
+        """Fails if the check refuses an untagged task in the default mode."""
+        self.handed_off(THREE_TASKS)
+
+        r = self.place("1.1")
+
+        self.assertEqual(r.returncode, 0, combined(r))
+        self.assertEqual(len(self.placed_rows("1.1")), 1)
+
+
+class PlacementUntaggedRequiredTest(PlacementBase):
+    """Under `loop.task-oracle: required` the handoff needs every task tagged;
+    a sync that then leaves one task untagged must not trip the change-wide
+    message at placement."""
+
+    MANIFEST_EXTRA = "loop:\n  task-oracle: required\n"
+
+    def test_an_untagged_task_places_under_required(self):
+        """Fails if the per-task check reports the change-wide 'loop.task-oracle
+        is required, and these tasks declare no oracle' message and refuses."""
+        self.handed_off(ALL_TAGGED)
+        self.sync_brings(tagged("", UNIT, NONE))
+
+        r = self.place("1.1")
+
+        self.assertEqual(r.returncode, 0, combined(r))
+        self.assertEqual(len(self.placed_rows("1.1")), 1)
 
 
 if __name__ == "__main__":

@@ -6878,6 +6878,22 @@ def _tests_place(m: dict, root: Path, args) -> int:
             f"no handoff recorded for '{change}' — there is nothing to place. "
             f"Dispatch the test author, then `gates tests handoff {change}`."
         )
+    # sync-merge-lock D5: the held tests are held to the task's CURRENT tag
+    # (a sync may have amended it after the handoff) before anything moves.
+    # Drift is the lock's to check; the change-wide untagged message is not.
+    contradictions = [
+        p for p in _oracle_handoff_problems(
+            m, root, change, state["tests"], state["no_behaviour"],
+            state["characterization"], task, drift=False)
+        if not p.startswith("loop.task-oracle is required")
+    ]
+    if contradictions:
+        return _tests_refuse(
+            f"refusing to place task {task} for '{change}' — its held tests contradict "
+            "the task's current oracle tag:\n  - " + "\n  - ".join(contradictions)
+            + f"\nRe-dispatch the author for {task}, then `gates tests handoff "
+            f"{change} --task {task}`."
+        )
     if task in state["no_behaviour"]:
         # The reason lives on in the handoff row; the file's job is done.
         with contextlib.suppress(OSError):
