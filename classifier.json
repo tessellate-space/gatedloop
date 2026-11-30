@@ -1,0 +1,36 @@
+{
+  "plan_sha": "3a27d7445795400d4680d1c362eda002f2341856b458ed234d493c694a3e86d4",
+  "tasks_sha": "89453ec3a6934e2c54da20daacc690e1015d41df9cbcc40228764e8f3191f40c",
+  "verdict": {
+    "confidence": 0.9,
+    "evidence": [
+      {
+        "confidence": 0.95,
+        "dimension": "security-path",
+        "value": 0.02
+      },
+      {
+        "confidence": 0.93,
+        "dimension": "persisted-data",
+        "value": 0.03
+      },
+      {
+        "confidence": 0.9,
+        "dimension": "public-interface",
+        "value": 0.04
+      },
+      {
+        "confidence": 0.95,
+        "dimension": "irreversible",
+        "value": 0.02
+      },
+      {
+        "confidence": 0.88,
+        "dimension": "overall-tier",
+        "value": "light"
+      }
+    ],
+    "reason": "Two characterization-test rewrites in two test modules that replace sleeps with deterministic polling; no shim, hook, prompt, schema, spec or persisted-format change, and it is fully reversible.",
+    "tier": "light"
+  }
+}
