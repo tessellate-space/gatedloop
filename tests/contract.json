@@ -73,10 +73,15 @@
   "checker",
   "report",
   "snapshot",
+  "agent_id",
+  "transcript",
+  "via",
   "by",
   "words",
   "ref",
-  "v"
+  "v",
+  "disputes",
+  "cites"
  ],
  "ledger_row_version": 1,
  "manifest_keys": [
@@ -608,7 +613,13 @@
   },
   "plan resume": {
    "options": [
-    "--reason"
+    "--by",
+    "--class",
+    "--detail",
+    "--reason",
+    "--ref",
+    "--words",
+    "--words-file"
    ],
    "positionals": [
     "change"
@@ -675,6 +686,12 @@
    "options": [],
    "positionals": [],
    "visibility": "public"
+  },
+  "review provenance": {
+   "options": [],
+   "positionals": [],
+   "reason": "called only by the bundled SubagentStop hook (hooks/record-review-provenance.sh)",
+   "visibility": "internal"
   },
   "review record": {
    "options": [
@@ -821,6 +838,7 @@
   "tests defect": {
    "options": [
     "--change",
+    "--cite",
     "--detail",
     "--kind"
    ],
@@ -831,6 +849,8 @@
   },
   "tests handoff": {
    "options": [
+    "--cite",
+    "--defend",
     "--dry-run",
     "--inline",
     "--task"

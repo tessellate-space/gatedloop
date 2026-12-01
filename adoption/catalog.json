@@ -254,6 +254,20 @@
       "detector": {"kind": "manifest-key", "key": "loop.plan-preflight"},
       "applies_when": null,
       "action": {"kind": "manifest-key", "key": "loop.plan-preflight"}
+    },
+    {
+      "id": "review",
+      "since": "0.14.0",
+      "what": "Every convention review row now says how it ran in a `via` field: `subagent` when the host recorded the `convention-review` subagent's stop on exactly that tree, `inline` otherwise (a row with no `via` reads as inline). `loop.review` chooses what `gates merge` does about it. `recorded` (the default) prints how many reviews ran inline and merges. `isolated` refuses the merge until each task's latest clean review, and the authored set's, ran as the subagent.",
+      "question": "Refuse to merge a change whose convention reviews ran inline?",
+      "options": [
+        {"answer": "declined", "label": "Leave `loop.review` unset: `recorded` applies, inline reviews are reported at merge (Recommended)"},
+        {"answer": "adopted", "value": "recorded", "label": "Set `review: recorded` explicitly: report inline reviews at merge, never refuse"},
+        {"answer": "adopted", "value": "isolated", "label": "Set `review: isolated`: refuse the merge until each inline review is re-run as the subagent; needs a host with nested subagents"}
+      ],
+      "detector": {"kind": "manifest-key", "key": "loop.review"},
+      "applies_when": null,
+      "action": {"kind": "manifest-key", "key": "loop.review"}
     }
   ]
 }

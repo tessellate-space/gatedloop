@@ -66,10 +66,19 @@ LEDGER_FIELDS = {
     "tokens", "window", "messages", "source",
     # plan-preflight D5: plan-round / plan-review fields.
     "loop", "round", "plan_sha", "tasks_sha", "signals", "floor", "classifier", "override", "tier", "checker", "report", "snapshot",
+    # review-provenance D1: the host-recorded subagent id and transcript path, on
+    # `review-provenance` rows only; `None` on every other row kind.
+    "agent_id", "transcript",
+    # review-provenance D2: how a `review` row ran, `subagent` or `inline`; `None`
+    # on every other row kind.
+    "via",
+    "v",
+    # checkable-disputes design D6: the dispute stamp on handoff rows and the
+    # citations on defect and defence rows; `None` on every other row.
+    "disputes", "cites",
     # plan-send-backs D2: the send-back row's sender, the sender's words and
     # the ref, on `plan-returned` rows only; `None` on every other row.
     "by", "words", "ref",
-    "v",
 }
 
 

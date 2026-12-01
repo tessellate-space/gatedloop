@@ -856,3 +856,242 @@ refuse it, naming the first unmet condition.
 - **WHEN** `gates tests check --ref <commit>` evaluates a commit in the released state of
   the first scenario
 - **THEN** it reports no problem for the path
+
+### Requirement: A sync of the merge target is not implementation
+
+While a merge is in progress whose single incoming commit is reachable from the resolved merge target, `gates tests check` SHALL NOT count a staged path as implementing the current task when its staged state equals the incoming commit's, equals git's automatic merge of `HEAD` and the incoming commit, or, for the change's `tasks.md`, equals the incoming commit's file with the tasks checked at `HEAD` checked. Every other staged path outside the state directory SHALL count as implementing, as before. A merge of more than one commit, of a commit the merge target does not contain, or with no resolvable merge target SHALL get no exemption. The conditions over the tree (placed and held content, red runs, tag drift) SHALL apply to the merge commit unchanged, and `gates tests check --ref` SHALL be unaffected.
+
+#### Scenario: A sync at a task boundary with the next task unplaced
+
+- **WHEN** the current task is started and its tests are not placed, the lane runs `git merge --no-commit` of the merge target, and only the merge's own result is staged
+- **THEN** `gates tests check` passes, and the merge commit is allowed once its commit gate is green
+
+#### Scenario: Both sides changed tasks.md
+
+- **WHEN** the branch has ticked a completed task, the target amended a later task's line, and the conflict is resolved as the target's file with the branch's ticks
+- **THEN** the change's `tasks.md` does not count as implementing
+
+#### Scenario: Both sides changed a file without conflict
+
+- **WHEN** the branch and the target changed different lines of the same project file, and the staged file is git's automatic merge
+- **THEN** that file does not count as implementing
+
+#### Scenario: Implementation staged inside the sync
+
+- **WHEN** the merge is in progress and a project file is staged whose content equals neither side nor their automatic merge
+- **THEN** `gates tests check` refuses with "its authored tests are not placed", as before
+
+#### Scenario: A conflict resolved by hand
+
+- **WHEN** a project file conflicted and its staged resolution equals neither side nor the automatic merge
+- **THEN** it counts as implementing, and the refusal is unchanged
+
+#### Scenario: The target dropped a task the branch completed
+
+- **WHEN** the branch has ticked two tasks, the target's amended `tasks.md` no longer has one of them, and the conflict is resolved as the target's file with the branch's remaining ticks
+- **THEN** the change's `tasks.md` counts as implementing, and the refusal is unchanged
+
+#### Scenario: A merge of a ref the target does not contain
+
+- **WHEN** the in-progress merge's incoming commit is not reachable from the merge target
+- **THEN** every staged path outside the state directory counts as implementing, as before
+
+#### Scenario: An octopus merge
+
+- **WHEN** the in-progress merge has more than one incoming commit, even when each is reachable from the merge target
+- **THEN** every staged path outside the state directory counts as implementing, as before
+
+#### Scenario: No resolvable merge target
+
+- **WHEN** a merge is in progress and the merge target cannot be resolved
+- **THEN** every staged path outside the state directory counts as implementing, as before
+
+### Requirement: Placement holds a task's held tests to its current tag
+
+`gates tests place <task>` SHALL refuse, before moving or deleting any file and before writing any ledger row, when the task's tag in the working tree's `tasks.md` contradicts the latest handoff for that task: tests held for a `none` task, a `NO-TESTS` reason for a task tagged with a gate, a missing or unwanted `CHARACTERIZATION` declaration, or a declared `rewrites:` path with no full file held for the task. The refusal SHALL name each problem and the route: re-dispatch the author for the task, then `gates tests handoff <change> --task <N.M>`. An untagged task SHALL NOT be refused by this check, and a consistent handoff SHALL place as before.
+
+#### Scenario: A sync brought a new rewrites clause
+
+- **WHEN** a task was handed off, a sync then brought its tag with a `rewrites:` path the handoff holds no full file for, and the task is placed
+- **THEN** placement refuses, names the path and the `--task` re-handoff, and moves nothing
+
+#### Scenario: A sync moved a task to none
+
+- **WHEN** a task was handed off with tests, and a sync brought its tag as `[oracle: none]`
+- **THEN** placement refuses, naming the contradiction and the re-handoff
+
+#### Scenario: A sync moved a NO-TESTS task to a gate
+
+- **WHEN** a task was handed off with a `NO-TESTS` reason, and a sync brought its tag as `[oracle: unit]`
+- **THEN** placement refuses, the `NO-TESTS` file stays in the holding area, and no `tests-placed` row is written
+
+#### Scenario: A sync moved a task to characterization
+
+- **WHEN** a task was handed off with tests and no `CHARACTERIZATION` declaration, and a sync brought its tag as a `characterization` tag
+- **THEN** placement refuses, naming the contradiction and the re-handoff
+
+#### Scenario: A sync moved a task away from characterization
+
+- **WHEN** a task was handed off with tests and a `CHARACTERIZATION` declaration, and a sync brought its tag as a plain gate tag
+- **THEN** placement refuses, naming the contradiction and the re-handoff
+
+#### Scenario: The handoff matches the tag
+
+- **WHEN** a task's held tests agree with its tag
+- **THEN** placement succeeds as before
+
+#### Scenario: An untagged task
+
+- **WHEN** a task's line carries no oracle tag, under any `loop.task-oracle` mode
+- **THEN** this check does not refuse it, and placement proceeds as before
+
+### Requirement: The loop sends a task a sync amended back to its author
+
+The tdd-apply skill and the implementer SHALL say, for the sync route, that a `tasks.md` conflict resolves to the target's file with `HEAD`'s ticks and a ledger conflict to the branch's rows followed by the target's new rows. They SHALL say that each unplaced task whose line the sync changed goes back to the author before it is placed: the top-level loop re-dispatches the author, and a lane halts `weak-spec` with a detail beginning `re-author`. A placement refused on the task's tag SHALL take the same route, the lane's detail naming the refusal's first problem. A sync whose incoming `tasks.md` no longer has a task ticked at `HEAD` SHALL be aborted before any resolution with `git merge --abort` and halt `weak-spec` with detail `sync dropped completed task <N.M>[, <N.M>]`, which goes to a human. The orchestrator SHALL route a halt whose detail begins `re-author` to the test author for the named tasks, then resume the lane.
+
+#### Scenario: A lane syncs an amended plan
+
+- **WHEN** a lane's sync commit changes the line of task 2.2, which is not placed
+- **THEN** the lane halts `weak-spec` with detail `re-author 2.2: the sync amended them`, and the orchestrator, in the lane's worktree, dispatches the test author for 2.2, runs the authored-set review over it and commits the re-handoff before resuming the lane
+
+#### Scenario: Placement refuses on a synced tag
+
+- **WHEN** a lane's `gates tests place 2.2` refuses because the synced tag contradicts the handoff
+- **THEN** the lane halts `weak-spec` with a detail beginning `re-author 2.2:` and naming the problem, and the orchestrator routes it to the test author
+
+#### Scenario: A sync drops a completed task
+
+- **WHEN** a lane runs `git merge --no-commit` of the target, and `MERGE_HEAD`'s `tasks.md` no longer has task 1.1, which `HEAD` has ticked
+- **THEN** before resolving anything, the lane runs `git merge --abort` and halts `weak-spec` with detail `sync dropped completed task 1.1`, and the orchestrator reports it to a human rather than resuming the lane
+
+### Requirement: A behaviour or setup defect cites evidence the shim can resolve
+
+`gates tests defect --kind setup|assertion` SHALL require at least one `--cite`. A citation SHALL be a repository path, a path with a line (`path:line`) or a line range (`path:a-b`), or a spec scenario (`spec:<capability>#<scenario name>`). The shim SHALL refuse the defect, naming each citation that does not resolve, and SHALL store the citations on the row.
+
+#### Scenario: A defect with no citation is refused
+- **WHEN** the implementer runs `gates tests defect 2.1 --kind assertion --detail "wrong status code"` with no `--cite`
+- **THEN** it exits 1, records nothing, and says a citation is required with the accepted forms
+
+#### Scenario: A citation that does not resolve is refused
+- **WHEN** a defect cites `src/api.py:900` and that file has fewer than 900 lines
+- **THEN** it exits 1, records nothing, and names `src/api.py:900`
+
+#### Scenario: A spec scenario resolves
+- **WHEN** a defect cites `spec:checkout#Expired card is declined` and that scenario exists in the change's delta specs or the main specs
+- **THEN** the defect is recorded with that citation
+
+#### Scenario: A placed test is citable
+- **WHEN** a defect for task 2.1 cites `tests/test_orders.py:12`, the placed test it disputes, and that file has at least 12 lines
+- **THEN** the citation resolves and the defect is recorded with it
+
+#### Scenario: A line range resolves within the file
+- **WHEN** a defect cites `tests/test_orders.py:10-14` and that file has at least 14 lines
+- **THEN** the citation resolves; a range ending past the file's last line, a range starting after it, and a range whose start is greater than its end (`tests/test_orders.py:14-10`) do not
+
+#### Scenario: A green defect takes no citation
+- **WHEN** the implementer passes `--cite` with `--kind green`
+- **THEN** it exits 1, records nothing, and says a green defect's evidence is its recorded run
+
+### Requirement: A green defect is backed by a recorded passing run
+
+`gates tests defect --kind green` SHALL be refused unless the change's ledger holds a passing run of the task's oracle gate recorded after the task's latest placement (the latest `tests-placed` row carrying the task).
+
+#### Scenario: Green with no passing run
+- **WHEN** the implementer records a `green` defect for task 2.1 and the only run of its oracle gate since placement failed
+- **THEN** it exits 1 and says no passing run of that gate has been recorded since placement
+
+#### Scenario: Green with a passing run
+- **WHEN** a passing run of task 2.1's oracle gate is recorded after its placement
+- **THEN** the `green` defect is recorded
+
+#### Scenario: A passing run before the latest placement does not count
+- **WHEN** task 2.1 was placed, passed, and was placed again after a re-handoff, and no run of its oracle gate is recorded since the second placement
+- **THEN** a `green` defect for task 2.1 exits 1 and records nothing
+
+#### Scenario: Green before placement
+- **WHEN** the implementer records a `green` defect for task 2.1 and its tests have not been placed
+- **THEN** it exits 1 and records nothing
+
+### Requirement: A defence is recorded and cannot change the tests
+
+`gates tests handoff <change> --task <N.M> --defend <why>` SHALL record a `test-defence` row answering the task's latest defect, with at least one `--cite` resolved as defects' are. It SHALL be refused when the task has no unanswered defect, or when the task's held tests differ from its previous handoff.
+
+#### Scenario: A defence is recorded
+- **WHEN** the author re-hands off task 2.1 unchanged with `--defend "the spec requires 409" --cite "spec:orders#Duplicate order is rejected"`
+- **THEN** a `test-defence` row is recorded against the latest defect, with the citation
+
+#### Scenario: A defence that edits the tests is refused
+- **WHEN** the author passes `--defend` but has changed a held test for task 2.1
+- **THEN** the handoff exits 1 and says changed tests are a revision, to be handed off without `--defend`
+
+#### Scenario: A defence with nothing to answer is refused
+- **WHEN** the author passes `--defend` for a task with no defect since its last handoff
+- **THEN** the handoff exits 1 and records nothing
+
+#### Scenario: A defence must name its task and its evidence
+- **WHEN** the author passes `--defend` without `--task`, or without a `--cite`
+- **THEN** the handoff exits 1 and records nothing
+
+#### Scenario: A dry run cannot defend
+- **WHEN** the author passes `--defend` with `--dry-run`
+- **THEN** the handoff exits 1 and says a dry run records nothing, so it cannot record a defence
+
+#### Scenario: A defence may cite the held copy
+- **WHEN** the author defends task 2.1 citing `.gatedloop/authored/<change>/2.1/tests/test_orders.py.authored:12`, its held copy
+- **THEN** the citation resolves and the defence is recorded
+
+#### Scenario: A placed task is defended from its restored held copy
+- **WHEN** task 2.1's tests are placed, and the author rewrites `.gatedloop/authored/<change>/2.1/tests/test_orders.py.authored` byte-identical to the placed `tests/test_orders.py` and passes `--task 2.1 --defend ... --cite ...`
+- **THEN** the held tests equal the previous handoff entry, and the `test-defence` row is recorded
+
+#### Scenario: A defence citing evidence that does not resolve is refused
+- **WHEN** the author passes `--defend` with `--cite src/missing.py`, and that file does not exist
+- **THEN** the handoff exits 1, records nothing, and names `src/missing.py`
+
+#### Scenario: A defence under an earlier handoff is checked the same way
+- **WHEN** task 2.1's governing handoff row predates this change and the author passes `--defend` with a changed held test for task 2.1
+- **THEN** the handoff exits 1, records nothing, and says changed tests are a revision
+
+#### Scenario: A citation without a defence is refused
+- **WHEN** the author passes `--cite` to `gates tests handoff` without `--defend`
+- **THEN** the handoff exits 1 and records nothing
+
+### Requirement: Both positions reach the human with their evidence
+
+`gates tests show` SHALL list each defect with its citations and the defence that answered it, if any. The refusal past the `assertion` cap SHALL print every defect and defence for the task with their citations.
+
+#### Scenario: Show lists the exchange
+- **WHEN** task 2.1 has one assertion defect and one defence
+- **THEN** `gates tests show` lists both, each with its citations, in order
+
+#### Scenario: The cap refusal carries both sides
+- **WHEN** a third `assertion` defect for task 2.1 is refused
+- **THEN** the refusal prints both earlier defects and the author's defences, each with its citations
+
+### Requirement: A change handed off earlier keeps its rules
+
+The citation, passing-run and defence checks SHALL apply to a task only when the handoff that governs it (the latest `tests-handoff` row that is a full handoff or a `--task` handoff of that task) was recorded by a shim that has them. A task governed by an earlier handoff SHALL keep accepting defects without citations, and `green` defects without a recorded passing run.
+
+#### Scenario: An in-flight change is not broken by the upgrade
+- **WHEN** a task's governing handoff row predates this change and the implementer records a defect with no `--cite`
+- **THEN** the defect is recorded as before
+
+#### Scenario: An in-flight change keeps its green defects
+- **WHEN** a task's governing handoff row predates this change and the implementer records a `green` defect with no passing run recorded since placement
+- **THEN** the defect is recorded as before
+
+#### Scenario: A task re-handed off after the upgrade takes the new rules
+- **WHEN** a task of an in-flight change is re-handed off by the upgraded shim and the implementer then records a defect with no `--cite`
+- **THEN** the defect is refused
+
+### Requirement: Citations given under an earlier handoff are still checked
+
+Citations given to `gates tests defect` under an earlier governing handoff SHALL still be resolved, refused when one does not resolve, and stored. `--cite` with `--kind green` SHALL be refused under any handoff.
+
+#### Scenario: Citations under an earlier handoff are still checked and stored
+- **WHEN** a task's governing handoff row predates this change and the implementer records an `assertion` defect citing `src/missing.py`, which does not exist, and then one citing `tests/test_orders.py:12`, which resolves
+- **THEN** the first exits 1, records nothing and names `src/missing.py`; the second is recorded with that citation in `cites`
+
+#### Scenario: A green defect takes no citation under an earlier handoff either
+- **WHEN** a task's governing handoff row predates this change and the implementer passes `--cite` with `--kind green`
+- **THEN** it exits 1 and records nothing

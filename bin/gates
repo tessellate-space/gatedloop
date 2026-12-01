@@ -958,6 +958,12 @@ def _errors(m: dict, root: Path) -> list[str]:
                     f"{' or '.join(repr(x) for x in CI_SCOPE_MODES)} "
                     f"(got {loop.get('ci-scope')!r})"
                 )
+            if "review" in loop and loop.get("review") not in REVIEW_MODES:
+                errs.append(
+                    "loop.review must be "
+                    f"{' or '.join(repr(x) for x in REVIEW_MODES)} "
+                    f"(got {loop.get('review')!r})"
+                )
             errs.extend(_plan_preflight_errors(loop))
             # retry-budget D5: the attempt budget, integers >= 0. `bool` is an
             # `int` subclass, so `true` is refused by name.
@@ -1028,8 +1034,11 @@ TEST_AUTHOR_MODES = ("separate", "inline")
 TASK_ORACLE_MODES = ("optional", "required")
 CI_AT_MODES = ("task", "ready")
 CI_SCOPE_MODES = ("single", "union")
+# review-provenance D4: whether `gates merge` refuses a change whose
+# convention reviews ran inline.
+REVIEW_MODES = ("recorded", "isolated")
 LOOP_KEYS = ("test-author", "attempts", "fresh-restarts", "token-budget", "task-oracle", "ci-at",
-             "ci-scope", "plan-preflight")
+             "ci-scope", "plan-preflight", "review")
 DEFAULT_LOOP_ATTEMPTS = 2
 DEFAULT_LOOP_FRESH_RESTARTS = 1
 
@@ -5285,6 +5294,16 @@ LEDGER_ROW_FIELDS = (
     # other row kind. Appended per the union rule.
     "loop", "round", "plan_sha", "tasks_sha", "signals", "floor", "classifier", "override",
     "tier", "checker", "report", "snapshot",
+    # review-provenance D1: on a `review-provenance` row only -- the host's
+    # record that the `convention-review` subagent stopped: its `agent_id` and
+    # the path of its `transcript`. `None` on every other row kind. Appended
+    # per the union rule.
+    "agent_id", "transcript",
+    # review-provenance D2: on a `review` row only -- how that review ran,
+    # `subagent` or `inline`, joined on the tree against the change's
+    # `review-provenance` rows. `None` on every other row kind. Appended per
+    # the union rule.
+    "via",
     # plan-send-backs D2: on `plan-returned` rows only -- `by` is the sender
     # (PLAN_RETURN_SENDERS), `words` what the sender said, exactly as given,
     # `ref` free text locating it (a PR or comment URL, or nothing). The
@@ -5298,6 +5317,11 @@ LEDGER_ROW_FIELDS = (
     # meaning changes (a field renamed or removed, a value reinterpreted);
     # appending a field under the union rule keeps the version.
     "v",
+    # checkable-disputes D6: `disputes` is "cited" on a `tests-handoff` row
+    # this shim writes (None elsewhere); `cites` is the citation list on a
+    # `test-defect` / `test-defence` row (None elsewhere, and on a green
+    # defect). Appended after `v` per the union rule; the version stays 1.
+    "disputes", "cites",
 )
 
 # The highest ledger row version this shim writes and reads (D1, D2).
@@ -6121,6 +6145,59 @@ HALT_CAUSES = (
 )
 
 
+REVIEW_SUBAGENT_TYPES = ("convention-review", "gatedloop:convention-review")
+
+
+def _review_provenance(root: Path) -> int:
+    """`gates review provenance` (review-provenance D1): read the host's
+    SubagentStop payload on stdin and append a `review-provenance` row naming
+    the review subagent, its transcript and the tree it stopped on. The
+    repository, branch and tree come from the payload's `cwd`, not the process
+    cwd. Refuses (exit 1, no row) input that is not the host's record of a
+    review subagent; off a change branch it writes nothing and exits 0."""
+    def refuse(why: str) -> int:
+        print(f"gatedloop: review provenance refused — {why}; no row written.", file=sys.stderr)
+        return 1
+
+    try:
+        payload = json.loads(sys.stdin.read())
+    except Exception as e:
+        return refuse(f"stdin is not JSON ({e})")
+    if not isinstance(payload, dict):
+        return refuse("stdin is not a JSON object")
+    agent_type = payload.get("agent_type")
+    if agent_type not in REVIEW_SUBAGENT_TYPES:
+        return refuse(
+            f"agent_type {agent_type!r} is not one of {', '.join(REVIEW_SUBAGENT_TYPES)}"
+        )
+    agent_id = payload.get("agent_id")
+    if not agent_id or not isinstance(agent_id, str):
+        return refuse("agent_id is missing")
+    transcript = payload.get("agent_transcript_path")
+    if not transcript or not isinstance(transcript, str) or not Path(transcript).is_file():
+        return refuse(f"agent_transcript_path {transcript!r} is missing or not an existing file")
+
+    cwd = payload.get("cwd")
+    if isinstance(cwd, str) and cwd and Path(cwd).is_dir():
+        top = subprocess.run(
+            ["git", "-C", cwd, "rev-parse", "--show-toplevel"],
+            capture_output=True, text=True,
+        ).stdout.strip()
+        if top:
+            root = Path(top)
+    change = _resolve_change_name(root, None)
+    if change is None:
+        return 0
+    tree = _write_tree(root)
+    if tree is None:
+        return refuse("could not compute the tree (git write-tree failed)")
+    _append_ledger_row(root, {
+        "ts": _now_iso(), "gate": PROVENANCE_EVENT, "exit": 0, "change": change,
+        "tree": tree, "approved_by": _read_approved_by(root, change),
+        "agent_id": agent_id, "transcript": transcript,
+    })
+    return 0
+
 # plan-send-backs D3: the two closed sets of a recorded send-back, defined
 # once here and resolved by the writer and by `gates stats --plans`. `checker`
 # is not a sender: a checker's send-back is already a `plan-review` row.
@@ -6133,6 +6210,8 @@ PLAN_RETURN_CLASSES = (
 
 
 def cmd_review(m: dict, root: Path, args) -> int:
+    if args.review_cmd == "provenance":
+        return _review_provenance(root)
     if args.review_cmd != "record":
         sys.exit(f"gatedloop: unknown review subcommand '{args.review_cmd}'")
 
@@ -6156,6 +6235,13 @@ def cmd_review(m: dict, root: Path, args) -> int:
         return 1
 
     clean = args.verdict == "clean"
+    # review-provenance D2: `subagent` only when the host recorded the review
+    # subagent's stop on exactly this tree; every other review (no record, or
+    # the index moved on since) is `inline`.
+    via = "subagent" if any(
+        r.get("gate") == PROVENANCE_EVENT and r.get("tree") == tree
+        for r in _read_ledger_rows(root, change)
+    ) else "inline"
     _append_ledger_row(root, {
         "ts": _now_iso(), "gate": "review", "exit": 0 if clean else 1,
         "duration_ms": None, "change": change, "task": getattr(args, "task", None),
@@ -6163,14 +6249,14 @@ def cmd_review(m: dict, root: Path, args) -> int:
         "approved_by": _read_approved_by(root, change), "sha": None,
         # split-test-author D7: `authored` marks the review over a change's
         # whole authored test set; `None` is a per-task review, as before.
-        "scope": getattr(args, "scope", None),
+        "scope": getattr(args, "scope", None), "via": via,
     })
     if clean:
         _write_marker(root, "review", tree)
     where = f" for task {args.task}" if getattr(args, "task", None) else ""
     print(
         f"gatedloop: recorded convention review ({args.verdict}){where} on tree "
-        f"{tree} in {_ledger_path(root, change)}"
+        f"{tree} in {_ledger_path(root, change)} via: {via}"
     )
     return 0
 
@@ -6609,6 +6695,80 @@ def _authoring_state(rows: list[dict]) -> dict | None:
     return state
 
 
+# checkable-disputes D1, D6: a dispute cites evidence the shim can resolve.
+CITATION_FORMS = ("`path`, `path:line`, `path:a-b` or "
+                  "`spec:<capability>#<scenario name>`")
+_SCENARIO_HEADING_RE = re.compile(r"^####\s+Scenario:\s*(.+?)\s*$", re.MULTILINE)
+
+
+def _collapse_ws(text: str) -> str:
+    return " ".join(text.split()).lower()
+
+
+def _scenario_resolves(root: Path, change: str, capability: str, scenario: str) -> bool:
+    want = _collapse_ws(scenario)
+    if not capability or not want or "/" in capability or capability in (".", ".."):
+        return False
+    for spec in (root / "openspec" / "changes" / change / "specs" / capability / "spec.md",
+                 root / "openspec" / "specs" / capability / "spec.md"):
+        try:
+            text = spec.read_text()
+        except (OSError, UnicodeDecodeError):
+            continue
+        if any(_collapse_ws(h) == want for h in _SCENARIO_HEADING_RE.findall(text)):
+            return True
+    return False
+
+
+def _regular_file_in_root(root: Path, rel: str) -> Path | None:
+    if not rel or Path(rel).is_absolute():
+        return None
+    try:
+        target = (root / rel).resolve()
+        target.relative_to(root.resolve())
+    except (ValueError, OSError):
+        return None
+    return target if target.is_file() else None
+
+
+def _path_citation_resolves(root: Path, citation: str) -> bool:
+    path, lines = citation, None
+    if not _regular_file_in_root(root, path) and ":" in citation:
+        path, lines = citation.rsplit(":", 1)
+    target = _regular_file_in_root(root, path)
+    if not target:
+        return False
+    if lines is None:
+        return True
+    m = re.fullmatch(r"(\d+)(?:-(\d+))?", lines)
+    if not m:
+        return False
+    start = int(m.group(1))
+    end = int(m.group(2)) if m.group(2) is not None else start
+    try:
+        total = len(target.read_text(errors="replace").splitlines())
+    except OSError:
+        return False
+    return 1 <= start <= end <= total
+
+
+def unresolved_citations(root: Path, change: str, citations: list[str]) -> list[str]:
+    """The citations that do not resolve, in input order (checkable-disputes
+    D6). A path resolves to a regular file inside `root` (1-based lines); a
+    `spec:<capability>#<scenario>` to a scenario in the change's delta specs
+    or the main specs. The holding area is never searched."""
+    out = []
+    for c in citations:
+        if c.startswith("spec:"):
+            cap, sep, scenario = c[len("spec:"):].partition("#")
+            ok = bool(sep) and _scenario_resolves(root, change, cap.strip(), scenario)
+        else:
+            ok = _path_citation_resolves(root, c)
+        if not ok:
+            out.append(c)
+    return out
+
+
 def _tests_refuse(message: str) -> int:
     print(f"gatedloop: {message} Nothing was written.", file=sys.stderr)
     return 1
@@ -6705,9 +6865,35 @@ def _oracle_handoff_problems(m: dict, root: Path, change: str, held_tests: dict,
     return problems
 
 
+def _defence_flag_refusal(args) -> int | None:
+    """checkable-disputes D6, check (1): the flag combinations `--defend` and
+    `--cite` allow, before the holding area is read."""
+    defend = getattr(args, "defend", None)
+    cites = getattr(args, "cite", None) or []
+    if defend is None:
+        if cites:
+            return _tests_refuse("refusing --cite on a handoff without --defend — a "
+                                 "citation is the evidence for a defence.")
+        return None
+    if not getattr(args, "task", None):
+        return _tests_refuse("refusing --defend without --task — a defence answers "
+                             "one task's defect.")
+    if getattr(args, "dry_run", False):
+        return _tests_refuse("refusing --defend with --dry-run — a dry run records "
+                             "nothing, so it cannot record a defence.")
+    if not cites:
+        return _tests_refuse("refusing --defend without a --cite — a defence points "
+                             f"at its evidence, of the forms {CITATION_FORMS}.")
+    return None
+
+
 def _tests_handoff(m: dict, root: Path, args) -> int:
     change = args.change
     only = getattr(args, "task", None)
+    refused = _defence_flag_refusal(args)
+    if refused is not None:
+        return refused
+    defend = getattr(args, "defend", None)
     # plan-preflight D9: a dry run reads the preflight store, runs every
     # refusal but the tag-drift comparison, and writes no row and no object.
     dry = getattr(args, "dry_run", False)
@@ -6786,6 +6972,32 @@ def _tests_handoff(m: dict, root: Path, args) -> int:
                 continue
             base[path] = _file_blob(root, path)
 
+    if defend is not None:
+        previous = ((_authoring_state(rows) or {}).get("tests") or {}).get(only)
+        if tests.get(only) != previous:
+            return _tests_refuse(
+                f"refusing --defend for task {only} — its held tests differ from its "
+                "previous handoff. Changed tests are a revision: hand them off "
+                "without --defend."
+            )
+        after_handoff = False
+        answerable = False
+        for r in rows:
+            if r.get("gate") == TESTS_HANDOFF_EVENT and r.get("task") in (None, "", only):
+                after_handoff, answerable = True, False
+            elif after_handoff and r.get("gate") == TEST_DEFECT_EVENT and r.get("task") == only:
+                answerable = True
+        if not answerable:
+            return _tests_refuse(
+                f"refusing --defend for task {only} — no test defect for it follows "
+                "its previous handoff, so there is nothing to answer."
+            )
+        unresolved = unresolved_citations(root, change, list(args.cite))
+        if unresolved:
+            return _tests_refuse(
+                f"refusing --defend for task {only} — these citations do not "
+                f"resolve: {', '.join(unresolved)}. Accepted forms: {CITATION_FORMS}."
+            )
     for task, path in _undeclared_overwrites(root, change, tests, base, known_base):
         print(f"gatedloop: advisory: task {task} overwrites existing {path} without "
               "declaring it (rewrites: on its oracle tag); its author could not see "
@@ -6796,8 +7008,15 @@ def _tests_handoff(m: dict, root: Path, args) -> int:
         "change": change, "task": only, "tree": None, "attempt": None,
         "approved_by": _read_approved_by(root, change), "sha": None,
         "author": author, "tests": tests, "base": base, "no_behaviour": reasons,
-        "characterization": characterization,
+        "characterization": characterization, "disputes": DISPUTES_CITED,
     })
+    if defend is not None:
+        _append_ledger_row(root, {
+            "ts": _now_iso(), "gate": TEST_DEFENCE_EVENT, "exit": None, "duration_ms": 0,
+            "change": change, "task": only, "tree": None, "attempt": None,
+            "approved_by": _read_approved_by(root, change), "sha": None,
+            "detail": defend, "cites": list(args.cite),
+        })
     n_tests = sum(len(v) for v in tests.values())
     scope = f"task {only}" if only else f"{len(tests) + len(reasons)} task(s)"
     print(
@@ -6896,6 +7115,22 @@ def _tests_place(m: dict, root: Path, args) -> int:
         return _tests_refuse(
             f"no handoff recorded for '{change}' — there is nothing to place. "
             f"Dispatch the test author, then `gates tests handoff {change}`."
+        )
+    # sync-merge-lock D5: the held tests are held to the task's CURRENT tag
+    # (a sync may have amended it after the handoff) before anything moves.
+    # Drift is the lock's to check; the change-wide untagged message is not.
+    contradictions = [
+        p for p in _oracle_handoff_problems(
+            m, root, change, state["tests"], state["no_behaviour"],
+            state["characterization"], task, drift=False)
+        if not p.startswith("loop.task-oracle is required")
+    ]
+    if contradictions:
+        return _tests_refuse(
+            f"refusing to place task {task} for '{change}' — its held tests contradict "
+            "the task's current oracle tag:\n  - " + "\n  - ".join(contradictions)
+            + f"\nRe-dispatch the author for {task}, then `gates tests handoff "
+            f"{change} --task {task}`."
         )
     if task in state["no_behaviour"]:
         # The reason lives on in the handoff row; the file's job is done.
@@ -7502,8 +7737,9 @@ def _lock_problems(root: Path, change: str, rows: list[dict], state: dict,
         return problems
     current = only or _current_task_after_handoff(rows)
     staged_paths = _staged_diff_paths(root)
+    sync_own = _sync_own_paths(root, change, staged_paths) if staged_paths else set()
     implementing = staged_paths is None or any(
-        not p.startswith(STATE_PREFIXES) for p in staged_paths
+        not p.startswith(STATE_PREFIXES) and p not in sync_own for p in staged_paths
     )
     if current and implementing and current not in active:
         if current in state["tests"]:
@@ -7687,6 +7923,7 @@ def _tests_check(m: dict, root: Path, args) -> int:
 # author re-declares the task or rewrites its tests, and a second one goes
 # to a human.
 TEST_DEFECT_KINDS = ("setup", "assertion", "green")
+DISPUTES_CITED = "cited"
 MAX_TEST_DEFECTS_BY_KIND = {"setup": 3, "assertion": 2, "green": 1}
 TEST_DEFECT_HALT_CAUSE = {"setup": "weak-spec", "assertion": "oracle-conflict",
                           "green": "oracle-conflict"}
@@ -7697,6 +7934,46 @@ def test_defect_kind(row: dict) -> str:
     reads as `assertion`, the conservative reading (design D3)."""
     kind = row.get("kind")
     return kind if kind in TEST_DEFECT_KINDS else "assertion"
+
+
+def _governing_handoff(rows: list[dict], task: str) -> dict | None:
+    """The latest `tests-handoff` row that is a full handoff or a `--task`
+    handoff of `task` (checkable-disputes D6)."""
+    found = None
+    for r in rows:
+        if r.get("gate") == TESTS_HANDOFF_EVENT and r.get("task") in (None, "", task):
+            found = r
+    return found
+
+
+def _exchange_entries(rows: list[dict], task: str) -> list[dict]:
+    """The task's defects and defences in ledger order (checkable-disputes
+    D4, D6); a legacy kindless defect reads as `assertion`."""
+    out = []
+    for r in rows:
+        if r.get("task") != task:
+            continue
+        if r.get("gate") == TEST_DEFECT_EVENT:
+            out.append({"event": TEST_DEFECT_EVENT, "kind": test_defect_kind(r),
+                        "detail": r.get("detail"), "cites": list(r.get("cites") or [])})
+        elif r.get("gate") == TEST_DEFENCE_EVENT:
+            out.append({"event": TEST_DEFENCE_EVENT, "kind": None,
+                        "detail": r.get("detail"), "cites": list(r.get("cites") or [])})
+    return out
+
+
+def _exchange_lines(entries: list[dict], indent: str) -> list[str]:
+    """One line per defect or defence, each followed by its citations line."""
+    lines, n = [], 0
+    for e in entries:
+        if e["event"] == TEST_DEFECT_EVENT:
+            n += 1
+            lines.append(f"{indent}defect {n} ({e['kind']}): {e['detail']}")
+        else:
+            lines.append(f"{indent}defence: {e['detail']}")
+        if e["cites"]:
+            lines.append(f"{indent}  cites: {', '.join(e['cites'])}")
+    return lines
 
 
 def _tests_defect(m: dict, root: Path, args) -> int:
@@ -7727,6 +8004,13 @@ def _tests_defect(m: dict, root: Path, args) -> int:
             f"no handoff recorded for '{change}' — there is no authored test to "
             "record a defect against."
         )
+    cites = list(getattr(args, "cite", None) or [])
+    if kind == "green" and cites:
+        return _tests_refuse(
+            f"refusing --cite with --kind green for task {task} — a green "
+            "defect's evidence is its recorded run, which the shim checks, so it "
+            "takes no citation."
+        )
     earlier = [r for r in rows if r.get("gate") == TEST_DEFECT_EVENT
                and r.get("task") == task and test_defect_kind(r) == kind]
     cap = MAX_TEST_DEFECTS_BY_KIND[kind]
@@ -7741,11 +8025,13 @@ def _tests_defect(m: dict, root: Path, args) -> int:
                 f"{task} --detail \"test-defect {task}: still green after re-handoff\"`."
             )
         if kind == "assertion":
+            exchange = "\n".join(_exchange_lines(_exchange_entries(rows, task), "  "))
             return _tests_refuse(
                 f"refusing assertion test defect {cap + 1} for task {task} — "
-                f"author and implementer have disagreed {len(earlier)} times "
-                f"({prior}). This goes to a human: `gates halt record {cause} "
-                f"--task {task} --detail \"test-defect {task}: <both positions>\"`."
+                f"author and implementer have disagreed {len(earlier)} times. "
+                f"This goes to a human: `gates halt record {cause} "
+                f"--task {task} --detail \"test-defect {task}: <both positions>\"`. "
+                f"The exchange so far:\n{exchange}\n"
             )
         return _tests_refuse(
             f"refusing setup test defect {cap + 1} for task {task} — the author "
@@ -7754,11 +8040,43 @@ def _tests_defect(m: dict, root: Path, args) -> int:
             f"record {cause} --task {task} --detail \"test-defect {task}: <what "
             "the tests could not run against>\"`."
         )
+    governing = _governing_handoff(rows, task)
+    cited = bool(governing and governing.get("disputes") == DISPUTES_CITED)
+    if cited and kind != "green" and not cites:
+        return _tests_refuse(
+            f"refusing a {kind} test defect for task {task} with no --cite — "
+            "point at the failing assertion or fixture and the spec scenario it "
+            f"contradicts, with one or more `--cite` of the forms {CITATION_FORMS}."
+        )
+    unresolved = unresolved_citations(root, change, cites)
+    if unresolved:
+        return _tests_refuse(
+            f"refusing the test defect for task {task} — these citations do not "
+            f"resolve: {', '.join(unresolved)}. Accepted forms: {CITATION_FORMS}."
+        )
+    if cited and kind == "green":
+        oracle_gate = _task_oracle_gate(root, change, task)
+        placed_at = -1
+        for i, r in enumerate(rows):
+            if r.get("gate") == TESTS_PLACED_EVENT and (
+                    r.get("task") == task or task in (r.get("tests") or {})):
+                placed_at = i
+        passed = placed_at >= 0 and any(
+            r.get("gate") == oracle_gate and r.get("task") == task and r.get("exit") == 0
+            for r in rows[placed_at + 1:])
+        if not passed:
+            return _tests_refuse(
+                f"refusing a green test defect for task {task} — no passing run of "
+                f"its oracle gate `{oracle_gate}` is recorded since its latest "
+                f"placement. Run `gates run {oracle_gate} --task {task}` against "
+                "the placed tests and see it pass first; the recorded run is the "
+                "evidence a green defect rests on."
+            )
     _append_ledger_row(root, {
         "ts": _now_iso(), "gate": TEST_DEFECT_EVENT, "exit": None, "duration_ms": 0,
         "change": change, "task": task, "tree": _head_tree(root), "attempt": None,
         "approved_by": _read_approved_by(root, change), "sha": None,
-        "detail": detail, "kind": kind,
+        "detail": detail, "kind": kind, "cites": cites or None,
     })
     print(
         f"gatedloop: recorded {kind} test defect {len(earlier) + 1} of "
@@ -7804,6 +8122,11 @@ def _tests_show_doc(m: dict, root: Path, change: str) -> dict:
     # authored-test-kinds D3: each defect with its kind, so a mislabelled
     # one is visible; a kindless legacy row reads as `assertion`.
     defect_log: dict[str, list[dict]] = {}
+    exchanges: dict[str, list[dict]] = {}
+    for r in rows:
+        if r.get("gate") in (TEST_DEFECT_EVENT, TEST_DEFENCE_EVENT) and r.get("task") \
+                and r["task"] not in exchanges:
+            exchanges[r["task"]] = _exchange_entries(rows, r["task"])
     for r in rows:
         if r.get("gate") == TEST_DEFECT_EVENT and r.get("task"):
             defect_log.setdefault(r["task"], []).append(
@@ -7831,6 +8154,7 @@ def _tests_show_doc(m: dict, root: Path, change: str) -> dict:
         "handoff": state is not None,
         "authors": state["authors"] if state is not None else [],
         "tasks": tasks,
+        "exchanges": exchanges,
     }
 
 
@@ -7962,6 +8286,18 @@ def _preflight_show(m: dict, root: Path, change: str, args) -> int:
     return 0
 
 
+def _exchange_lines_show(entries: list[dict]) -> list[str]:
+    lines = []
+    for e in entries:
+        if e["event"] == TEST_DEFECT_EVENT:
+            lines.append(f"        defect ({e['kind']}): {e['detail']}")
+        else:
+            lines.append(f"        defence: {e['detail']}")
+        if e["cites"]:
+            lines.append(f"          cites: {', '.join(e['cites'])}")
+    return lines
+
+
 def _tests_show(m: dict, root: Path, args) -> int:
     change = args.change or _tests_change_or_refuse(root, args, "show")
     if change is None:
@@ -7995,8 +8331,8 @@ def _tests_show(m: dict, root: Path, args) -> int:
                 counts = (f"+{rw['added']} -{rw['removed']} vs base" if rw["added"] is not None
                           else "no base to compare")
                 print(f"        rewrites {path} ({counts})")
-        for d in t["defect_log"]:
-            print(f"        defect ({d['kind']}): {d['detail']}")
+        for line in _exchange_lines_show(doc["exchanges"].get(task, [])):
+            print(line)
     return 0
 
 
@@ -9769,6 +10105,26 @@ def _plan_resume(m: dict, root: Path, args) -> int:
         print("gatedloop: gates plan resume needs a --reason: what the human decided.",
               file=sys.stderr)
         return 1
+    returned_flags = ("by", "cls", "words", "words_file", "ref", "detail")
+    fields = None
+    if any(getattr(args, k, None) is not None for k in returned_flags):
+        # D4: any send-back flag means the whole send-back is required, and it
+        # is validated before the first write so a refusal leaves neither row.
+        missing = [flag for flag, key in (("--by", "by"), ("--class", "cls"))
+                   if getattr(args, key, None) is None]
+        if getattr(args, "words", None) is None and getattr(args, "words_file", None) is None:
+            missing.append("--words")
+        if missing:
+            print("gatedloop: a send-back on resume needs --by, --class and --words (or "
+                  f"--words-file); missing: {', '.join(missing)}. Nothing was written.",
+                  file=sys.stderr)
+            return 1
+        refusal, fields = _plan_returned_fields(args)
+        if refusal:
+            print(refusal, file=sys.stderr)
+            return 1
+    if fields:
+        _plan_write_returned(root, change, fields)
     loop, _rnd = _plan_loop_position(_plan_rows(root, change))
     digests = _plan_digests(root, change)
     _plan_row(root, change, PLAN_ROUND_EVENT, loop=loop + 1, round=0, outcome="resume",
@@ -10319,9 +10675,11 @@ def _usage_show(root: Path, args) -> int:
 # code controls. A future event kind added to the shim must be added here
 # too — a test pins today's set.
 
+PROVENANCE_EVENT = "review-provenance"
 TESTS_HANDOFF_EVENT = "tests-handoff"
 TESTS_PLACED_EVENT = "tests-placed"
 TEST_DEFECT_EVENT = "test-defect"
+TEST_DEFENCE_EVENT = "test-defence"
 
 NON_GATE_EVENTS = frozenset({
     "merge", "taint", "taint-clear", "review", TASK_BASELINE_EVENT,
@@ -10333,7 +10691,7 @@ NON_GATE_EVENTS = frozenset({
     # acceptance-gate D2: a human's verdict on the increment, never a gate run.
     ACCEPTANCE_EVENT,
     # split-test-author D4: the authored-test lifecycle, never a gate run.
-    TESTS_HANDOFF_EVENT, TESTS_PLACED_EVENT, TEST_DEFECT_EVENT,
+    TESTS_HANDOFF_EVENT, TESTS_PLACED_EVENT, TEST_DEFECT_EVENT, TEST_DEFENCE_EVENT,
     # merge-pull-request D4: the implementer's readiness, never a gate run.
     READY_EVENT,
     # retry-budget D3/D4: a lesson and a fresh restart, never a gate run.
@@ -10342,6 +10700,9 @@ NON_GATE_EVENTS = frozenset({
     USAGE_EVENT,
     # plan-preflight D5: the plan loop's record-only rows, never a gate run.
     "plan-round", "plan-review",
+    # review-provenance D1: the host's record of a review subagent's stop,
+    # never a gate run.
+    PROVENANCE_EVENT,
 })
 
 DEFAULT_IDLE_GAP_MINUTES = 30
@@ -13060,6 +13421,99 @@ def _staged_diff_paths(root: Path) -> list[str] | None:
     return [p for p in out.stdout.splitlines() if p.strip()]
 
 
+def _sync_own_paths(root: Path, change: str, staged_paths: list[str]) -> set[str]:
+    """The staged paths that are a qualifying sync's own result (design D1-D4
+    of `sync-merge-lock`): empty unless a one-parent merge in progress brings
+    a commit the merge target already contains. A path is the sync's own
+    when its staged state equals its state at `MERGE_HEAD`, in the tree
+    `git merge-tree --write-tree HEAD MERGE_HEAD` prints, or -- for the
+    change's `tasks.md` -- `MERGE_HEAD`'s text with `HEAD`'s ticks applied.
+    Anything else (a hand resolution, an edit after the merge started) is
+    not, and keeps counting as implementing."""
+    def git(*args, **kw):
+        return subprocess.run(["git", *args], cwd=root, capture_output=True, **kw)
+
+    mh_file = git("rev-parse", "--git-path", "MERGE_HEAD", text=True)
+    if mh_file.returncode != 0:
+        return set()
+    mh_path = Path(mh_file.stdout.strip())
+    if not mh_path.is_absolute():
+        mh_path = root / mh_path
+    try:
+        heads = mh_path.read_text().split()
+    except OSError:
+        return set()
+    if len(heads) != 1:
+        return set()
+    merge_head = heads[0]
+    target, _why = _resolve_merge_target(root)
+    if target is None:
+        return set()
+    if git("merge-base", "--is-ancestor", merge_head, target).returncode != 0:
+        return set()
+
+    staged: dict[str, str] = {}
+    ls = git("ls-files", "--stage", "-z")
+    if ls.returncode != 0:
+        return set()
+    for rec in ls.stdout.split(b"\0"):
+        meta, sep, path = rec.partition(b"\t")
+        parts = meta.split()
+        if sep and len(parts) == 3 and parts[2] == b"0":
+            staged[path.decode()] = parts[1].decode()
+
+    def state_in(tree_ish: str, path: str) -> str | None:
+        out = git("rev-parse", "--verify", "--quiet", f"{tree_ish}:{path}", text=True)
+        return out.stdout.strip() if out.returncode == 0 else None
+
+    merged_tree = None
+    mt = git("merge-tree", "--write-tree", "HEAD", merge_head, text=True)
+    if mt.returncode in (0, 1) and mt.stdout.strip():
+        merged_tree = mt.stdout.splitlines()[0].strip()
+
+    tasks_rel = f"openspec/changes/{change}/tasks.md"
+    expected_tasks = None
+    head_text = _blob_at(root, "HEAD", tasks_rel)
+    target_text = _blob_at(root, merge_head, tasks_rel)
+    if head_text is not None and target_text is not None:
+        ticked = _checked_task_ids(head_text)
+        present = {m.group(1) for m in map(_TASK_LINE_RE.match, target_text.splitlines()) if m}
+        if ticked <= present:
+            lines = []
+            for line in target_text.splitlines(keepends=True):
+                m = _TASK_LINE_RE.match(line)
+                if m and m.group(1) in ticked:
+                    line = re.sub(r"\[ \]", "[x]", line, count=1)
+                lines.append(line)
+            expected_tasks = "".join(lines)
+
+    own: set[str] = set()
+    for path in staged_paths:
+        if path not in staged:
+            if path in {p for p in _unmerged_paths(git)}:
+                continue  # still conflicted: not resolved by the sync
+        have = staged.get(path)
+        if have == state_in(merge_head, path):
+            own.add(path)
+        elif merged_tree is not None and have == state_in(merged_tree, path):
+            own.add(path)
+        elif path == tasks_rel and expected_tasks is not None and have is not None:
+            h = git("hash-object", "--stdin", input=expected_tasks.encode())
+            if h.returncode == 0 and h.stdout.decode().strip() == have:
+                own.add(path)
+    return own
+
+
+def _unmerged_paths(git) -> list[str]:
+    out = git("ls-files", "--unmerged", "-z")
+    paths = []
+    for rec in out.stdout.split(b"\0"):
+        _meta, sep, path = rec.partition(b"\t")
+        if sep:
+            paths.append(path.decode())
+    return paths
+
+
 def _staged_change_dirs(staged: list[str]) -> list[str]:
     """The distinct `openspec/changes/<name>` directories touched by the
     staged diff, in a stable order -- what `openspec validate` runs against,
@@ -15494,6 +15948,29 @@ def _merge_prove_head(m: dict, root: Path, change: str, require_acceptance: bool
                 f"defect <N.M>` and its author; restore it on '{change}', then merge."
             )
 
+    # review-provenance D4: how each task's (and the authored set's) latest
+    # clean review ran. A task with no clean review is not this check's
+    # concern: review never gated a commit. A row with no `via` predates the
+    # field and counts as inline.
+    latest: dict = {}
+    for r in rows:
+        if r.get("gate") == "review" and r.get("exit") == 0:
+            key = "authored set" if r.get("scope") == "authored" else r.get("task")
+            if key:
+                latest[key] = r
+    inline = [k for k, r in latest.items() if r.get("via") != "subagent"]
+    if inline and ((m.get("loop") or {}).get("review") == "isolated"):
+        problems.append(
+            "gatedloop: `loop.review: isolated` refuses a review that ran inline; "
+            f"inline: {', '.join(str(k) for k in inline)}.\n  -> re-run each as the "
+            "`convention-review` subagent (staged index, then `gates review record clean`), then merge."
+        )
+    elif inline:
+        print(
+            f"gatedloop: merge — {len(inline)} review(s) ran inline "
+            "(loop.review: recorded; set isolated to refuse them)"
+        )
+
     if require_acceptance:
         rc, _out, err = _captured(_acceptance_check, m, root, argparse.Namespace(tree=tree, change=change))
         if rc != 0:
@@ -16424,6 +16901,8 @@ def _build_parser() -> argparse.ArgumentParser:
         help="`authored`: the review over a change's whole authored test set, before implementation (default: a per-task review)",
     )
     sp_rec.set_defaults(fn=cmd_review)
+    sp_prov = review_sub.add_parser("provenance", help="called only by the bundled SubagentStop hook: record a review subagent's stop from the hook JSON on stdin")
+    sp_prov.set_defaults(fn=cmd_review)
 
     sp = sub.add_parser("halt", help="record why the loop stopped: a `halt` ledger row with a cause from the closed set")
     halt_sub = sp.add_subparsers(dest="halt_cmd", required=True)
@@ -16503,6 +16982,10 @@ def _build_parser() -> argparse.ArgumentParser:
     sp_th.add_argument("change")
     sp_th.add_argument("--task", help="re-record one task only; supersedes that task's earlier entry")
     sp_th.add_argument("--inline", action="store_true", help="the implementer authored these itself (loop.test-author: inline)")
+    sp_th.add_argument("--defend", metavar="WHY",
+                       help="answer the task's latest defect: re-hand off its tests unchanged and record this reason as a `test-defence` row (needs --task and --cite)")
+    sp_th.add_argument("--cite", action="append", default=[],
+                       help="evidence for --defend, repeatable: path, path:line, path:a-b or spec:<capability>#<scenario>")
     sp_th.add_argument("--dry-run", dest="dry_run", action="store_true",
                        help="run every refusal against the preflight store (all but the tag-drift comparison); record no row and write no git object")
     sp_th.set_defaults(fn=cmd_tests)
@@ -16520,6 +17003,8 @@ def _build_parser() -> argparse.ArgumentParser:
     sp_td.add_argument("--kind", required=True, choices=TEST_DEFECT_KINDS,
                        help="setup: the test cannot run as written; assertion: it asserts the wrong behaviour; green: it passed before any implementation")
     sp_td.add_argument("--detail", required=True, help="why the test is wrong")
+    sp_td.add_argument("--cite", action="append", default=[],
+                       help="evidence for a setup or assertion defect, repeatable: path, path:line, path:a-b or spec:<capability>#<scenario> (a green defect takes none)")
     sp_td.add_argument("--change", help="change name (default: current branch)")
     sp_td.set_defaults(fn=cmd_tests)
     sp_tw = tests_sub.add_parser("show", help="print the authoring state: author, each task's tests or reason, placement, defects")
@@ -16573,6 +17058,12 @@ def _build_parser() -> argparse.ArgumentParser:
     sp_pu = plan_sub.add_parser("resume", help="start a new plan loop with a fresh round budget, after a human's answer (a `plan-round` resume row)")
     sp_pu.add_argument("change")
     sp_pu.add_argument("--reason", required=True, help="what the human decided")
+    sp_pu.add_argument("--by", help="record the send-back that caused this resume: " + ", ".join(PLAN_RETURN_SENDERS))
+    sp_pu.add_argument("--class", dest="cls", help="the send-back's class, one of: " + ", ".join(PLAN_RETURN_CLASSES))
+    sp_pu.add_argument("--words", help="the sender's exact words")
+    sp_pu.add_argument("--words-file", metavar="PATH", help="a UTF-8 file holding the sender's words, kept exactly")
+    sp_pu.add_argument("--ref", help="where it was said")
+    sp_pu.add_argument("--detail", help="what `other` means")
     sp_pu.set_defaults(fn=cmd_plan)
     sp_pw = plan_sub.add_parser("returned", help="record a send-back: who sent the plan back, its class and their exact words (a `plan-returned` row; decides nothing)")
     sp_pw.add_argument("change")
