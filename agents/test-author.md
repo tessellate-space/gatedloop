@@ -22,6 +22,8 @@ The brief's **Declared rewrites** section prints, under each task whose tag ends
 
 You explore nothing beyond these. Budget: the brief, one read per listed file, and your writes — well under 40 tool calls for a typical change. Work one task group at a time. A change you cannot author within that budget is a planning problem: return it as a blocking question (§6), not a partial handoff.
 
+When your dispatcher names tasks, author only those and leave every other task's directory in the holding area exactly as it is.
+
 ## 2. The boundary
 - Never read a function body of the code under change. Where a signature does not say what you need, that is a question for §6, not a reason to read the body.
 - Never read the *contents* of an existing test file, with one exception: a file a task's tag declares under `rewrites:`, which you read **from the brief's Declared rewrites section only**. Never open that path itself, and never read any other existing test. For every other test, the brief tells you where tests live and what they are called; follow that location and naming. Build on the shared fixtures and helpers it lists, which you may read.

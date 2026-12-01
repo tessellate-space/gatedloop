@@ -126,9 +126,10 @@ the plan PR, and nothing in approval, handoff or merge reads them. The tier's fl
 the paths a plan names, so a plan that names fewer paths computes a lower floor; the
 implementability lens flags a task that changes code without naming it. Declaring an
 external classifier sends the plan digest to that provider. The preflight's held tests
-are not yet the handed-off ones: the test author runs again after approval until
-`approved-tests` lands, and the `gatedloop/preflight/<change>` branch is deleted by hand
-once the change is archived.
+are the handed-off ones: the approved plan binds the snapshot's tree, `gates tests adopt`
+writes those tests into the holding area after approval, only tasks whose inputs moved go
+to the author again, and the `gatedloop/preflight/<change>` branch is deleted once the
+change is archived.
 
 ### A scoped `ci` or `unit` errs full on an unmatched path — *shipped*
 

@@ -60,6 +60,8 @@ class PlanSnapshotTest(unittest.TestCase):
         return git(root or self.r.root, "rev-parse", "--verify", "-q", REF, check=False).stdout.strip()
 
     def test_save_moves_only_the_branch(self):
+        """The one working-tree change a save makes is the change's
+        `.openspec.yaml` carrying the snapshot's tree (approved-tests D1)."""
         self.author_round()
         head = git(self.r.root, "rev-parse", "HEAD").stdout
         index = git(self.r.root, "ls-files", "-s").stdout
@@ -72,7 +74,14 @@ class PlanSnapshotTest(unittest.TestCase):
         self.assertIn(f"git push origin {BRANCH}", out.stdout)
         self.assertEqual(git(self.r.root, "rev-parse", "HEAD").stdout, head)
         self.assertEqual(git(self.r.root, "ls-files", "-s").stdout, index)
-        self.assertEqual(self.r.status(), status)
+        yaml_rel = f"{self.r.rel_dir}/.openspec.yaml"
+        self.assertEqual(self.r.status(), status + f" M {yaml_rel}\n")
+        tree = git(self.r.root, "rev-parse", f"{tip}^{{tree}}").stdout.strip()
+        diff = git(self.r.root, "diff", "-U0", "--", yaml_rel).stdout.splitlines()
+        added = [x for x in diff if x.startswith("+") and not x.startswith("+++")]
+        removed = [x for x in diff if x.startswith("-") and not x.startswith("---")]
+        self.assertEqual(added, [f"+x-gatedloop-preflight-tree: {tree}"])
+        self.assertEqual(removed, [])
         self.assertEqual(git(self.r.root, "branch", "--show-current").stdout.strip(), f"plan/{CHANGE}")
         files = git(self.r.root, "ls-tree", "-r", "--name-only", tip).stdout.split()
         self.assertIn("authored/1.1/tests/test_widget.py.authored", files)

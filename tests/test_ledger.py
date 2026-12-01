@@ -77,6 +77,9 @@ LEDGER_FIELDS = {
     # plan-send-backs D2: the send-back row's sender, the sender's words and
     # the ref, on `plan-returned` rows only; `None` on every other row.
     "by", "words", "ref",
+    # approved-tests design D3: the adopted snapshot's tree and the tasks
+    # adopted from it, on `tests-handoff` rows only; `None` on every other row.
+    "preflight_tree", "adopted",
 }
 
 NO_LIVE_CHECK_ANYWHERE = 'gatesVersion: 1\ngates:\n  ci: "true"\n'

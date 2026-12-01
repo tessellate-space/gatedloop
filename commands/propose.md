@@ -127,7 +127,10 @@ somewhere a human can grant it — this command is that somewhere.
       **amended** (a light pass whose lens had findings): amend the plan against them;
       the single pass is spent, so the loop ends there. **open**: amend the plan against
       the round's findings and go to (b). A finding is a reason to change the plan,
-      never a reason to edit a held test or a recorded row.
+      never a reason to edit a held test or a recorded row. After the loop's final
+      `gates plan save <name>`, `openspec/changes/<name>/.openspec.yaml` carries the new
+      `x-gatedloop-preflight-tree` line: step 6 stages it with the plan, so the approval
+      binds the tree.
    g. **A question or a stall stops the loop.** Do not open another round. The PR opens
       as a draft (step 7), with the question and its options, or the stall, at the top
       of its body. After a human answers or decides, record the send-back when the
@@ -154,7 +157,7 @@ somewhere a human can grant it — this command is that somewhere.
    `git commit` is hook-gated on a fresh `ci` marker matching the staged tree (design
    D1) — this commit is no exception, so run the gate first:
    ```bash
-   git add openspec/changes/<name>
+   git add openspec/changes/<name>        # includes .openspec.yaml, with the saved preflight tree
    git add .gatedloop/runs/<name>.jsonl   # when it exists
    gates run ci
    git commit -m "propose: <name>"

@@ -79,6 +79,8 @@
   "by",
   "words",
   "ref",
+  "preflight_tree",
+  "adopted",
   "v",
   "disputes",
   "cites"
@@ -816,6 +818,13 @@
   "tests": {
    "options": [],
    "positionals": [],
+   "visibility": "public"
+  },
+  "tests adopt": {
+   "options": [],
+   "positionals": [
+    "change"
+   ],
    "visibility": "public"
   },
   "tests brief": {

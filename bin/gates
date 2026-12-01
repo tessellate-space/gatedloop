@@ -5319,6 +5319,12 @@ LEDGER_ROW_FIELDS = (
     # class goes in `cause`, as an intervention's kind does. `None` on every
     # other row kind. Appended per the union rule; the row version stays 1.
     "by", "words", "ref",
+    # approved-tests D3: on a full `tests-handoff` row only -- the snapshot
+    # tree whose adoption `ADOPTED.json` recorded, and the task ids (in
+    # `tasks.md` order) whose held files still equal it; `None` on every
+    # other row kind and on a handoff that read no `ADOPTED.json`. Appended
+    # before `v` (checkable-disputes pins the last three); the version stays 1.
+    "preflight_tree", "adopted",
     # stability-contract D1: the row version, set by `_append_ledger_row`
     # itself on every row (as `session` is), so no caller can omit or forge
     # it. A row without the key was written before the field existed and is
@@ -7067,13 +7073,25 @@ def _tests_handoff(m: dict, root: Path, args) -> int:
               "declaring it (rewrites: on its oracle tag); its author could not see "
               "that file")
     author = "inline" if getattr(args, "inline", False) else "separate"
+    adoption = None
+    if only is None:
+        adoption, refused = _read_adoption(root, change, area)
+        if refused is not None:
+            return _tests_refuse(refused)
     _append_ledger_row(root, {
         "ts": _now_iso(), "gate": TESTS_HANDOFF_EVENT, "exit": 0, "duration_ms": 0,
         "change": change, "task": only, "tree": None, "attempt": None,
         "approved_by": _read_approved_by(root, change), "sha": None,
         "author": author, "tests": tests, "base": base, "no_behaviour": reasons,
         "characterization": characterization, "disputes": DISPUTES_CITED,
+        "preflight_tree": adoption[0] if adoption else None,
+        "adopted": adoption[1] if adoption else None,
     })
+    if adoption is not None:
+        try:
+            (area / ADOPTED_FILE).unlink()
+        except OSError:
+            pass
     if defend is not None:
         _append_ledger_row(root, {
             "ts": _now_iso(), "gate": TEST_DEFENCE_EVENT, "exit": None, "duration_ms": 0,
@@ -8938,14 +8956,12 @@ def _preflight_write_digests(store: Path, digests: dict[str, str]) -> None:
         json.dumps({"tasks": digests}, indent=2, sort_keys=True) + "\n")
 
 
-def _preflight_reuse(m: dict, root: Path, change: str) -> tuple[list[str], list[str]]:
-    """`(stale, kept)` task ids (D7): stale when its digest moved or is
-    absent from `digests.json`, or when it holds a path a stale task holds
-    (the later task's copy holds the full file); kept otherwise."""
-    store = _preflight_store(root, change)
-    current = _preflight_task_digests(m, root, change)
-    saved = _preflight_read_digests(store)
-    held, _reasons, _char, _problems = _read_holding_area(store / "authored")
+def _preflight_stale(current: dict[str, str], saved: dict[str, str],
+                     held: dict[str, object]) -> tuple[list[str], list[str]]:
+    """`(stale, kept)` task ids (D7, approved-tests D2), in `current`'s order:
+    stale when its digest moved or is absent from `saved`, or when it holds a
+    path a stale task holds (the later task's copy holds the full file); kept
+    otherwise. `held` maps task ids to the paths they hold. Pure."""
     paths = {t: set(files) for t, files in held.items()}
     stale = {t for t in current if saved.get(t) != current[t]}
     grew = True
@@ -8958,6 +8974,15 @@ def _preflight_reuse(m: dict, root: Path, change: str) -> tuple[list[str], list[
                 grew = True
     order = list(current)
     return [t for t in order if t in stale], [t for t in order if t not in stale]
+
+
+def _preflight_reuse(m: dict, root: Path, change: str) -> tuple[list[str], list[str]]:
+    """`(stale, kept)` for the preflight store as it is on disk."""
+    store = _preflight_store(root, change)
+    current = _preflight_task_digests(m, root, change)
+    saved = _preflight_read_digests(store)
+    held, _reasons, _char, _problems = _read_holding_area(store / "authored")
+    return _preflight_stale(current, saved, held)
 
 
 def _preflight_brief_sections(m: dict, root: Path, change: str) -> str:
@@ -9016,6 +9041,188 @@ def _prune_empty_dirs(start: Path, stop: Path) -> None:
         cur = cur.parent
 
 
+# ---------- gates tests adopt (approved-tests D2) --------------------------
+
+ADOPTED_FILE = "ADOPTED.json"
+
+
+def _snapshot_commit_with_tree(root: Path, change: str, tree: str) -> str | None:
+    """A commit in the history of the local or the remote-tracking snapshot
+    branch whose tree is `tree`, or None."""
+    branch = _preflight_branch(change)
+    for ref in (f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"):
+        if not _ref_commit(root, ref):
+            continue
+        log = _git(root, "log", "--format=%H %T", ref)
+        if log.returncode != 0:
+            continue
+        for line in log.stdout.splitlines():
+            commit, _sp, t = line.partition(" ")
+            if t.strip() == tree:
+                return commit
+    return None
+
+
+def _snapshot_tree_files(root: Path, tree: str) -> dict[str, bytes] | None:
+    """Every blob of a snapshot tree as `{path: bytes}`, or None when the
+    tree is not readable locally."""
+    ls = subprocess.run(["git", "ls-tree", "-r", "-z", tree], cwd=root, capture_output=True)
+    if ls.returncode != 0:
+        return None
+    out: dict[str, bytes] = {}
+    for entry in ls.stdout.split(b"\0"):
+        if not entry:
+            continue
+        meta, _tab, path = entry.partition(b"\t")
+        parts = meta.split()
+        if len(parts) != 3 or parts[1] != b"blob":
+            continue
+        blob = subprocess.run(["git", "cat-file", "blob", parts[2].decode()], cwd=root,
+                              capture_output=True)
+        if blob.returncode != 0:
+            return None
+        out[path.decode()] = blob.stdout
+    return out
+
+
+def _read_adoption(root: Path, change: str, area: Path
+                   ) -> tuple[tuple[str, list[str]] | None, str | None]:
+    """A full handoff's reading of `ADOPTED.json` (approved-tests D3):
+    `((tree, adopted), None)`, `(None, None)` when there is no file, or
+    `(None, refusal)` when its tree is not readable locally. A listed task
+    is adopted only while its directory's files equal the snapshot's."""
+    path = area / ADOPTED_FILE
+    if not path.is_file():
+        return None, None
+    try:
+        doc = json.loads(path.read_text())
+        tree, listed = str(doc["tree"]), [str(t) for t in doc.get("tasks") or []]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None, (f"refusing the handoff for '{change}' — "
+                      f"{path.relative_to(root).as_posix()} is unreadable. Re-run "
+                      f"`gates tests adopt {change}`.")
+    snap = _snapshot_tree_files(root, tree)
+    if snap is None:
+        return None, (f"refusing the handoff for '{change}' — the snapshot tree {tree} "
+                      f"named by {path.relative_to(root).as_posix()} is not readable "
+                      f"locally. Re-run `gates tests adopt {change}`, which fetches the "
+                      "snapshot again.")
+    matching: list[str] = []
+    for task in listed:
+        want = {rel.split("/", 2)[2]: data for rel, data in snap.items()
+                if rel.startswith(f"authored/{task}/")}
+        d = area / task
+        have = ({f.relative_to(d).as_posix(): f.read_bytes()
+                 for f in d.rglob("*") if f.is_file()} if d.is_dir() else {})
+        if want and have == want:
+            matching.append(task)
+    order = {t: i for i, t in enumerate(_tasks_md_ids(root, change))}
+    matching.sort(key=lambda t: (order.get(t, len(order)), _task_sort_key(t)))
+    return (tree, matching), None
+
+
+def _tasks_md_ids(root: Path, change: str) -> list[str]:
+    tasks_md = root / "openspec" / "changes" / change / "tasks.md"
+    if not tasks_md.is_file():
+        return []
+    return [mt.group(1) for line in tasks_md.read_text().splitlines()
+            if (mt := _TASK_LINE_RE.match(line))]
+
+
+def _tests_adopt(m: dict, root: Path, args) -> int:
+    change = args.change
+    if _current_branch(root) != change:
+        print(f"gatedloop: `gates tests adopt` runs on the change's branch '{change}' "
+              f"(this is {_current_branch(root) or 'a detached HEAD'}) — nothing adopted.",
+              file=sys.stderr)
+        return 1
+    if not (root / "openspec" / "changes" / change).is_dir():
+        print(f"gatedloop: no change '{change}' under openspec/changes/.", file=sys.stderr)
+        return 1
+    ok, reason = _approval_check(root, change, m)
+    if not ok:
+        print(f"gatedloop: '{change}' has no valid approval, so nothing is adopted: {reason}",
+              file=sys.stderr)
+        return 1
+    if any(r.get("gate") == TESTS_HANDOFF_EVENT for r in _read_ledger_rows(root, change)):
+        print(f"gatedloop: '{change}' already has a tests handoff — adopting is a "
+              "pre-handoff step, nothing adopted.", file=sys.stderr)
+        return 1
+    oy = root / "openspec" / "changes" / change / ".openspec.yaml"
+    tree = _preflight_tree_value(oy.read_text() if oy.is_file() else None)
+    if tree is None:
+        print("gatedloop: the approved plan binds no preflight snapshot — nothing to adopt.")
+        return 0
+    area = _authored_dir(root, change)
+    adopted_path = area / ADOPTED_FILE
+    prior: list[str] = []
+    if adopted_path.is_file():
+        try:
+            doc = json.loads(adopted_path.read_text())
+            prior_tree, prior = doc.get("tree"), list(doc.get("tasks") or [])
+        except (OSError, ValueError, AttributeError):
+            print(f"gatedloop: {adopted_path.relative_to(root).as_posix()} is unreadable — "
+                  "nothing adopted.", file=sys.stderr)
+            return 1
+        if prior_tree != tree:
+            print(f"gatedloop: {adopted_path.relative_to(root).as_posix()} names tree "
+                  f"{prior_tree}, but the approved plan binds {tree} — nothing adopted.",
+                  file=sys.stderr)
+            return 1
+    branch = _preflight_branch(change)
+    if _snapshot_commit_with_tree(root, change, tree) is None:
+        refspec = f"+refs/heads/{branch}:refs/remotes/origin/{branch}"
+        _git(root, "fetch", "origin", refspec)
+        if _snapshot_commit_with_tree(root, change, tree) is None:
+            print(f"gatedloop: no commit of {branch} (local or origin) carries the bound "
+                  f"tree {tree} — nothing adopted. Push it from the planner's machine "
+                  f"(`git push origin {branch}`) and re-run.", file=sys.stderr)
+            return 1
+    snap = _snapshot_tree_files(root, tree)
+    if snap is None:
+        print(f"gatedloop: the tree {tree} is not readable — nothing adopted.", file=sys.stderr)
+        return 1
+    try:
+        saved = json.loads(snap.get(PREFLIGHT_DIGESTS_FILE, b"{}").decode()).get("tasks") or {}
+        saved = {str(k): str(v) for k, v in saved.items()}
+    except (ValueError, AttributeError):
+        saved = {}
+    files_of: dict[str, dict[str, bytes]] = {}
+    for rel, data in snap.items():
+        top, _sl, rest = rel.partition("/")
+        if top != "authored" or "/" not in rest:
+            continue
+        task, _sl, sub = rest.partition("/")
+        files_of.setdefault(task, {})[sub] = data
+    current = _preflight_task_digests(m, root, change)
+    _stale, kept = _preflight_stale(
+        current, saved, {t: [x for x in fs if x.endswith(AUTHORED_SUFFIX)] for t, fs in files_of.items()})
+    adopted_now: list[str] = []
+    stale: list[str] = []
+    present: list[str] = []
+    for task in current:
+        if (area / task).is_dir():
+            present.append(task)
+        elif task in kept and files_of.get(task):
+            adopted_now.append(task)
+        else:
+            stale.append(task)
+    for task in adopted_now:
+        for sub, data in files_of[task].items():
+            dest = area / task / sub
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+    order = list(current)
+    tasks = [t for t in order if t in set(prior) | set(adopted_now)]
+    area.mkdir(parents=True, exist_ok=True)
+    adopted_path.write_text(json.dumps({"tree": tree, "tasks": tasks}, indent=2) + "\n")
+    show = lambda ids: ", ".join(ids) if ids else "none"
+    print(f"adopted: {show(adopted_now)}")
+    print(f"stale: {show(stale)}")
+    print(f"present: {show(present)}")
+    return 0
+
+
 def cmd_tests(m: dict, root: Path, args) -> int:
     handlers = {
         "handoff": _tests_handoff,
@@ -9024,6 +9231,7 @@ def cmd_tests(m: dict, root: Path, args) -> int:
         "defect": _tests_defect,
         "show": _tests_show,
         "brief": _tests_brief,
+        "adopt": _tests_adopt,
     }
     handler = handlers.get(args.tests_cmd)
     if handler is None:
@@ -9136,6 +9344,31 @@ def _plan_require_change(root: Path, change: str) -> None:
         sys.exit(1)
 
 
+def _ref_tree(root: Path, commit: str) -> str:
+    return _git(root, "rev-parse", f"{commit}^{{tree}}").stdout.strip()
+
+
+def _plan_bind_tree(root: Path, change: str, tree: str) -> None:
+    """Write `x-gatedloop-preflight-tree: <tree>` into the change's
+    `.openspec.yaml`: replace the line where it is, else append it, keeping
+    every other line. Without the file the snapshot stays unbound (D1)."""
+    path = root / "openspec" / "changes" / change / ".openspec.yaml"
+    if not path.is_file():
+        print(f"gatedloop: {path.relative_to(root).as_posix()} is absent — the approval will "
+              "bind no snapshot.")
+        return
+    text = path.read_text()
+    line = f"{PREFLIGHT_TREE_KEY}: {tree}"
+    if _PREFLIGHT_TREE_RE.search(text):
+        new = _PREFLIGHT_TREE_RE.sub(lambda _m: line, text, count=1)
+    else:
+        new = text + ("" if not text or text.endswith("\n") else "\n") + line + "\n"
+    if new != text:
+        path.write_text(new)
+    print(f"gatedloop: bound the snapshot's tree {tree[:12]} in "
+          f"{path.relative_to(root).as_posix()} — commit it with the plan.")
+
+
 def _plan_save(m: dict, root: Path, args) -> int:
     change = args.change
     _plan_require_change(root, change)
@@ -9156,7 +9389,7 @@ def _plan_save(m: dict, root: Path, args) -> int:
     loop, rnd = _plan_loop_position(_read_ledger_rows(root, change))
     msg = (f"gatedloop preflight snapshot: {change}\n\n"
            f"loop {loop}, round {rnd}\n"
-           f"plan_sha: {_approval_sha_worktree(root, change)}\n"
+           f"plan_sha: {_approval_sha_worktree(root, change, preflight=False)}\n"
            f"tasks_sha: {_plan_tasks_sha(root, change)}\n")
     cmd = ["git", "commit-tree", tree, "-F", "-"]
     if old:
@@ -9174,6 +9407,7 @@ def _plan_save(m: dict, root: Path, args) -> int:
     print(f"gatedloop: saved the preflight store ({len(files)} file(s)) to "
           f"{_preflight_branch(change)} at {tip} (loop {loop}, round {rnd}"
           f"{', parent ' + old[:12] if old else ', first snapshot'}).")
+    _plan_bind_tree(root, change, _ref_tree(root, tip))
     print(f"Push it with the plan branch:  git push origin {_preflight_branch(change)}")
     return 0
 
@@ -9562,7 +9796,7 @@ PLAN_CLASSIFIER_FILE = "classifier.json"
 
 
 def _plan_digests(root: Path, change: str) -> dict:
-    return {"plan_sha": _approval_sha_worktree(root, change),
+    return {"plan_sha": _approval_sha_worktree(root, change, preflight=False),
             "tasks_sha": _plan_tasks_sha(root, change)}
 
 
@@ -11897,7 +12131,31 @@ def _update_with_oracle_tags(h, tasks_text: str | None) -> None:
         h.update(f"{tid} {tag}\n".encode())
 
 
-def _approval_sha_worktree(root: Path, change: str) -> str | None:
+PREFLIGHT_TREE_KEY = "x-gatedloop-preflight-tree"
+_PREFLIGHT_TREE_RE = re.compile(r"^" + re.escape(PREFLIGHT_TREE_KEY) + r"[ \t]*:(.*)$", re.M)
+
+
+def _preflight_tree_value(openspec_yaml: str | None) -> str | None:
+    """The value of `x-gatedloop-preflight-tree` in a change's `.openspec.yaml`
+    text, stripped, or None when the key is absent (approved-tests D1)."""
+    if not openspec_yaml:
+        return None
+    m = _PREFLIGHT_TREE_RE.search(openspec_yaml)
+    if not m:
+        return None
+    return m.group(1).strip() or None
+
+
+def _update_with_preflight_tree(h, openspec_yaml: str | None) -> None:
+    """Bind the preflight snapshot's tree into an approval hash, only when the
+    key is present: a plan without it hashes exactly as before."""
+    value = _preflight_tree_value(openspec_yaml)
+    if value is None:
+        return
+    h.update(b".openspec.yaml#x-gatedloop-preflight-tree\n" + value.encode() + b"\n")
+
+
+def _approval_sha_worktree(root: Path, change: str, preflight: bool = True) -> str | None:
     change_dir = root / "openspec" / "changes" / change
     if not change_dir.exists():
         return None
@@ -11920,6 +12178,9 @@ def _approval_sha_worktree(root: Path, change: str) -> str | None:
         h.update(b"\n")
     tasks_md = change_dir / "tasks.md"
     _update_with_oracle_tags(h, tasks_md.read_text() if tasks_md.is_file() else None)
+    if preflight:
+        oy = change_dir / ".openspec.yaml"
+        _update_with_preflight_tree(h, oy.read_text() if oy.is_file() else None)
     return h.hexdigest()
 
 
@@ -11949,6 +12210,7 @@ def _approval_sha_ref(root: Path, change: str, ref: str) -> str | None:
         h.update(content.stdout.encode())
         h.update(b"\n")
     _update_with_oracle_tags(h, _blob_at(root, ref, f"{prefix}tasks.md"))
+    _update_with_preflight_tree(h, _blob_at(root, ref, f"{prefix}.openspec.yaml"))
     return h.hexdigest()
 
 
@@ -12136,6 +12398,7 @@ class _BatchPlanReader:
             h.update(content.encode())
             h.update(b"\n")
         _update_with_oracle_tags(h, blobs.get(f"{prefix}tasks.md"))
+        _update_with_preflight_tree(h, blobs.get(f"{prefix}.openspec.yaml"))
         return h.hexdigest()
 
 
@@ -16588,6 +16851,36 @@ def _merge_archive(m: dict, root: Path, change: str, tip: str, position: dict) -
     return sha
 
 
+def _delete_preflight_branch(root: Path, change: str, remote: str | None) -> None:
+    """approved-tests D5: once the change is archived its preflight snapshot
+    has no use. Delete `gatedloop/preflight/<change>` locally and, where the
+    remote has it, there. A failed deletion prints the command to run and
+    never changes the caller's exit status; no branch anywhere prints nothing."""
+    branch = f"{PREFLIGHT_BRANCH_PREFIX}{change}"
+    ref = f"refs/heads/{branch}"
+    if _rev(root, ref) is not None:
+        gone = _git(root, "branch", "-D", branch)
+        if gone.returncode != 0:
+            print(f"gatedloop: could not delete the local branch '{branch}': "
+                  f"{(gone.stderr or gone.stdout).strip()} — run `git branch -D {branch}`.",
+                  file=sys.stderr)
+    if remote is None or _git(root, "remote", "get-url", remote).returncode != 0:
+        return
+    command = f"git push {remote} --delete {branch}"
+    listed = _git(root, "ls-remote", "--exit-code", remote, ref)
+    if listed.returncode == 2:
+        return
+    if listed.returncode == 0:
+        deleted = _git(root, "push", remote, "--delete", branch)
+        if deleted.returncode == 0:
+            return
+        detail = (deleted.stderr or deleted.stdout).strip().splitlines()
+    else:
+        detail = (listed.stderr or listed.stdout).strip().splitlines()
+    print(f"gatedloop: could not delete '{branch}' on {remote}"
+          f"{': ' + detail[-1] if detail else ''} — run `{command}`.", file=sys.stderr)
+
+
 def _merge_publish(root: Path, target: str, tip: str, position: dict) -> bool:
     """Step 6, second half: the one push. `False` when the target moved
     since the fetch (the caller retries from step 2 once)."""
@@ -16652,6 +16945,7 @@ def _merge_run(m: dict, root: Path, change: str) -> int:
             commits = _git(root, "rev-list", "--reverse", f"{tip}..HEAD").stdout.split()
             if _merge_publish(root, target, tip, position):
                 _merge_finish(root, target, position)
+                _delete_preflight_branch(root, change, _split_target(target)[0])
                 print(
                     f"gatedloop: merged '{change}' — {len(commits)} commit(s) "
                     f"({', '.join(c[:12] for c in commits)}) published to '{target}' in one push"
@@ -17082,6 +17376,7 @@ def cmd_record_merged(m: dict, root: Path, args) -> int:
         f"archived it in {new[:12]} ({len(files)} file(s)). Nothing was pushed — landing "
         f"this commit is the caller's.{accepted}"
     )
+    _delete_preflight_branch(root, change, "origin")
     if stale:
         print(stale, file=sys.stderr)
         return 1
@@ -17326,6 +17621,9 @@ def _build_parser() -> argparse.ArgumentParser:
     sp_tb.add_argument("--preflight", action="store_true",
                        help="write to the preflight store (.gatedloop/out/preflight/<change>/) and list the tasks an earlier round already authored")
     sp_tb.set_defaults(fn=cmd_tests)
+    sp_ta = tests_sub.add_parser("adopt", help="copy the approved preflight snapshot's tests into the holding area for every task whose inputs have not moved; prints adopted:, stale: and present: lines")
+    sp_ta.add_argument("change")
+    sp_ta.set_defaults(fn=cmd_tests)
 
     sp = sub.add_parser("plan", help="the plan preflight: check a plan, its tier and digest, its rounds and their record, and the preflight store")
     plan_sub = sp.add_subparsers(dest="plan_cmd", required=True)
