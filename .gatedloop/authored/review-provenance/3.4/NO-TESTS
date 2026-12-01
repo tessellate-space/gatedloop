@@ -1,0 +1,1 @@
+A documentation edit to AUTOMATION.md with no behaviour change; the plan verifies it by checking the doc names each hook script hooks/hooks.json registers.
