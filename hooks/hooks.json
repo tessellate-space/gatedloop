@@ -64,6 +64,18 @@
         ]
       }
     ],
+    "SubagentStop": [
+      {
+        "matcher": "^(gatedloop:)?convention-review$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/record-review-provenance.sh\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [
