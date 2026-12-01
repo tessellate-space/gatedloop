@@ -958,6 +958,12 @@ def _errors(m: dict, root: Path) -> list[str]:
                     f"{' or '.join(repr(x) for x in CI_SCOPE_MODES)} "
                     f"(got {loop.get('ci-scope')!r})"
                 )
+            if "review" in loop and loop.get("review") not in REVIEW_MODES:
+                errs.append(
+                    "loop.review must be "
+                    f"{' or '.join(repr(x) for x in REVIEW_MODES)} "
+                    f"(got {loop.get('review')!r})"
+                )
             errs.extend(_plan_preflight_errors(loop))
             # retry-budget D5: the attempt budget, integers >= 0. `bool` is an
             # `int` subclass, so `true` is refused by name.
@@ -1028,8 +1034,11 @@ TEST_AUTHOR_MODES = ("separate", "inline")
 TASK_ORACLE_MODES = ("optional", "required")
 CI_AT_MODES = ("task", "ready")
 CI_SCOPE_MODES = ("single", "union")
+# review-provenance D4: whether `gates merge` refuses a change whose
+# convention reviews ran inline.
+REVIEW_MODES = ("recorded", "isolated")
 LOOP_KEYS = ("test-author", "attempts", "fresh-restarts", "token-budget", "task-oracle", "ci-at",
-             "ci-scope", "plan-preflight")
+             "ci-scope", "plan-preflight", "review")
 DEFAULT_LOOP_ATTEMPTS = 2
 DEFAULT_LOOP_FRESH_RESTARTS = 1
 
