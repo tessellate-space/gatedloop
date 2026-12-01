@@ -1,1 +1,0 @@
-Removes the sleep-based race from step 4 of the rehearsal; the shim is unchanged, so the rewritten test passes on the tree as it is.
