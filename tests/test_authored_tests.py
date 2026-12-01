@@ -28,6 +28,8 @@ _loader.exec_module(gates)
 
 CHANGE = "demo-change"
 MANIFEST = 'gatesVersion: 1\ngates:\n  ci: "true"\n  unit: "false"\n'
+# A citation every defect here can give: a file `_repo` commits (checkable-disputes D1).
+CITE = "src/calc.py:1"
 
 
 def _git(cwd, *args):
@@ -410,7 +412,7 @@ class TestDefect(unittest.TestCase):
     def test_records_the_defect_with_its_detail(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = _authored_repo(tmp)
-            result = _run_gates(root, "tests", "defect", "1.1", "--kind", "assertion", "--detail", "expects 6")
+            result = _run_gates(root, "tests", "defect", "1.1", "--kind", "assertion", "--detail", "expects 6", "--cite", CITE)
             self.assertEqual(result.returncode, 0, result.stderr)
             (row,) = _defects(root)
             self.assertEqual((row["task"], row["detail"]), ("1.1", "expects 6"))
@@ -427,11 +429,11 @@ class TestDefect(unittest.TestCase):
             root = _authored_repo(tmp)
             for n in (1, 2):
                 self.assertEqual(
-                    _run_gates(root, "tests", "defect", "1.1", "--kind", "assertion", "--detail", f"d{n}").returncode, 0)
+                    _run_gates(root, "tests", "defect", "1.1", "--kind", "assertion", "--detail", f"d{n}", "--cite", CITE).returncode, 0)
             self.assertEqual(
-                _run_gates(root, "tests", "defect", "1.2", "--kind", "assertion", "--detail", "other task").returncode, 0)
+                _run_gates(root, "tests", "defect", "1.2", "--kind", "assertion", "--detail", "other task", "--cite", CITE).returncode, 0)
 
-            result = _run_gates(root, "tests", "defect", "1.1", "--kind", "assertion", "--detail", "d3")
+            result = _run_gates(root, "tests", "defect", "1.1", "--kind", "assertion", "--detail", "d3", "--cite", CITE)
 
             self.assertNotEqual(result.returncode, 0, result.stdout)
             self.assertIn("oracle-conflict", result.stderr)
@@ -461,7 +463,7 @@ class TestShow(unittest.TestCase):
             root = _authored_repo(tmp)
             self.assertEqual(_run_gates(root, "tests", "place", "1.1").returncode, 0)
             self.assertEqual(
-                _run_gates(root, "tests", "defect", "1.2", "--kind", "assertion", "--detail", "x").returncode, 0)
+                _run_gates(root, "tests", "defect", "1.2", "--kind", "assertion", "--detail", "x", "--cite", CITE).returncode, 0)
 
             doc = _show(root)
 
@@ -515,7 +517,7 @@ class TestTwoTasksShareOneTestFile(unittest.TestCase):
             _git(root, "reset", "-q")
             _git(root, "checkout", "--", "tests", ".gatedloop/authored")
             self.assertEqual(
-                _run_gates(root, "tests", "defect", "1.2", "--kind", "assertion", "--detail", "wrong sign").returncode, 0)
+                _run_gates(root, "tests", "defect", "1.2", "--kind", "assertion", "--detail", "wrong sign", "--cite", CITE).returncode, 0)
             _git(root, "add", ".gatedloop/runs")
 
             result = _check(root)

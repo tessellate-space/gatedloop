@@ -76,7 +76,11 @@
   "agent_id",
   "transcript",
   "via",
-  "v"
+  "preflight_tree",
+  "adopted",
+  "v",
+  "disputes",
+  "cites"
  ],
  "ledger_row_version": 1,
  "manifest_keys": [
@@ -820,6 +824,7 @@
   "tests defect": {
    "options": [
     "--change",
+    "--cite",
     "--detail",
     "--kind"
    ],
@@ -830,6 +835,8 @@
   },
   "tests handoff": {
    "options": [
+    "--cite",
+    "--defend",
     "--dry-run",
     "--inline",
     "--task"

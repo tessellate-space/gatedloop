@@ -63,6 +63,12 @@ LEDGER_FIELDS = {
     # on every other row kind.
     "via",
     "v",
+    # checkable-disputes design D6: the dispute stamp on handoff rows and the
+    # citations on defect and defence rows; `None` on every other row.
+    "disputes", "cites",
+    # approved-tests design D3: the adopted snapshot's tree and the tasks
+    # adopted from it, on `tests-handoff` rows only; `None` on every other row.
+    "preflight_tree", "adopted",
 }
 
 

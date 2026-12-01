@@ -226,7 +226,7 @@ class RestartAcceptsABatchTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = _batch_repo(tmp)
             d = _gates(root, "tests", "defect", "1.1", "--kind", "assertion",
-                       "--detail", "asserts the wrong sum")
+                       "--detail", "asserts the wrong sum", "--cite", f"{OTHER_REL}:1")
             self.assertEqual(d.returncode, 0, d.stdout + d.stderr)
             _commit_ledger(root, "defect at 1.1")
 

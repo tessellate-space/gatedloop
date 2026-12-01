@@ -4721,6 +4721,21 @@
     "type": null
    },
    {
+    "action": "_AppendAction",
+    "choices": null,
+    "const": null,
+    "default": [],
+    "dest": "cite",
+    "help": "evidence for a setup or assertion defect, repeatable: path, path:line, path:a-b or spec:<capability>#<scenario> (a green defect takes none)",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--cite"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
     "action": "_StoreAction",
     "choices": null,
     "const": null,
@@ -4799,6 +4814,36 @@
     "nargs": 0,
     "option_strings": [
      "--inline"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "action": "_StoreAction",
+    "choices": null,
+    "const": null,
+    "default": null,
+    "dest": "defend",
+    "help": "answer the task's latest defect: re-hand off its tests unchanged and record this reason as a `test-defence` row (needs --task and --cite)",
+    "metavar": "WHY",
+    "nargs": null,
+    "option_strings": [
+     "--defend"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "action": "_AppendAction",
+    "choices": null,
+    "const": null,
+    "default": [],
+    "dest": "cite",
+    "help": "evidence for --defend, repeatable: path, path:line, path:a-b or spec:<capability>#<scenario>",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--cite"
     ],
     "required": false,
     "type": null
