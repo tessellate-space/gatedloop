@@ -10719,6 +10719,9 @@ NON_GATE_EVENTS = frozenset({
     USAGE_EVENT,
     # plan-preflight D5: the plan loop's record-only rows, never a gate run.
     "plan-round", "plan-review",
+    # plan-send-backs D7: a recorded send-back, planning before approval and
+    # record-only, never a gate run.
+    PLAN_RETURN_EVENT,
     # review-provenance D1: the host's record of a review subagent's stop,
     # never a gate run.
     PROVENANCE_EVENT,
@@ -10772,7 +10775,8 @@ def stats_from_rows(rows: list[dict], idle_gap_ms: int) -> dict:
     rows = [r for r in rows if r.get("gate") != USAGE_EVENT]
     # plan-preflight D5: plan-loop rows are planning before approval and
     # record-only, so the stats are byte-identical with or without them.
-    rows = [r for r in rows if r.get("gate") not in ("plan-round", "plan-review")]
+    rows = [r for r in rows
+            if r.get("gate") not in ("plan-round", "plan-review", PLAN_RETURN_EVENT)]
     usable: list[tuple] = []
     rows_without_ts = 0
     for r in rows:
@@ -10916,6 +10920,9 @@ def outcomes_from_rows(rows: list[dict], acceptance_policy: str | None = None,
     merge_tree = None
     verdict_by_tree: dict = {}
     first = None  # (utc datetime, original string)
+    # plan-send-backs D7: a send-back is never a first activity, a row
+    # without a session, or an intervention; `gates stats --plans` reads it.
+    rows = [r for r in rows if r.get("gate") != PLAN_RETURN_EVENT]
     for r in rows:
         gate = r.get("gate")
         if gate == ACCEPTANCE_EVENT and not declared:
@@ -11133,6 +11140,8 @@ def tokens_from_rows(rows: list[dict]) -> dict:
     per model and unattributed, with what is unrecorded disclosed -- the
     tasks the ledger knows with no counted usage row, and how much of the
     ledger's span (first row to last) no counted window covers."""
+    # plan-send-backs D7: a send-back is never part of the ledger's span.
+    rows = [r for r in rows if r.get("gate") != PLAN_RETURN_EVENT]
     usage = [r for r in rows if r.get("gate") == USAGE_EVENT]
     counted = [r for r in usage if usage_row_counted(r)]
     whole = _token_bucket()
