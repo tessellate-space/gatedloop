@@ -68,6 +68,7 @@ acceptance the loop records is self-reported, which is the one thing it must not
 - A denied gate call means the gate is unsatisfied — satisfy it and retry the *same* call; never rephrase the invocation to slip past a denial (a subprocess, a script), which is a loop violation, not a solution, and the git-layer hook and post-hoc audit catch it regardless (issue #2).
 - Run every gate in the foreground, with the longest timeout the host's shell tool allows, and read its exit code in the same turn; never background a gate, and never end a turn waiting on one.
 - Sync the merge target into your branch with `git merge --no-commit <target>`, then the commit gate, then `git commit` — never a merge that commits by itself: git runs no commit hook for a merge commit, so the merge hook denies it, and the audit taints the change at the merge.
+- Right after that merge, before resolving anything, when a task id checked at `HEAD` is absent from `MERGE_HEAD`'s `openspec/changes/<change>/tasks.md`, run `git merge --abort` and HALT `weak-spec`, detail `sync dropped completed task <N.M>[, <N.M>]`. A sync's own result needs no placement of the current task first. Resolve a `tasks.md` conflict to the target's file with `HEAD`'s ticks, and a ledger conflict to your branch's rows followed by the target's new rows. After the sync commit, each unplaced task whose line changed between `HEAD^1` and `HEAD` (ticks aside) is for the author: you cannot dispatch it, so HALT `weak-spec`, detail `re-author <N.M>[, <N.M>]: the sync amended them`. When `gates tests place` refuses on the task's tag, HALT `weak-spec`, detail `re-author <N.M>: <the refusal's first problem>`. In these halts `gates halt record --task` is the current started task, or the first amended (or dropped) task when none is started.
 - Never `git checkout -f`, `--ignore-other-worktrees`, or `git switch --discard-changes` onto a branch another worktree holds — a commit there moves the ref under that checkout. If a checkout is refused, HALT with cause `environment`.
 - Delete lines in a test file with Edit, or remove the whole file with `git rm` — never with a line-range stream edit, which the host's auto-mode classifier reads as removing tests.
 
@@ -119,6 +120,9 @@ A halt takes effect only when the ledger records it: the `Stop` hook re-enters a
 | `gates tests defect` refuses a second `green` defect for the task | `oracle-conflict` |
 | `gates tests defect` refuses a third `assertion` defect for the task — detail carries both positions | `oracle-conflict` |
 | `gates tests defect` refuses a fourth `setup` defect for the task | `weak-spec` |
+| a sync dropped a task the branch completed (after `git merge --abort`); detail `sync dropped completed task <N.M>[, <N.M>]` | `weak-spec` |
+| a sync amended unplaced tasks' lines; detail `re-author <N.M>[, <N.M>]: the sync amended them` | `weak-spec` |
+| `gates tests place` refused on the task's tag; detail `re-author <N.M>: <the refusal's first problem>` | `weak-spec` |
 | `loop.test-author` is `separate` and the change has no handoff | `missing-oracle` |
 | a scenario no declared gate can decide | `missing-oracle` |
 | anything else — say what in `--detail` | `other` |
