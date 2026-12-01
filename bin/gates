@@ -16560,6 +16560,36 @@ def _merge_archive(m: dict, root: Path, change: str, tip: str, position: dict) -
     return sha
 
 
+def _delete_preflight_branch(root: Path, change: str, remote: str | None) -> None:
+    """approved-tests D5: once the change is archived its preflight snapshot
+    has no use. Delete `gatedloop/preflight/<change>` locally and, where the
+    remote has it, there. A failed deletion prints the command to run and
+    never changes the caller's exit status; no branch anywhere prints nothing."""
+    branch = f"{PREFLIGHT_BRANCH_PREFIX}{change}"
+    ref = f"refs/heads/{branch}"
+    if _rev(root, ref) is not None:
+        gone = _git(root, "branch", "-D", branch)
+        if gone.returncode != 0:
+            print(f"gatedloop: could not delete the local branch '{branch}': "
+                  f"{(gone.stderr or gone.stdout).strip()} — run `git branch -D {branch}`.",
+                  file=sys.stderr)
+    if remote is None or _git(root, "remote", "get-url", remote).returncode != 0:
+        return
+    command = f"git push {remote} --delete {branch}"
+    listed = _git(root, "ls-remote", "--exit-code", remote, ref)
+    if listed.returncode == 2:
+        return
+    if listed.returncode == 0:
+        deleted = _git(root, "push", remote, "--delete", branch)
+        if deleted.returncode == 0:
+            return
+        detail = (deleted.stderr or deleted.stdout).strip().splitlines()
+    else:
+        detail = (listed.stderr or listed.stdout).strip().splitlines()
+    print(f"gatedloop: could not delete '{branch}' on {remote}"
+          f"{': ' + detail[-1] if detail else ''} — run `{command}`.", file=sys.stderr)
+
+
 def _merge_publish(root: Path, target: str, tip: str, position: dict) -> bool:
     """Step 6, second half: the one push. `False` when the target moved
     since the fetch (the caller retries from step 2 once)."""
@@ -16624,6 +16654,7 @@ def _merge_run(m: dict, root: Path, change: str) -> int:
             commits = _git(root, "rev-list", "--reverse", f"{tip}..HEAD").stdout.split()
             if _merge_publish(root, target, tip, position):
                 _merge_finish(root, target, position)
+                _delete_preflight_branch(root, change, _split_target(target)[0])
                 print(
                     f"gatedloop: merged '{change}' — {len(commits)} commit(s) "
                     f"({', '.join(c[:12] for c in commits)}) published to '{target}' in one push"
@@ -17054,6 +17085,7 @@ def cmd_record_merged(m: dict, root: Path, args) -> int:
         f"archived it in {new[:12]} ({len(files)} file(s)). Nothing was pushed — landing "
         f"this commit is the caller's.{accepted}"
     )
+    _delete_preflight_branch(root, change, "origin")
     if stale:
         print(stale, file=sys.stderr)
         return 1
