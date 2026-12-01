@@ -182,7 +182,7 @@ class CheckOrderTest(DisputeCase):
 
         self.assertNotEqual(r.returncode, 0, out(r))
         self.assertIn("--kind", r.stderr)
-        self.assertNotIn("--cite", r.stderr)
+        self.assertNotIn("spec:", r.stderr)  # only the citation refusal lists the forms
 
     def test_a_missing_detail_is_reported_before_a_missing_citation(self):
         r = self.repo.gates("tests", "defect", "1.1", "--kind", "assertion", "--detail", "  ")
