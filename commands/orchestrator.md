@@ -62,8 +62,12 @@ first dispatch.
 4. **Watch the lanes by their committed ledger**, never by a message: the newest
    relevant row on the branch. `ready`, newer than any `halt`: go to step 5. `halt`:
    route it by cause. A `test-defect` detail goes back to the `test-author` agent for
-   that task, then the lane resumes; every other cause goes to the user, with its
-   detail.
+   that task, then the lane resumes. A halt whose detail begins `re-author` is
+   routed the same way, in the lane's worktree: dispatch the `test-author` agent for
+   each named task (it ends with `gates tests handoff <change> --task <N.M>`), then
+   the `convention-review` agent in authored-set mode over those tasks, then commit
+   the holding area and the ledger's handoff rows alone on the change branch, then
+   resume the lane. Every other cause goes to the user, with its detail.
 
 5. **Merge a ready lane** with `/gatedloop:merge <change>`, or dispatch the
    `merge-runner` agent when an agent should handle a mechanical conflict. Run it from
