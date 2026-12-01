@@ -517,6 +517,18 @@ loop:
 
 Change the key between changes, not mid-change. The audit reads the mode when it runs, so a change that flips from `ready` to `task` part-way taints its unit-gated commits until a green `ci` on the head clears them.
 
+### `loop.review` — refuse inline convention reviews at merge
+```yaml
+loop:
+  review: isolated   # default: recorded
+```
+Every convention review row in the ledger says how it ran in a `via` field. `via: subagent` means the host recorded the `convention-review` subagent stopping on exactly the staged tree the review was recorded for (the `SubagentStop` hook writes a `review-provenance` row). `via: inline` means anything else: the loop ran the review in its own context, nothing was recorded, or the index changed after the subagent stopped. A row written before the field existed reads as inline. `gates review record` prints the value at the end of its line.
+
+- **`recorded`** (the default, and what an absent key means): `gates merge` prints `gatedloop: merge — N review(s) ran inline (loop.review: recorded; set isolated to refuse them)` when any task's latest clean review, or the authored set's, ran inline, and merges.
+- **`isolated`**: `gates merge` refuses at step 1 until each of those reviews has been re-run as the subagent (stage the index, dispatch `convention-review`, then `gates review record clean`). A later subagent review supersedes an inline one. A task with no clean review is not this check's concern.
+
+Choose `isolated` on a host with nested subagents, where an inline review is a degraded fallback you want to see go away. On a host without them every review is inline and `isolated` would refuse every merge, so leave it at `recorded`. `/gatedloop:upgrade` offers the key once.
+
 ### Token usage: `usage` rows, `economics` and `loop.token-budget`
 ```yaml
 economics:                 # optional: only `gates stats --cost` reads it
