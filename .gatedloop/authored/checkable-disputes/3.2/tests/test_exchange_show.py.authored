@@ -33,6 +33,7 @@ WHY = "the spec requires 409"
 D1 = "asserts 200 where the spec says 409"
 D2 = "still asserts the wrong status"
 D3 = "a third round"
+MANIFEST_CITE = ".gates.yaml:1"  # task 1.2 is never placed here; the manifest is always committed
 
 TASK_KEYS = {"tests", "no_behaviour", "characterization", "placed", "defects",
              "defects_by_kind", "defect_log", "oracle", "rewrites"}
@@ -178,15 +179,15 @@ class CapRefusalTest(ExchangeCase):
 
     def test_a_row_without_citations_has_no_cites_line_and_a_legacy_row_reads_as_assertion(self):
         self.legacy_defect("1.2", "legacy one")
-        self.assertEqual(self.repo.defect("1.2", "assertion", "second one", PLACED).returncode, 0)
+        self.assertEqual(self.repo.defect("1.2", "assertion", "second one", MANIFEST_CITE).returncode, 0)
 
-        r = self.repo.defect("1.2", "assertion", "third one", PLACED)
+        r = self.repo.defect("1.2", "assertion", "third one", MANIFEST_CITE)
 
         self.assertEqual(r.returncode, 1, out(r))
         lines = r.stderr.splitlines()
         i = lines.index("  defect 1 (assertion): legacy one")
         self.assertEqual(lines[i + 1], "  defect 2 (assertion): second one")
-        self.assertEqual(lines[i + 2], f"    cites: {PLACED}")
+        self.assertEqual(lines[i + 2], f"    cites: {MANIFEST_CITE}")
 
     def test_the_details_are_no_longer_joined_on_one_line(self):
         self.exchange()
