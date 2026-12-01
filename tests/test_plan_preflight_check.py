@@ -79,10 +79,11 @@ class PlanCheckTest(unittest.TestCase):
 
     def test_json_shape(self):
         code, doc = self.check(self.repo())
-        self.assertEqual(set(doc), {"change", "preflight", "tier", "against", "findings",
-                                    "advisories"})
+        self.assertEqual(set(doc), {"change", "preflight", "returns", "tier", "against",
+                                    "findings", "advisories"})
         self.assertEqual(doc["change"], CHANGE)
         self.assertEqual(doc["preflight"], "skip")
+        self.assertEqual(doc["returns"], "skip")
         self.assertEqual(doc["tier"]["tier"], "light")  # group 4 fills it (task 4.4)
         self.assertIsNone(doc["against"])
 

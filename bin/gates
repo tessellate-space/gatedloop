@@ -964,6 +964,12 @@ def _errors(m: dict, root: Path) -> list[str]:
                     f"{' or '.join(repr(x) for x in REVIEW_MODES)} "
                     f"(got {loop.get('review')!r})"
                 )
+            if "plan-returns" in loop and loop.get("plan-returns") not in PLAN_RETURNS_MODES:
+                errs.append(
+                    "loop.plan-returns must be "
+                    f"{' or '.join(repr(x) for x in PLAN_RETURNS_MODES)} "
+                    f"(got {loop.get('plan-returns')!r})"
+                )
             errs.extend(_plan_preflight_errors(loop))
             # retry-budget D5: the attempt budget, integers >= 0. `bool` is an
             # `int` subclass, so `true` is refused by name.
@@ -1037,8 +1043,11 @@ CI_SCOPE_MODES = ("single", "union")
 # review-provenance D4: whether `gates merge` refuses a change whose
 # convention reviews ran inline.
 REVIEW_MODES = ("recorded", "isolated")
+# plan-send-backs D8: whether the propose path's prompts record a plan's
+# send-backs. `record`/`skip`, never `on`/`off`, for plan-preflight's reason.
+PLAN_RETURNS_MODES = ("record", "skip")
 LOOP_KEYS = ("test-author", "attempts", "fresh-restarts", "token-budget", "task-oracle", "ci-at",
-             "ci-scope", "plan-preflight", "review")
+             "ci-scope", "plan-preflight", "review", "plan-returns")
 DEFAULT_LOOP_ATTEMPTS = 2
 DEFAULT_LOOP_FRESH_RESTARTS = 1
 
@@ -9836,6 +9845,13 @@ def _plan_preflight_mode(m: dict) -> str:
     return _plan_preflight_settings(m)["mode"]
 
 
+def _plan_returns_mode(m: dict) -> str:
+    """The effective `loop.plan-returns` (D8): `skip` unless declared valid."""
+    loop = m.get("loop") if isinstance(m.get("loop"), dict) else {}
+    v = loop.get("plan-returns")
+    return v if v in PLAN_RETURNS_MODES else "skip"
+
+
 def _plan_check_doc(m: dict, root: Path, change: str, against: str | None = None,
                     base: str | None = None) -> dict:
     findings, advisories = _plan_check_findings(m, root, change, against or "HEAD")
@@ -9844,6 +9860,7 @@ def _plan_check_doc(m: dict, root: Path, change: str, against: str | None = None
     return {
         "change": change,
         "preflight": _plan_preflight_mode(m),
+        "returns": _plan_returns_mode(m),
         "tier": _plan_tier_doc(m, root, change, run_classifier=False),
         "against": against,
         "findings": findings,
