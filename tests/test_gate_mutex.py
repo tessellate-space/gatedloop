@@ -58,6 +58,39 @@ def _lock_path(root: Path, gate: str) -> Path:
     return root / ".git" / "gatedloop" / "locks" / f"{gate}.lock"
 
 
+def _wait_until(predicate, what, timeout=60):
+    """Poll `predicate` until true; fail with a message naming `what` never happened."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"timed out after {timeout}s waiting for {what}")
+
+
+def _read(path: Path) -> str:
+    try:
+        return path.read_text()
+    except FileNotFoundError:
+        return ""
+
+
+def _spawn_gates_err_to_file(root, err_path, *args) -> subprocess.Popen:
+    with open(err_path, "w") as err:
+        return subprocess.Popen(
+            [sys.executable, str(GATES_SHIM), *args], cwd=root,
+            stdout=subprocess.DEVNULL, stderr=err, text=True,
+        )
+
+
+def _blocking_ci_manifest(order: Path, release: Path) -> str:
+    return (
+        'gatesVersion: 1\n'
+        f'gates:\n  ci: "echo start >> {order} && while [ ! -e {release} ]; do sleep 0.05; done && echo end >> {order}"\n'
+        'concurrency:\n  serialize:\n    - ci\n'
+    )
+
+
 class TestUndeclaredGateNeverLocks(unittest.TestCase):
     def test_no_lock_file_is_created(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -97,30 +130,43 @@ class TestTwoProcessContention(unittest.TestCase):
     def test_second_process_waits_then_runs_serialized(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            marker_file = root / "order.txt"
-            manifest = (
-                'gatesVersion: 1\n'
-                f'gates:\n  ci: "echo start >> {marker_file} && sleep 1 && echo end >> {marker_file}"\n'
-                'concurrency:\n  serialize:\n    - ci\n'
-            )
-            _init_repo(root, manifest)
+            order = root / "order.txt"
+            release = root / "release"
+            err2_path = root / "p2.err"
+            _init_repo(root, _blocking_ci_manifest(order, release))
 
-            p1 = _spawn_gates(root, "run", "ci")
-            time.sleep(0.3)  # let p1 acquire the lock and start sleeping
-            p2 = _spawn_gates(root, "run", "ci")
+            procs = []
+            try:
+                p1 = _spawn_gates(root, "run", "ci")
+                procs.append(p1)
+                # `start` is written only while p1 holds the lock.
+                _wait_until(lambda: "start" in _read(order).split(), "p1 to start its gate command")
+                p2 = _spawn_gates_err_to_file(root, err2_path, "run", "ci")
+                procs.append(p2)
+                _wait_until(
+                    lambda: "waiting for gate 'ci'" in _read(err2_path),
+                    "p2 to print the waiting notice",
+                )
+                release.write_text("go\n")
 
-            out1, err1 = p1.communicate(timeout=15)
-            out2, err2 = p2.communicate(timeout=15)
+                out1, err1 = p1.communicate(timeout=60)
+                p2.wait(timeout=60)
+                err2 = _read(err2_path)
 
-            self.assertEqual(p1.returncode, 0, err1)
-            self.assertEqual(p2.returncode, 0, err2)
-            # p2 must have printed the waiting notice naming the holder.
-            self.assertIn("waiting for gate 'ci'", err2)
-            self.assertIn("held by pid", err2)
+                self.assertEqual(p1.returncode, 0, err1)
+                self.assertEqual(p2.returncode, 0, err2)
+                # p2 must have printed the waiting notice naming the holder.
+                self.assertIn("waiting for gate 'ci'", err2)
+                self.assertIn("held by pid", err2)
 
-            # Serialized, not interleaved: start/end pairs never overlap.
-            lines = marker_file.read_text().splitlines()
-            self.assertEqual(lines, ["start", "end", "start", "end"])
+                # Serialized, not interleaved: start/end pairs never overlap.
+                lines = order.read_text().splitlines()
+                self.assertEqual(lines, ["start", "end", "start", "end"])
+            finally:
+                for p in procs:
+                    if p.poll() is None:
+                        p.kill()
+                        p.wait()
 
 
 class TestKilledHolderFreesTheLock(unittest.TestCase):
@@ -133,10 +179,10 @@ class TestKilledHolderFreesTheLock(unittest.TestCase):
     def test_reacquired_promptly_after_kill_9(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            # `ci` itself is instant -- what's slow is the HOLDER script
-            # below, which acquires the same lock directly and sleeps under
-            # it, independent of the gate command's own duration.
+            # `ci` itself is instant -- the HOLDER script below acquires the
+            # same lock directly and holds it until killed.
             _init_repo(root, MANIFEST_SERIALIZED_CI)
+            ready = root / "holder.ready"
 
             holder_script = (
                 "import importlib.machinery, importlib.util, time\n"
@@ -147,26 +193,34 @@ class TestKilledHolderFreesTheLock(unittest.TestCase):
                 f"root = g.Path({str(root)!r})\n"
                 "m = g._load(root / '.gates.yaml')\n"
                 "with g._gate_lock(root, m, 'ci'):\n"
-                "    time.sleep(30)\n"
+                f"    g.Path({str(ready)!r}).write_text('ready')\n"
+                "    time.sleep(300)\n"
             )
             holder = subprocess.Popen(
                 [sys.executable, "-c", holder_script], cwd=root,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
-            time.sleep(0.5)  # let it acquire the lock and start sleeping
-            self.assertTrue(_lock_path(root, "ci").exists())
-            holder.kill()  # SIGKILL -- no cleanup code runs
-            holder.wait(timeout=5)
+            try:
+                # `ready` is written only inside the lock, so it is held now.
+                _wait_until(ready.exists, "the holder to take the lock")
+                self.assertTrue(_lock_path(root, "ci").exists())
+                holder.kill()  # SIGKILL -- no cleanup code runs
+                holder.wait(timeout=60)
 
-            started = time.monotonic()
-            r = _run_gates(root, "run", "ci")
-            elapsed = time.monotonic() - started
-            self.assertEqual(r.returncode, 0, r.stderr)
-            # A wedged lock would hang for the full 30s `sleep` above (or
-            # forever); reacquiring promptly proves the OS freed it with
-            # the killed process's file descriptors, not from any
-            # cooperative cleanup.
-            self.assertLess(elapsed, 10, "lock was not freed promptly after the holder was killed")
+                r = subprocess.run(
+                    [sys.executable, str(GATES_SHIM), "run", "ci"], cwd=root,
+                    capture_output=True, text=True, timeout=60,
+                )
+                self.assertEqual(r.returncode, 0, r.stderr)
+                # A freed lock is taken on the first attempt, so no waiting
+                # notice is printed; a still-held lock prints it on the first
+                # failed attempt. That proves the OS freed it with the killed
+                # process's file descriptors, not from any cooperative cleanup.
+                self.assertNotIn("waiting for gate 'ci'", r.stderr)
+            finally:
+                if holder.poll() is None:
+                    holder.kill()
+                    holder.wait()
 
 
 if __name__ == "__main__":

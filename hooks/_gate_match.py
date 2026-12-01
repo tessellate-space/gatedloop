@@ -573,7 +573,61 @@ def match(kind: str, command: str) -> dict:
     raise ValueError(f"unknown gate-match kind '{kind}'")
 
 
+# review-provenance D3: the convention-review subagent's Bash allowlist. A
+# command passes only when every simple command in it is one of these reads.
+REVIEWER_ALLOWED = (
+    "git diff", "git show", "git log", "git status", "gates rules", "gates tests show",
+)
+_REVIEWER_GIT = {"diff", "show", "log", "status"}
+
+
+def _reviewer_flag_writes(arg: str) -> bool:
+    """`--output` and its unambiguous abbreviations make git write a file."""
+    name = arg.split("=", 1)[0]
+    return len(name) >= 4 and name.startswith("--o") and "--output".startswith(name)
+
+
+def reviewer_command_allowed(command: str) -> bool:
+    """Whether `command` is made only of the reviewer's read commands. Anything
+    the parse cannot vouch for (a newline, a redirection, a substitution, a
+    leading assignment or wrapper, an unparsable string) is denied."""
+    if not command.strip() or "\n" in command or "`" in command or "$(" in command \
+            or "<(" in command or ">(" in command:
+        return False
+    try:
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        if any(_is_redirection_operator(t) for t in lexer):
+            return False
+    except ValueError:
+        return False
+    simple = _split_simple_commands(command)
+    if not simple:
+        return False
+    for toks in simple:
+        prog = toks[0]
+        if prog == "git":
+            if len(toks) < 2 or toks[1] not in _REVIEWER_GIT:
+                return False
+            if any(_reviewer_flag_writes(a) for a in toks[2:]):
+                return False
+        elif _basename(prog) == "gates":
+            if not (toks[1:2] == ["rules"] or toks[1:3] == ["tests", "show"]):
+                return False
+        else:
+            return False
+    return True
+
+
 def main(argv: list[str]) -> int:
+    if len(argv) == 2 and argv[1] == "reviewer-bash":
+        try:
+            data = json.loads(sys.stdin.read())
+        except Exception:
+            data = {}
+        command = ((data.get("tool_input") or {}).get("command")) or ""
+        print(f"allowed={1 if reviewer_command_allowed(command) else 0}")
+        return 0
     if len(argv) != 2 or argv[1] not in _FALLBACK_SUBSTRINGS:
         kinds = ", ".join(sorted(_FALLBACK_SUBSTRINGS))
         print(

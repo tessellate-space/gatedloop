@@ -60,6 +60,7 @@ CONTRACT_INTERNAL = {
     "taint": "called only by the bundled commit hooks and the merge",
     "audit": "called only by the bundled Stop hook (hooks/continue-loop.sh)",
     "ledger record-merge": "called only by the bundled merge (gates merge step 4)",
+    "review provenance": "called only by the bundled SubagentStop hook (hooks/record-review-provenance.sh)",
 }
 
 # Exit codes every subcommand shares; PRECONDITION_EXIT_CODE is read from the

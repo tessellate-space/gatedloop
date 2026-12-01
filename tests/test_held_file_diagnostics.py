@@ -246,5 +246,113 @@ class LockNamesTheCauseTests(_Tmp):
         self.assertEqual(objects(repo), before)
 
 
+def voided_no_tests_task(tmp: str) -> LockRepo:
+    """1.1 and 1.2 hold tests, 1.3 was behaviour-free, placed (its file gone)
+    and then voided by a halt at the uncompleted task."""
+    repo = new_repo(tmp)
+    repo.author()
+    repo.place("1.3")
+    repo.must("halt", "record", "stalled", "--task", "1.3")
+    return repo
+
+
+NO_TESTS_1_3 = held("1.3", "NO-TESTS")
+
+
+class RestoreTests(_Tmp):
+    """A real per-task re-handoff writes back a recorded NO-TESTS reason."""
+
+    def test_restores_the_reason_with_no_row_while_other_tasks_hold_files(self):
+        # fails if the per-task handoff refuses "holds nothing", records a
+        # row, or leaves the lock still reporting the task.
+        repo = voided_no_tests_task(self.tmp)
+        before = ledger_rows(repo)
+        r = repo.gates("tests", "handoff", CHANGE, "--task", "1.3", cwd=repo.lane)
+        self.assertEqual(r.returncode, 0, combined(r))
+        self.assertEqual((repo.lane / NO_TESTS_1_3).read_text(), "docs only\n")
+        self.assertIn("restored", combined(r))
+        self.assertIn("git add .gatedloop", combined(r))
+        self.assertEqual(ledger_rows(repo), before)
+        git(repo.lane, "add", ".gatedloop")
+        out = combined(check(repo))
+        self.assertNotIn(NO_TESTS_1_3, out)
+        self.assertNotIn("task 1.3", out)
+
+    def test_restores_when_the_whole_holding_area_holds_no_file(self):
+        # fails if an area emptied by placement is refused as empty before the
+        # restore is considered.
+        repo = new_repo(self.tmp)
+        hand_off_no_tests(repo, {"1.1": "docs one", "1.2": "docs two", "1.3": "docs three"})
+        repo.gated_commit(f"author tests: {CHANGE}")
+        for task in ("1.1", "1.2", "1.3"):
+            repo.place(task)
+            repo.gated_commit(f"task {task}", task)
+        repo.must("halt", "record", "stalled", "--task", "1.1")
+        holding = repo.lane / HOLD
+        self.assertFalse(any(p.is_file() for p in holding.rglob("*")))
+        r = repo.gates("tests", "handoff", CHANGE, "--task", "1.1", cwd=repo.lane)
+        out = combined(r)
+        self.assertEqual(r.returncode, 0, out)
+        self.assertNotIn("empty", out)
+        self.assertNotIn("holds nothing", out)
+        self.assertEqual((repo.lane / held("1.1", "NO-TESTS")).read_text(), "docs one\n")
+
+    def test_restores_when_the_task_directory_is_left_empty_on_disk(self):
+        # fails if an empty task directory is refused as "holds nothing".
+        repo = voided_no_tests_task(self.tmp)
+        (repo.lane / HOLD / "1.3" / "nested").mkdir(parents=True)
+        r = repo.gates("tests", "handoff", CHANGE, "--task", "1.3", cwd=repo.lane)
+        out = combined(r)
+        self.assertEqual(r.returncode, 0, out)
+        self.assertNotIn("holds nothing", out)
+        self.assertEqual((repo.lane / NO_TESTS_1_3).read_text(), "docs only\n")
+
+    def test_a_placement_in_force_is_refused_and_nothing_is_written(self):
+        # fails if the restore brings back a file whose placement is in force.
+        repo = new_repo(self.tmp)
+        repo.author()
+        repo.place("1.3")
+        before = ledger_rows(repo)
+        r = repo.gates("tests", "handoff", CHANGE, "--task", "1.3", cwd=repo.lane)
+        self.assertNotEqual(r.returncode, 0, combined(r))
+        self.assertFalse((repo.lane / HOLD / "1.3").exists())
+        self.assertEqual(ledger_rows(repo), before)
+
+    def test_a_task_with_tests_and_no_directory_is_refused_and_nothing_is_written(self):
+        # fails if the restore answers for a task the handoff recorded tests for.
+        repo = new_repo(self.tmp)
+        repo.author()
+        shutil.rmtree(repo.lane / HOLD / "1.1")
+        before = ledger_rows(repo)
+        r = repo.gates("tests", "handoff", CHANGE, "--task", "1.1", cwd=repo.lane)
+        self.assertNotEqual(r.returncode, 0, combined(r))
+        self.assertFalse((repo.lane / HOLD / "1.1").exists())
+        self.assertEqual(ledger_rows(repo), before)
+
+    def test_a_reason_the_plan_now_contradicts_is_refused_with_the_contradiction(self):
+        # fails if a restore brings back a declaration the approved plan has
+        # since tagged with a gate, or refuses without naming the tags.
+        repo = voided_no_tests_task(self.tmp)
+        tasks = repo.lane / "openspec" / "changes" / CHANGE / "tasks.md"
+        tasks.write_text(tasks.read_text() + "- [ ] 1.3 Docs [oracle: unit]\n")
+        repo.approve_plan(cwd=repo.lane)
+        before = ledger_rows(repo)
+        r = repo.gates("tests", "handoff", CHANGE, "--task", "1.3", cwd=repo.lane)
+        out = combined(r)
+        self.assertNotEqual(r.returncode, 0, out)
+        self.assertIn("contradicts the plan's oracle tags", out)
+        self.assertFalse((repo.lane / HOLD / "1.3").exists())
+        self.assertEqual(ledger_rows(repo), before)
+
+    def test_dry_run_never_restores(self):
+        # fails if --dry-run writes the file back.
+        repo = voided_no_tests_task(self.tmp)
+        before = ledger_rows(repo)
+        r = repo.gates("tests", "handoff", CHANGE, "--task", "1.3", "--dry-run", cwd=repo.lane)
+        self.assertNotIn("restored", combined(r))
+        self.assertFalse((repo.lane / NO_TESTS_1_3).exists())
+        self.assertEqual(ledger_rows(repo), before)
+
+
 if __name__ == "__main__":
     unittest.main()
