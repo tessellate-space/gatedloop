@@ -79,7 +79,7 @@ The approval sha and the tag-drift check SHALL cover the `preserve` modifier. A 
 
 ### Requirement: What counts as a test path
 
-A path SHALL count as a test path when the brief's heuristic classes it as a test, when the change's ledger records it as handed off or placed, or when it matches the manifest's `acceptance.match`, which the lock SHALL read only when the evaluated `tasks.md` has a preserve task. A path under gatedloop's state directory or under `openspec/` SHALL never count.
+A path SHALL count as a test path when the brief's heuristic classes it as a test, when the change's ledger records it as handed off or placed, or when it matches the manifest's `acceptance.match`, which the lock SHALL read only where a preserve task's test-path condition is judged. A path under gatedloop's state directory or under `openspec/` SHALL never count.
 
 #### Scenario: A path the change handed off
 
@@ -103,8 +103,8 @@ A path SHALL count as a test path when the brief's heuristic classes it as a tes
 
 #### Scenario: A malformed acceptance block on a preserve plan
 
-- **WHEN** `.gates.yaml`'s `acceptance` block is malformed and the evaluated `tasks.md` has preserve task 2.1
-- **THEN** `gates tests check` fails, naming 2.1 and repeating the message `gates validate` gives for that block
+- **WHEN** `.gates.yaml`'s `acceptance` block is malformed and preserve task 2.1 is in flight
+- **THEN** `gates tests check` fails, naming 2.1 and repeating the message `gates validate` gives for that block, while a commit for a task that is not tagged `preserve`, in the same plan, is not affected
 
 ### Requirement: A preserve task changes no test path
 
@@ -155,6 +155,11 @@ While a preserve task is in flight, `gates tests check` SHALL fail for each test
 - **WHEN** preserve task 2.1 is in flight and the branch's walk cannot run, because no merge target resolves or a shallow clone lacks the merge-base
 - **THEN** the commit is denied, naming 2.1 and `HEAD`, and a commit for a task that is not tagged `preserve` is not affected
 
+#### Scenario: A refactor as the change's first task
+
+- **WHEN** preserve task 1.1 is the change's first task and the lane has no commit past the merge-base
+- **THEN** the walk counts as run, 1.1 is judged on its staged changes alone, and its commit is allowed once its green run is recorded
+
 #### Scenario: An acceptance file
 
 - **WHEN** `acceptance.match` is `features/**/*.feature` and a preserve task's staged tree changes `features/login.feature`
@@ -200,8 +205,13 @@ For a preserve task in flight, `gates tests check` SHALL fail unless a run of th
 
 #### Scenario: A checked preserve task that no commit ticks
 
-- **WHEN** preserve task 2.1 is checked at the ref, the walk ran, and no walked commit after the seed ticks 2.1
+- **WHEN** preserve task 2.1 is checked at the ref, the walk ran, 2.1 is not checked at the seed, and no walked commit after the seed ticks 2.1
 - **THEN** `gates tests check --ref <head>` fails, naming 2.1 and the ref
+
+#### Scenario: A preserve task checked before the branch
+
+- **WHEN** preserve task 2.1 is already checked at the walk's seed
+- **THEN** `gates tests check --ref <head>` judges no preserve condition for 2.1
 
 #### Scenario: A clean refactor at the head
 
