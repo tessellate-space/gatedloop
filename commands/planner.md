@@ -57,7 +57,9 @@ comes from the user; if it hasn't been given, ask for it before the first send.
    preflight mode and the `convention-review` agent in authored-set mode (told it is a
    preflight). Record each verdict with `gates plan record`, amend the plan on each
    round's findings, and after each round run `gates plan save <change>` and push
-   `gatedloop/preflight/<change>` with the plan branch.
+   `gatedloop/preflight/<change>` with the plan branch. After the final `gates plan save`,
+   stage `openspec/changes/<change>/.openspec.yaml` with the plan and commit it, so the
+   approval binds the tree.
    - **green**: the PR opens ready for review. Report its URL and stop for review.
    - **question**: a checker found what only a human can decide. The PR opens as a
      draft with the question and its options at the top of its body. Report both and
