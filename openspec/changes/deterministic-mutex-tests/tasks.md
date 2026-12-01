@@ -1,9 +1,0 @@
-# Tasks
-
-## 1. The mutex module
-
-- [ ] 1.1 Per D1–D3: in `tests/test_gate_mutex.py`, add a `_wait_until` polling helper (60s deadline, named failure) and rewrite `TestTwoProcessContention.test_second_process_waits_then_runs_serialized` so the first `gates run ci` blocks on a release file. The test waits for `start` in the order file, spawns the second run with stderr to a file, waits for its `waiting for gate 'ci'` line, and only then creates the release file. Rewrite `TestKilledHolderFreesTheLock.test_reacquired_promptly_after_kill_9` so the holder writes a ready file inside `_gate_lock` and the test polls for it instead of sleeping. Replace `elapsed < 10` with: the next run exits 0 and its stderr has no `waiting for gate 'ci'` (`timeout=60`). Keep every other assertion as it is, including `held by pid`, the exact `start, end, start, end` order and the lock file's existence. Kill spawned processes in a `finally`. No `time.sleep` used to wait for another process remains in the module. Verify: the module passes alone and under `scripts/test-parallel`, and `gates run unit -- -p test_gate_mutex.py` is green on the unchanged shim. [oracle: unit characterization rewrites: tests/test_gate_mutex.py]
-
-## 2. The lane rehearsal
-
-- [ ] 2.1 Per D1 and D3: in `tests/test_lane_rehearsal_e2e.py`, rewrite step 4 of `test_full_rehearsal` the same way. The serialized manifest's `ci` command blocks on a release file; the test waits for `start`, spawns the second run with stderr to a file, waits for its `waiting for gate 'ci'` line, then releases. Keep its assertions as they are: both exit 0, the waiting notice in the second run's stderr, and the order `start, end, start, end`. Steps 1, 2, 3 and 5 stay unchanged. Drop the `time` import if nothing else uses it. Verify: the module passes alone and under `scripts/test-parallel`, green on the unchanged shim. [oracle: unit characterization rewrites: tests/test_lane_rehearsal_e2e.py]
