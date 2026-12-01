@@ -6590,6 +6590,80 @@ def _authoring_state(rows: list[dict]) -> dict | None:
     return state
 
 
+# checkable-disputes D1, D6: a dispute cites evidence the shim can resolve.
+CITATION_FORMS = ("`path`, `path:line`, `path:a-b` or "
+                  "`spec:<capability>#<scenario name>`")
+_SCENARIO_HEADING_RE = re.compile(r"^####\s+Scenario:\s*(.+?)\s*$", re.MULTILINE)
+
+
+def _collapse_ws(text: str) -> str:
+    return " ".join(text.split()).lower()
+
+
+def _scenario_resolves(root: Path, change: str, capability: str, scenario: str) -> bool:
+    want = _collapse_ws(scenario)
+    if not capability or not want or "/" in capability or capability in (".", ".."):
+        return False
+    for spec in (root / "openspec" / "changes" / change / "specs" / capability / "spec.md",
+                 root / "openspec" / "specs" / capability / "spec.md"):
+        try:
+            text = spec.read_text()
+        except (OSError, UnicodeDecodeError):
+            continue
+        if any(_collapse_ws(h) == want for h in _SCENARIO_HEADING_RE.findall(text)):
+            return True
+    return False
+
+
+def _regular_file_in_root(root: Path, rel: str) -> Path | None:
+    if not rel or Path(rel).is_absolute():
+        return None
+    try:
+        target = (root / rel).resolve()
+        target.relative_to(root.resolve())
+    except (ValueError, OSError):
+        return None
+    return target if target.is_file() else None
+
+
+def _path_citation_resolves(root: Path, citation: str) -> bool:
+    path, lines = citation, None
+    if not _regular_file_in_root(root, path) and ":" in citation:
+        path, lines = citation.rsplit(":", 1)
+    target = _regular_file_in_root(root, path)
+    if not target:
+        return False
+    if lines is None:
+        return True
+    m = re.fullmatch(r"(\d+)(?:-(\d+))?", lines)
+    if not m:
+        return False
+    start = int(m.group(1))
+    end = int(m.group(2)) if m.group(2) is not None else start
+    try:
+        total = len(target.read_text(errors="replace").splitlines())
+    except OSError:
+        return False
+    return 1 <= start <= end <= total
+
+
+def unresolved_citations(root: Path, change: str, citations: list[str]) -> list[str]:
+    """The citations that do not resolve, in input order (checkable-disputes
+    D6). A path resolves to a regular file inside `root` (1-based lines); a
+    `spec:<capability>#<scenario>` to a scenario in the change's delta specs
+    or the main specs. The holding area is never searched."""
+    out = []
+    for c in citations:
+        if c.startswith("spec:"):
+            cap, sep, scenario = c[len("spec:"):].partition("#")
+            ok = bool(sep) and _scenario_resolves(root, change, cap.strip(), scenario)
+        else:
+            ok = _path_citation_resolves(root, c)
+        if not ok:
+            out.append(c)
+    return out
+
+
 def _tests_refuse(message: str) -> int:
     print(f"gatedloop: {message} Nothing was written.", file=sys.stderr)
     return 1
