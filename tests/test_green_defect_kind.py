@@ -70,16 +70,28 @@ def _repo(tmp):
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "init")
     _git(root, "checkout", "-q", "-b", CHANGE)
-    held = root / ".gatedloop" / "authored" / CHANGE / "1.1" / "tests" / "test_data.py.authored"
-    held.parent.mkdir(parents=True)
-    held.write_text("def test_values():\n    assert values() == [1, 2]\n")
+    for task, name in (("1.1", "test_data.py"), ("1.2", "test_more.py")):
+        held = root / ".gatedloop" / "authored" / CHANGE / task / "tests" / f"{name}.authored"
+        held.parent.mkdir(parents=True)
+        held.write_text("def test_values():\n    assert values() == [1, 2]\n")
     r = _gates(root, "tests", "handoff", CHANGE)
     assert r.returncode == 0, r.stdout + r.stderr
+    # checkable-disputes D2, D6: a `green` defect needs a passing run of the
+    # task's oracle gate after its placement, so each task is placed and its
+    # `unit` (always green in this repository) run first.
+    for task in ("1.1", "1.2"):
+        for args in (("task", "start", task), ("tests", "place", task),
+                     ("run", "unit", "--task", task, "--attempt", "1")):
+            r = _gates(root, *args)
+            assert r.returncode == 0, r.stdout + r.stderr
     return root
 
 
 def _defect(root, kind, detail, task="1.1"):
-    return _gates(root, "tests", "defect", task, "--kind", kind, "--detail", detail)
+    args = ["tests", "defect", task, "--kind", kind, "--detail", detail]
+    if kind != "green":  # a green defect's evidence is its recorded run (D2)
+        args += ["--cite", "tests/test_data.py:1"]
+    return _gates(root, *args)
 
 
 GREEN = "its placed tests passed before any implementation"

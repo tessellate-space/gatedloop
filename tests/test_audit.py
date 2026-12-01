@@ -114,7 +114,8 @@ class TestAuditDetectsUngatedCommit(unittest.TestCase):
                  "cause", "detail", "session", "accepted_by",
                  "author", "tests", "base", "no_behaviour", "note", "restart_available", "characterization", "kind",
          "tokens", "window", "messages", "source",
-         "loop", "round", "plan_sha", "tasks_sha", "signals", "floor", "classifier", "override", "tier", "checker", "report", "snapshot", "agent_id", "transcript", "via", "v"},
+         "loop", "round", "plan_sha", "tasks_sha", "signals", "floor", "classifier", "override", "tier", "checker", "report", "snapshot", "agent_id", "transcript", "via", "v",
+         "disputes", "cites"},
             )
 
     def test_second_pass_does_not_re_report(self):
