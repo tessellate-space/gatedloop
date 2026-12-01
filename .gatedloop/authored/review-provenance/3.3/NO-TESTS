@@ -1,1 +1,0 @@
-Prompt wording only (skills/tdd-apply/SKILL.md and agents/tdd-implementer.md); prompts have no oracle and the plan verifies it by re-reading against stack-agnostic-prompts and the convention review.
