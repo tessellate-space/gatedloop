@@ -100,7 +100,7 @@ class LockRepo(MergeRepo):
         self.place(task)
         self.red(task)
         self.must("tests", "defect", task, "--kind", "assertion", "--detail", "asserts the wrong thing",
-                  "--cite", f"{TEST_REL}:1")
+                  "--cite", ".gates.yaml:1")  # every fixture repo commits its manifest
         ledger = self.lane / ".gatedloop" / "runs" / f"{CHANGE}.jsonl"
         rows = ledger.read_bytes()
         git(self.lane, "checkout", "-q", "--", ".")  # the placed path and holding file come back

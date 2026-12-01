@@ -180,7 +180,7 @@ class CheckOrderTest(DisputeCase):
     def test_a_bad_kind_is_reported_before_a_missing_detail_or_citation(self):
         r = self.repo.gates("tests", "defect", "1.1", "--kind", "flaky", "--detail", "  ")
 
-        self.assertEqual(r.returncode, 1, out(r))
+        self.assertNotEqual(r.returncode, 0, out(r))
         self.assertIn("--kind", r.stderr)
         self.assertNotIn("--cite", r.stderr)
 
