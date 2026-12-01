@@ -5285,6 +5285,11 @@ LEDGER_ROW_FIELDS = (
     # other row kind. Appended per the union rule.
     "loop", "round", "plan_sha", "tasks_sha", "signals", "floor", "classifier", "override",
     "tier", "checker", "report", "snapshot",
+    # review-provenance D1: on a `review-provenance` row only -- the host's
+    # record that the `convention-review` subagent stopped: its `agent_id` and
+    # the path of its `transcript`. `None` on every other row kind. Appended
+    # per the union rule.
+    "agent_id", "transcript",
     # stability-contract D1: the row version, set by `_append_ledger_row`
     # itself on every row (as `session` is), so no caller can omit or forge
     # it. A row without the key was written before the field existed and is
@@ -6115,7 +6120,63 @@ HALT_CAUSES = (
 )
 
 
+REVIEW_SUBAGENT_TYPES = ("convention-review", "gatedloop:convention-review")
+
+
+def _review_provenance(root: Path) -> int:
+    """`gates review provenance` (review-provenance D1): read the host's
+    SubagentStop payload on stdin and append a `review-provenance` row naming
+    the review subagent, its transcript and the tree it stopped on. The
+    repository, branch and tree come from the payload's `cwd`, not the process
+    cwd. Refuses (exit 1, no row) input that is not the host's record of a
+    review subagent; off a change branch it writes nothing and exits 0."""
+    def refuse(why: str) -> int:
+        print(f"gatedloop: review provenance refused — {why}; no row written.", file=sys.stderr)
+        return 1
+
+    try:
+        payload = json.loads(sys.stdin.read())
+    except Exception as e:
+        return refuse(f"stdin is not JSON ({e})")
+    if not isinstance(payload, dict):
+        return refuse("stdin is not a JSON object")
+    agent_type = payload.get("agent_type")
+    if agent_type not in REVIEW_SUBAGENT_TYPES:
+        return refuse(
+            f"agent_type {agent_type!r} is not one of {', '.join(REVIEW_SUBAGENT_TYPES)}"
+        )
+    agent_id = payload.get("agent_id")
+    if not agent_id or not isinstance(agent_id, str):
+        return refuse("agent_id is missing")
+    transcript = payload.get("agent_transcript_path")
+    if not transcript or not isinstance(transcript, str) or not Path(transcript).is_file():
+        return refuse(f"agent_transcript_path {transcript!r} is missing or not an existing file")
+
+    cwd = payload.get("cwd")
+    if isinstance(cwd, str) and cwd and Path(cwd).is_dir():
+        top = subprocess.run(
+            ["git", "-C", cwd, "rev-parse", "--show-toplevel"],
+            capture_output=True, text=True,
+        ).stdout.strip()
+        if top:
+            root = Path(top)
+    change = _resolve_change_name(root, None)
+    if change is None:
+        return 0
+    tree = _write_tree(root)
+    if tree is None:
+        return refuse("could not compute the tree (git write-tree failed)")
+    _append_ledger_row(root, {
+        "ts": _now_iso(), "gate": PROVENANCE_EVENT, "exit": 0, "change": change,
+        "tree": tree, "approved_by": _read_approved_by(root, change),
+        "agent_id": agent_id, "transcript": transcript,
+    })
+    return 0
+
+
 def cmd_review(m: dict, root: Path, args) -> int:
+    if args.review_cmd == "provenance":
+        return _review_provenance(root)
     if args.review_cmd != "record":
         sys.exit(f"gatedloop: unknown review subcommand '{args.review_cmd}'")
 
@@ -10248,6 +10309,7 @@ def _usage_show(root: Path, args) -> int:
 # code controls. A future event kind added to the shim must be added here
 # too — a test pins today's set.
 
+PROVENANCE_EVENT = "review-provenance"
 TESTS_HANDOFF_EVENT = "tests-handoff"
 TESTS_PLACED_EVENT = "tests-placed"
 TEST_DEFECT_EVENT = "test-defect"
@@ -10271,6 +10333,9 @@ NON_GATE_EVENTS = frozenset({
     USAGE_EVENT,
     # plan-preflight D5: the plan loop's record-only rows, never a gate run.
     "plan-round", "plan-review",
+    # review-provenance D1: the host's record of a review subagent's stop,
+    # never a gate run.
+    PROVENANCE_EVENT,
 })
 
 DEFAULT_IDLE_GAP_MINUTES = 30
@@ -16353,6 +16418,8 @@ def _build_parser() -> argparse.ArgumentParser:
         help="`authored`: the review over a change's whole authored test set, before implementation (default: a per-task review)",
     )
     sp_rec.set_defaults(fn=cmd_review)
+    sp_prov = review_sub.add_parser("provenance", help="called only by the bundled SubagentStop hook: record a review subagent's stop from the hook JSON on stdin")
+    sp_prov.set_defaults(fn=cmd_review)
 
     sp = sub.add_parser("halt", help="record why the loop stopped: a `halt` ledger row with a cause from the closed set")
     halt_sub = sp.add_subparsers(dest="halt_cmd", required=True)
