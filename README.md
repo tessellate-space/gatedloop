@@ -47,7 +47,7 @@ The tests come first and stay out of the implementer's hands from start to finis
 3. **Placed one task at a time, and seen to fail.** When a task starts, `gates tests place <task>` moves only that task's tests into the tree, and the task's oracle gate must go red before any code is written. A sync of the target needs no placement first.
 4. **Locked from then on.** The implementer can make the tests pass or report one as a defect, which sends it back to the author. A defect cites its evidence, a path or spec scenario the shim resolves, and the author's defence is recorded beside it. The implementer can never edit a test. The lock is checked at every commit, again at the merge head, and at the forge. When a held file is on disk but not staged, the lock says so and names `git add .gatedloop`, and a per-task re-handoff restores the reason of a behaviour-free task whose held file a discarded task lost.
 
-**Optionally, the tests are written during planning too.** Under `loop.plan-preflight: run` the author also writes the tests before approval, and they are reviewed alongside the plan, so a plan whose tasks can't be tested shows up before anyone approves it. Today those preflight tests are not carried over: the author writes them again after approval.
+**Optionally, the tests are written during planning too.** Under `loop.plan-preflight: run` the author also writes the tests before approval, and they are reviewed alongside the plan, so a plan whose tasks can't be tested shows up before anyone approves it. After approval those preflight tests are adopted rather than written again: only the tasks whose inputs moved since go back to the author.
 
 ## Quickstart
 
@@ -106,7 +106,7 @@ flowchart TD
 
     subgraph OS["OpenSpec: authoring"]
         propose["/opsx:propose<br/>proposal, specs,<br/>design, tasks"]
-        preflight["Optional plan loop<br/>plan review, preflight<br/>tests and their review"]
+        preflight["Optional plan loop<br/>plan review, preflight<br/>tests, adopted after approval"]
     end
 
     subgraph YOU1["You: approve the plan"]
@@ -200,7 +200,7 @@ gatedloop owns exactly two surfaces — getting a project onto the loop, and run
 | `schema-review` agent | `convention-review`'s shape applied to a workflow schema instead of a diff: fit, instruction coherence, and whether `gates schema inspect`'s flagged tool names are real coupling or a passing mention — run automatically the moment a new schema is installed. |
 | Epics | A story of several changes: each child names its epic with `x-gatedloop-epic` in its own `.openspec.yaml`, and `gates validate` checks the link. Hooks keep the epic itself from ever being implemented and from being archived before every child is. `gates epics` lists each epic's children with a state derived from the ledger, `gates stats --epic <name>` rolls up their economics, and the session brief shows one line per active epic. |
 | `verify` skill | Spec→acceptance coverage + runs your acceptance suite. |
-| `gates` shim | Deterministically runs your gates/live-checks and computes which rules/probes apply to a diff, and keeps `openspec/config.yaml`'s artifact rules in sync with your conventions source. For a plan before approval, `gates plan check` reports what the handoff would refuse after it (tag problems, untagged tasks, rewrites of files absent at the base, and as an advisory that never fails it, a `rewrites:` path that doesn't look like a test; with `--against <ref>`, also each path the plan names that moved since the plan's base), and `gates tests brief --preflight`, `gates tests handoff --dry-run` and `gates tests show --preflight` let the test author work against a git-ignored preflight store, with the handoff's refusals and no ledger row; `gates plan save` snapshots that store onto its own branch, `gatedloop/preflight/<change>` (pushed with the plan branch, deleted by hand once the change is archived), and `gates plan restore` rebuilds it on another machine. |
+| `gates` shim | Deterministically runs your gates/live-checks and computes which rules/probes apply to a diff, and keeps `openspec/config.yaml`'s artifact rules in sync with your conventions source. For a plan before approval, `gates plan check` reports what the handoff would refuse after it (tag problems, untagged tasks, rewrites of files absent at the base, and as an advisory that never fails it, a `rewrites:` path that doesn't look like a test; with `--against <ref>`, also each path the plan names that moved since the plan's base), and `gates tests brief --preflight`, `gates tests handoff --dry-run` and `gates tests show --preflight` let the test author work against a git-ignored preflight store, with the handoff's refusals and no ledger row; `gates plan save` snapshots that store onto its own branch, `gatedloop/preflight/<change>` (pushed with the plan branch, deleted when the change is archived), `gates tests adopt` writes its approved tests into the holding area after approval instead of authoring them again, and `gates plan restore` rebuilds it on another machine. |
 
 Alongside, from OpenSpec: `/opsx:explore` (think), `/opsx:propose` (proposal + specs + design + tasks), `/opsx:apply` (walk a task list, ungated — `tdd-apply` is the gated one), `/opsx:sync` (push edited specs back), `/opsx:archive`, plus stores and schemas.
 
