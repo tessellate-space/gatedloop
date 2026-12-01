@@ -10185,7 +10185,15 @@ def _plan_status_doc(m: dict, root: Path, change: str) -> dict:
     digests = _plan_digests(root, change)
     moved = bool(green_round) and (green_round["plan_sha"], green_round["tasks_sha"]) != (
         digests["plan_sha"], digests["tasks_sha"])
-    return {"change": change, "state": state, "loops": loops,
+    # plan-send-backs D5: the recorded send-backs, in file order. They are read
+    # beside `_plan_rows`, never through it, so the state, the rounds and
+    # `green_round_moved` above come from the same rows as before.
+    returns = [{"by": r.get("by"), "class": r.get("cause"), "detail": r.get("detail"),
+                "words": r.get("words"), "ref": r.get("ref"), "plan_sha": r.get("plan_sha"),
+                "tasks_sha": r.get("tasks_sha"), "loop": r.get("loop"), "ts": r.get("ts")}
+               for r in _read_ledger_rows(root, change)
+               if r.get("gate") == PLAN_RETURN_EVENT]
+    return {"change": change, "state": state, "loops": loops, "returns": returns,
             "digests": digests, "green_round_moved": moved,
             "snapshot": {"branch": _preflight_branch(change),
                          "tip": _preflight_snapshot_tip(root, change)}}
@@ -10224,6 +10232,17 @@ def _plan_status_lines(doc: dict, markdown: bool) -> list[str]:
                 verdict = v["verdict"] if v else "not run"
                 report = f" ({v['report']})" if v and v.get("report") else ""
                 out.append(("  - " if markdown else "      ") + f"{checker}: {verdict}{report}")
+    if doc["returns"]:
+        out.append("**Sent back**" if markdown else "sent back:")
+        for r in doc["returns"]:
+            ref = r.get("ref") or "-"
+            sha = (r.get("plan_sha") or "")[:12]
+            if markdown:
+                out.append(f"- **{r.get('by')}** · {r.get('class')} · plan `{sha}` · {ref}")
+            else:
+                out.append(f"  {r.get('by')} · {r.get('class')} · plan {sha} · {ref}")
+            for line in (r.get("words") or "").splitlines():
+                out.append((f"> {line}" if line else ">") if markdown else f"      {line}")
     if doc["green_round_moved"]:
         out.append("The plan's digests have moved since its last green round: that round "
                    "checked other content.")
