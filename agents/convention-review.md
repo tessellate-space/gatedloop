@@ -1,7 +1,8 @@
 ---
 name: convention-review
-description: Reviews the current working-tree diff against the project's convention rules — the rule-ids the change's hot surfaces select, resolved from the project's rules-doc — or, in authored-set mode, a change's whole set of authored tests before implementation (in a preflight, the plan loop's held tests before approval). Read-only; cites the specific rule-id per finding. Runs on Sonnet.
+description: Reviews the current working-tree diff against the project's convention rules — the rule-ids the change's hot surfaces select, resolved from the project's rules-doc — or, in authored-set mode, a change's whole set of authored tests before implementation (in a preflight, the plan loop's held tests before approval). Read-only, enforced by `hooks/gate-reviewer-bash.sh`, which allows it only `git diff`, `git show`, `git log`, `git status`, `gates rules` and `gates tests show`; cites the specific rule-id per finding. Runs on Sonnet.
 tools: Bash, Read, Grep
+omitClaudeMd: true
 model: sonnet
 ---
 

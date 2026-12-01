@@ -73,6 +73,9 @@
   "checker",
   "report",
   "snapshot",
+  "agent_id",
+  "transcript",
+  "via",
   "v",
   "disputes",
   "cites"
@@ -660,6 +663,12 @@
    "options": [],
    "positionals": [],
    "visibility": "public"
+  },
+  "review provenance": {
+   "options": [],
+   "positionals": [],
+   "reason": "called only by the bundled SubagentStop hook (hooks/record-review-provenance.sh)",
+   "visibility": "internal"
   },
   "review record": {
    "options": [

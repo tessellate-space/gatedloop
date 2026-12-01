@@ -958,6 +958,12 @@ def _errors(m: dict, root: Path) -> list[str]:
                     f"{' or '.join(repr(x) for x in CI_SCOPE_MODES)} "
                     f"(got {loop.get('ci-scope')!r})"
                 )
+            if "review" in loop and loop.get("review") not in REVIEW_MODES:
+                errs.append(
+                    "loop.review must be "
+                    f"{' or '.join(repr(x) for x in REVIEW_MODES)} "
+                    f"(got {loop.get('review')!r})"
+                )
             errs.extend(_plan_preflight_errors(loop))
             # retry-budget D5: the attempt budget, integers >= 0. `bool` is an
             # `int` subclass, so `true` is refused by name.
@@ -1028,8 +1034,11 @@ TEST_AUTHOR_MODES = ("separate", "inline")
 TASK_ORACLE_MODES = ("optional", "required")
 CI_AT_MODES = ("task", "ready")
 CI_SCOPE_MODES = ("single", "union")
+# review-provenance D4: whether `gates merge` refuses a change whose
+# convention reviews ran inline.
+REVIEW_MODES = ("recorded", "isolated")
 LOOP_KEYS = ("test-author", "attempts", "fresh-restarts", "token-budget", "task-oracle", "ci-at",
-             "ci-scope", "plan-preflight")
+             "ci-scope", "plan-preflight", "review")
 DEFAULT_LOOP_ATTEMPTS = 2
 DEFAULT_LOOP_FRESH_RESTARTS = 1
 
@@ -5285,6 +5294,16 @@ LEDGER_ROW_FIELDS = (
     # other row kind. Appended per the union rule.
     "loop", "round", "plan_sha", "tasks_sha", "signals", "floor", "classifier", "override",
     "tier", "checker", "report", "snapshot",
+    # review-provenance D1: on a `review-provenance` row only -- the host's
+    # record that the `convention-review` subagent stopped: its `agent_id` and
+    # the path of its `transcript`. `None` on every other row kind. Appended
+    # per the union rule.
+    "agent_id", "transcript",
+    # review-provenance D2: on a `review` row only -- how that review ran,
+    # `subagent` or `inline`, joined on the tree against the change's
+    # `review-provenance` rows. `None` on every other row kind. Appended per
+    # the union rule.
+    "via",
     # stability-contract D1: the row version, set by `_append_ledger_row`
     # itself on every row (as `session` is), so no caller can omit or forge
     # it. A row without the key was written before the field existed and is
@@ -6120,7 +6139,63 @@ HALT_CAUSES = (
 )
 
 
+REVIEW_SUBAGENT_TYPES = ("convention-review", "gatedloop:convention-review")
+
+
+def _review_provenance(root: Path) -> int:
+    """`gates review provenance` (review-provenance D1): read the host's
+    SubagentStop payload on stdin and append a `review-provenance` row naming
+    the review subagent, its transcript and the tree it stopped on. The
+    repository, branch and tree come from the payload's `cwd`, not the process
+    cwd. Refuses (exit 1, no row) input that is not the host's record of a
+    review subagent; off a change branch it writes nothing and exits 0."""
+    def refuse(why: str) -> int:
+        print(f"gatedloop: review provenance refused — {why}; no row written.", file=sys.stderr)
+        return 1
+
+    try:
+        payload = json.loads(sys.stdin.read())
+    except Exception as e:
+        return refuse(f"stdin is not JSON ({e})")
+    if not isinstance(payload, dict):
+        return refuse("stdin is not a JSON object")
+    agent_type = payload.get("agent_type")
+    if agent_type not in REVIEW_SUBAGENT_TYPES:
+        return refuse(
+            f"agent_type {agent_type!r} is not one of {', '.join(REVIEW_SUBAGENT_TYPES)}"
+        )
+    agent_id = payload.get("agent_id")
+    if not agent_id or not isinstance(agent_id, str):
+        return refuse("agent_id is missing")
+    transcript = payload.get("agent_transcript_path")
+    if not transcript or not isinstance(transcript, str) or not Path(transcript).is_file():
+        return refuse(f"agent_transcript_path {transcript!r} is missing or not an existing file")
+
+    cwd = payload.get("cwd")
+    if isinstance(cwd, str) and cwd and Path(cwd).is_dir():
+        top = subprocess.run(
+            ["git", "-C", cwd, "rev-parse", "--show-toplevel"],
+            capture_output=True, text=True,
+        ).stdout.strip()
+        if top:
+            root = Path(top)
+    change = _resolve_change_name(root, None)
+    if change is None:
+        return 0
+    tree = _write_tree(root)
+    if tree is None:
+        return refuse("could not compute the tree (git write-tree failed)")
+    _append_ledger_row(root, {
+        "ts": _now_iso(), "gate": PROVENANCE_EVENT, "exit": 0, "change": change,
+        "tree": tree, "approved_by": _read_approved_by(root, change),
+        "agent_id": agent_id, "transcript": transcript,
+    })
+    return 0
+
+
 def cmd_review(m: dict, root: Path, args) -> int:
+    if args.review_cmd == "provenance":
+        return _review_provenance(root)
     if args.review_cmd != "record":
         sys.exit(f"gatedloop: unknown review subcommand '{args.review_cmd}'")
 
@@ -6144,6 +6219,13 @@ def cmd_review(m: dict, root: Path, args) -> int:
         return 1
 
     clean = args.verdict == "clean"
+    # review-provenance D2: `subagent` only when the host recorded the review
+    # subagent's stop on exactly this tree; every other review (no record, or
+    # the index moved on since) is `inline`.
+    via = "subagent" if any(
+        r.get("gate") == PROVENANCE_EVENT and r.get("tree") == tree
+        for r in _read_ledger_rows(root, change)
+    ) else "inline"
     _append_ledger_row(root, {
         "ts": _now_iso(), "gate": "review", "exit": 0 if clean else 1,
         "duration_ms": None, "change": change, "task": getattr(args, "task", None),
@@ -6151,14 +6233,14 @@ def cmd_review(m: dict, root: Path, args) -> int:
         "approved_by": _read_approved_by(root, change), "sha": None,
         # split-test-author D7: `authored` marks the review over a change's
         # whole authored test set; `None` is a per-task review, as before.
-        "scope": getattr(args, "scope", None),
+        "scope": getattr(args, "scope", None), "via": via,
     })
     if clean:
         _write_marker(root, "review", tree)
     where = f" for task {args.task}" if getattr(args, "task", None) else ""
     print(
         f"gatedloop: recorded convention review ({args.verdict}){where} on tree "
-        f"{tree} in {_ledger_path(root, change)}"
+        f"{tree} in {_ledger_path(root, change)} via: {via}"
     )
     return 0
 
@@ -7016,6 +7098,22 @@ def _tests_place(m: dict, root: Path, args) -> int:
             f"no handoff recorded for '{change}' — there is nothing to place. "
             f"Dispatch the test author, then `gates tests handoff {change}`."
         )
+    # sync-merge-lock D5: the held tests are held to the task's CURRENT tag
+    # (a sync may have amended it after the handoff) before anything moves.
+    # Drift is the lock's to check; the change-wide untagged message is not.
+    contradictions = [
+        p for p in _oracle_handoff_problems(
+            m, root, change, state["tests"], state["no_behaviour"],
+            state["characterization"], task, drift=False)
+        if not p.startswith("loop.task-oracle is required")
+    ]
+    if contradictions:
+        return _tests_refuse(
+            f"refusing to place task {task} for '{change}' — its held tests contradict "
+            "the task's current oracle tag:\n  - " + "\n  - ".join(contradictions)
+            + f"\nRe-dispatch the author for {task}, then `gates tests handoff "
+            f"{change} --task {task}`."
+        )
     if task in state["no_behaviour"]:
         # The reason lives on in the handoff row; the file's job is done.
         with contextlib.suppress(OSError):
@@ -7621,8 +7719,9 @@ def _lock_problems(root: Path, change: str, rows: list[dict], state: dict,
         return problems
     current = only or _current_task_after_handoff(rows)
     staged_paths = _staged_diff_paths(root)
+    sync_own = _sync_own_paths(root, change, staged_paths) if staged_paths else set()
     implementing = staged_paths is None or any(
-        not p.startswith(STATE_PREFIXES) for p in staged_paths
+        not p.startswith(STATE_PREFIXES) and p not in sync_own for p in staged_paths
     )
     if current and implementing and current not in active:
         if current in state["tests"]:
@@ -10486,6 +10585,7 @@ def _usage_show(root: Path, args) -> int:
 # code controls. A future event kind added to the shim must be added here
 # too — a test pins today's set.
 
+PROVENANCE_EVENT = "review-provenance"
 TESTS_HANDOFF_EVENT = "tests-handoff"
 TESTS_PLACED_EVENT = "tests-placed"
 TEST_DEFECT_EVENT = "test-defect"
@@ -10510,6 +10610,9 @@ NON_GATE_EVENTS = frozenset({
     USAGE_EVENT,
     # plan-preflight D5: the plan loop's record-only rows, never a gate run.
     "plan-round", "plan-review",
+    # review-provenance D1: the host's record of a review subagent's stop,
+    # never a gate run.
+    PROVENANCE_EVENT,
 })
 
 DEFAULT_IDLE_GAP_MINUTES = 30
@@ -13228,6 +13331,99 @@ def _staged_diff_paths(root: Path) -> list[str] | None:
     return [p for p in out.stdout.splitlines() if p.strip()]
 
 
+def _sync_own_paths(root: Path, change: str, staged_paths: list[str]) -> set[str]:
+    """The staged paths that are a qualifying sync's own result (design D1-D4
+    of `sync-merge-lock`): empty unless a one-parent merge in progress brings
+    a commit the merge target already contains. A path is the sync's own
+    when its staged state equals its state at `MERGE_HEAD`, in the tree
+    `git merge-tree --write-tree HEAD MERGE_HEAD` prints, or -- for the
+    change's `tasks.md` -- `MERGE_HEAD`'s text with `HEAD`'s ticks applied.
+    Anything else (a hand resolution, an edit after the merge started) is
+    not, and keeps counting as implementing."""
+    def git(*args, **kw):
+        return subprocess.run(["git", *args], cwd=root, capture_output=True, **kw)
+
+    mh_file = git("rev-parse", "--git-path", "MERGE_HEAD", text=True)
+    if mh_file.returncode != 0:
+        return set()
+    mh_path = Path(mh_file.stdout.strip())
+    if not mh_path.is_absolute():
+        mh_path = root / mh_path
+    try:
+        heads = mh_path.read_text().split()
+    except OSError:
+        return set()
+    if len(heads) != 1:
+        return set()
+    merge_head = heads[0]
+    target, _why = _resolve_merge_target(root)
+    if target is None:
+        return set()
+    if git("merge-base", "--is-ancestor", merge_head, target).returncode != 0:
+        return set()
+
+    staged: dict[str, str] = {}
+    ls = git("ls-files", "--stage", "-z")
+    if ls.returncode != 0:
+        return set()
+    for rec in ls.stdout.split(b"\0"):
+        meta, sep, path = rec.partition(b"\t")
+        parts = meta.split()
+        if sep and len(parts) == 3 and parts[2] == b"0":
+            staged[path.decode()] = parts[1].decode()
+
+    def state_in(tree_ish: str, path: str) -> str | None:
+        out = git("rev-parse", "--verify", "--quiet", f"{tree_ish}:{path}", text=True)
+        return out.stdout.strip() if out.returncode == 0 else None
+
+    merged_tree = None
+    mt = git("merge-tree", "--write-tree", "HEAD", merge_head, text=True)
+    if mt.returncode in (0, 1) and mt.stdout.strip():
+        merged_tree = mt.stdout.splitlines()[0].strip()
+
+    tasks_rel = f"openspec/changes/{change}/tasks.md"
+    expected_tasks = None
+    head_text = _blob_at(root, "HEAD", tasks_rel)
+    target_text = _blob_at(root, merge_head, tasks_rel)
+    if head_text is not None and target_text is not None:
+        ticked = _checked_task_ids(head_text)
+        present = {m.group(1) for m in map(_TASK_LINE_RE.match, target_text.splitlines()) if m}
+        if ticked <= present:
+            lines = []
+            for line in target_text.splitlines(keepends=True):
+                m = _TASK_LINE_RE.match(line)
+                if m and m.group(1) in ticked:
+                    line = re.sub(r"\[ \]", "[x]", line, count=1)
+                lines.append(line)
+            expected_tasks = "".join(lines)
+
+    own: set[str] = set()
+    for path in staged_paths:
+        if path not in staged:
+            if path in {p for p in _unmerged_paths(git)}:
+                continue  # still conflicted: not resolved by the sync
+        have = staged.get(path)
+        if have == state_in(merge_head, path):
+            own.add(path)
+        elif merged_tree is not None and have == state_in(merged_tree, path):
+            own.add(path)
+        elif path == tasks_rel and expected_tasks is not None and have is not None:
+            h = git("hash-object", "--stdin", input=expected_tasks.encode())
+            if h.returncode == 0 and h.stdout.decode().strip() == have:
+                own.add(path)
+    return own
+
+
+def _unmerged_paths(git) -> list[str]:
+    out = git("ls-files", "--unmerged", "-z")
+    paths = []
+    for rec in out.stdout.split(b"\0"):
+        _meta, sep, path = rec.partition(b"\t")
+        if sep:
+            paths.append(path.decode())
+    return paths
+
+
 def _staged_change_dirs(staged: list[str]) -> list[str]:
     """The distinct `openspec/changes/<name>` directories touched by the
     staged diff, in a stable order -- what `openspec validate` runs against,
@@ -15662,6 +15858,29 @@ def _merge_prove_head(m: dict, root: Path, change: str, require_acceptance: bool
                 f"defect <N.M>` and its author; restore it on '{change}', then merge."
             )
 
+    # review-provenance D4: how each task's (and the authored set's) latest
+    # clean review ran. A task with no clean review is not this check's
+    # concern: review never gated a commit. A row with no `via` predates the
+    # field and counts as inline.
+    latest: dict = {}
+    for r in rows:
+        if r.get("gate") == "review" and r.get("exit") == 0:
+            key = "authored set" if r.get("scope") == "authored" else r.get("task")
+            if key:
+                latest[key] = r
+    inline = [k for k, r in latest.items() if r.get("via") != "subagent"]
+    if inline and ((m.get("loop") or {}).get("review") == "isolated"):
+        problems.append(
+            "gatedloop: `loop.review: isolated` refuses a review that ran inline; "
+            f"inline: {', '.join(str(k) for k in inline)}.\n  -> re-run each as the "
+            "`convention-review` subagent (staged index, then `gates review record clean`), then merge."
+        )
+    elif inline:
+        print(
+            f"gatedloop: merge — {len(inline)} review(s) ran inline "
+            "(loop.review: recorded; set isolated to refuse them)"
+        )
+
     if require_acceptance:
         rc, _out, err = _captured(_acceptance_check, m, root, argparse.Namespace(tree=tree, change=change))
         if rc != 0:
@@ -16592,6 +16811,8 @@ def _build_parser() -> argparse.ArgumentParser:
         help="`authored`: the review over a change's whole authored test set, before implementation (default: a per-task review)",
     )
     sp_rec.set_defaults(fn=cmd_review)
+    sp_prov = review_sub.add_parser("provenance", help="called only by the bundled SubagentStop hook: record a review subagent's stop from the hook JSON on stdin")
+    sp_prov.set_defaults(fn=cmd_review)
 
     sp = sub.add_parser("halt", help="record why the loop stopped: a `halt` ledger row with a cause from the closed set")
     halt_sub = sp.add_subparsers(dest="halt_cmd", required=True)
