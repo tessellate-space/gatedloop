@@ -4333,6 +4333,21 @@
     "choices": null,
     "const": true,
     "default": false,
+    "dest": "plans",
+    "help": "report why plans come back: send-backs by sender and class, the checkers' returns, resumes, and a monthly trend under --all",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "--plans"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "action": "_StoreTrueAction",
+    "choices": null,
+    "const": true,
+    "default": false,
     "dest": "cost",
     "help": "price the recorded tokens with `economics.prices` (per million tokens, one currency); unpriced models are named, and without prices tokens are printed alone",
     "metavar": null,

@@ -11104,6 +11104,79 @@ def outcomes_aggregate(per_change: list[dict], acceptance_policy: str | None = N
     }
 
 
+def plans_from_rows(rows: list[dict]) -> dict:
+    """Pure (plan-send-backs D6): one change's parsed ledger rows in, its
+    send-back counts out. A malformed send-back (sender or class missing or
+    outside its closed set) counts only in `data_quality.malformed_returns`.
+    A well-formed one without a usable `ts` counts in the totals and in
+    `data_quality.rows_without_ts`, never in `first_ts` or `months`. `months`
+    (each month of a dated send-back to every class) is for
+    `plans_aggregate`'s trend and is dropped before output."""
+    returns = 0
+    by = {s: 0 for s in PLAN_RETURN_SENDERS}
+    cls_counts = {c: 0 for c in PLAN_RETURN_CLASSES}
+    checker_returns: dict[str, int] = {}
+    resumes = 0
+    months: dict[str, dict] = {}
+    first = None  # (utc datetime, original string)
+    dq = {"malformed_returns": 0, "rows_without_ts": 0}
+    for r in rows:
+        gate = r.get("gate")
+        if gate == PLAN_RETURN_EVENT:
+            sender, cls = r.get("by"), r.get("cause")
+            if sender not in PLAN_RETURN_SENDERS or cls not in PLAN_RETURN_CLASSES:
+                dq["malformed_returns"] += 1
+                continue
+            returns += 1
+            by[sender] += 1
+            cls_counts[cls] += 1
+            ts = _stats_parse_ts(r.get("ts"))
+            if ts is None:
+                dq["rows_without_ts"] += 1
+                continue
+            key = _outcomes_utc(ts)
+            if first is None or key < first[0]:
+                first = (key, r.get("ts"))
+            month = months.setdefault(key.strftime("%Y-%m"), {c: 0 for c in PLAN_RETURN_CLASSES})
+            month[cls] += 1
+        elif gate == PLAN_REVIEW_EVENT and r.get("verdict") in ("findings", "question"):
+            checker = r.get("checker")
+            if isinstance(checker, str) and checker:
+                checker_returns[checker] = checker_returns.get(checker, 0) + 1
+        elif gate == PLAN_ROUND_EVENT and r.get("outcome") == "resume":
+            resumes += 1
+    return {"returns": returns, "by": by, "class": cls_counts,
+            "checker_returns": dict(sorted(checker_returns.items())), "resumes": resumes,
+            "first_ts": first[1] if first else None, "months": months,
+            "data_quality": dq}
+
+
+def plans_aggregate(per_change: list[dict]) -> dict:
+    """Pure: the `--all` view composed from `plans_from_rows` results. The
+    trend maps each month holding a dated send-back to every class."""
+    by = {s: 0 for s in PLAN_RETURN_SENDERS}
+    cls_counts = {c: 0 for c in PLAN_RETURN_CLASSES}
+    checker_returns: dict[str, int] = {}
+    returns = resumes = 0
+    trend: dict[str, dict] = {}
+    for c in per_change:
+        returns += c["returns"]
+        resumes += c["resumes"]
+        for k, n in c["by"].items():
+            by[k] += n
+        for k, n in c["class"].items():
+            cls_counts[k] += n
+        for k, n in c["checker_returns"].items():
+            checker_returns[k] = checker_returns.get(k, 0) + n
+        for month, counts in c["months"].items():
+            t = trend.setdefault(month, {k: 0 for k in PLAN_RETURN_CLASSES})
+            for k, n in counts.items():
+                t[k] += n
+    return {"returns": returns, "by": by, "class": cls_counts,
+            "checker_returns": dict(sorted(checker_returns.items())), "resumes": resumes,
+            "trend": dict(sorted(trend.items()))}
+
+
 def _token_bucket() -> dict:
     return {"total": 0, "models": {}}
 
@@ -11497,10 +11570,89 @@ def _outcomes_report(root: Path, changes: list[str], as_json: bool,
     return 0
 
 
+_PLANS_NOTE = (
+    "Send-backs are counted only where someone recorded them, and only on the ledgers "
+    "this checkout holds: a plan PR closed without merging keeps its rows on its plan "
+    "branch."
+)
+
+
+def _plans_counts(d: dict) -> str:
+    return ", ".join(f"{k} {n}" for k, n in d.items()) or "none"
+
+
+def _plans_format_human(doc: dict, show_aggregate: bool) -> str:
+    lines: list[str] = []
+
+    def block(c: dict) -> None:
+        lines.append(f"returns:         {c['returns']}")
+        lines.append(f"by sender:       {_plans_counts(c['by'])}")
+        lines.append(f"by class:        {_plans_counts(c['class'])}")
+        lines.append(f"checker returns: {_plans_counts(c['checker_returns'])}")
+        lines.append(f"resumes:         {c['resumes']}")
+
+    for c in doc["changes"]:
+        lines.append(f"=== {c['change']} ===")
+        block(c)
+        lines.append(f"first send-back: {c['first_ts'] or 'unknown'}")
+        lines.append("")
+    if show_aggregate:
+        a = doc["aggregate"]
+        lines.append("=== all changes ===")
+        block(a)
+        for month, counts in a["trend"].items():
+            lines.append(f"trend {month}: {_plans_counts(counts)}")
+        lines.append("")
+    dq = doc["data_quality"]
+    lines.append(
+        f"data quality: {dq['unparseable_lines']} unparseable line(s) skipped, "
+        f"{dq['rows_without_ts']} send-back row(s) had no usable timestamp, "
+        f"{dq['malformed_returns']} malformed send-back row(s)"
+    )
+    lines.append(_PLANS_NOTE)
+    return "\n".join(lines) + "\n"
+
+
+def _plans_report(root: Path, changes: list[str], as_json: bool, show_aggregate: bool) -> int:
+    """`gates stats --plans`: read and format only -- the arithmetic is in
+    `plans_from_rows` / `plans_aggregate`. JSON is one `sort_keys` document
+    with the same three top-level keys under any scope."""
+    full: list[dict] = []
+    dq_total = {"unparseable_lines": 0, "rows_without_ts": 0, "malformed_returns": 0}
+    for name in changes:
+        rows, skipped = _read_ledger_rows_and_skipped(root, name)
+        out = plans_from_rows(rows)
+        out["change"] = name
+        dq_total["unparseable_lines"] += skipped
+        for k in ("rows_without_ts", "malformed_returns"):
+            dq_total[k] += out["data_quality"][k]
+        full.append(out)
+    per_change = [{k: v for k, v in c.items() if k not in ("months", "data_quality")}
+                  for c in full]
+    doc = {"changes": per_change, "aggregate": plans_aggregate(full),
+           "data_quality": dq_total}
+    if as_json:
+        print(json.dumps(doc, sort_keys=True))
+    else:
+        sys.stdout.write(_plans_format_human(doc, show_aggregate))
+    return 0
+
+
 def cmd_stats(m: dict, root: Path, args) -> int:
     """CLI surface for gate economics (design D2: thin -- scope resolution,
     reading, and formatting only; all the math lives in `stats_from_rows`)."""
     idle_gap_ms = int(round(getattr(args, "idle_gap", DEFAULT_IDLE_GAP_MINUTES) * 60000))
+
+    if getattr(args, "plans", False):
+        # plan-send-backs D6: refused before anything is read.
+        clash = [flag for flag, on in (("--outcomes", getattr(args, "outcomes", False)),
+                                       ("--cost", getattr(args, "cost", False)),
+                                       ("--epic", bool(getattr(args, "epic", None)))) if on]
+        if clash:
+            print(f"gatedloop: `gates stats --plans` cannot be combined with "
+                  f"{', '.join(clash)}; it is a view of its own. Nothing was read.",
+                  file=sys.stderr)
+            return 1
 
     if getattr(args, "epic", None):
         # epic-linkage D6: the same per-change economics, grouped by child.
@@ -11537,6 +11689,10 @@ def cmd_stats(m: dict, root: Path, args) -> int:
             )
             return 1
         changes = [change]
+
+    if getattr(args, "plans", False):
+        return _plans_report(root, changes, getattr(args, "json", False),
+                             getattr(args, "all", False))
 
     if getattr(args, "outcomes", False):
         # escalation-outcomes D7: the same scope resolution and fail-loud
@@ -17128,6 +17284,10 @@ def _build_parser() -> argparse.ArgumentParser:
     sp.add_argument(
         "--outcomes", action="store_true",
         help="report autonomy instead of cost: terminal state, hands-off verdict, halts by cause, interventions by kind",
+    )
+    sp.add_argument(
+        "--plans", action="store_true",
+        help="report why plans come back: send-backs by sender and class, the checkers' returns, resumes, and a monthly trend under --all",
     )
     sp.add_argument(
         "--cost", action="store_true",

@@ -761,7 +761,8 @@
     "--epic",
     "--idle-gap",
     "--json",
-    "--outcomes"
+    "--outcomes",
+    "--plans"
    ],
    "positionals": [],
    "visibility": "public"
