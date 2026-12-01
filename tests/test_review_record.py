@@ -66,6 +66,9 @@ LEDGER_FIELDS = {
     # checkable-disputes design D6: the dispute stamp on handoff rows and the
     # citations on defect and defence rows; `None` on every other row.
     "disputes", "cites",
+    # plan-send-backs D2: the send-back row's sender, the sender's words and
+    # the ref, on `plan-returned` rows only; `None` on every other row.
+    "by", "words", "ref",
 }
 
 

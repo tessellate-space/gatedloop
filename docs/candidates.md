@@ -512,3 +512,23 @@ shows a READY `ci` retried past the rule.
 **Against the rejection test.** Authors nothing, names no stack command, and makes a stated guarantee enforceable.
 
 **Why not now.** It adds a field to the handoff row, which `approved-tests` and `checkable-disputes` are also extending, and the case it adds is one the dispatcher already handles: an amendment follows a halt, and the halt's resolution is a re-author. Promote if text-only amendments are seen slipping through.
+
+## Detect plan send-backs automatically
+
+**What.** Record a send-back without anyone running `gates plan returned`: a forge webhook, or a poll of the plan PR's reviews, writes the `plan-returned` row.
+
+**Why it is a good fit.** It makes the recorded set complete, so `gates stats --plans` stops depending on a planner remembering to record. That turns a stated guarantee (every send-back is counted) into one the shim enforces.
+
+**Against the rejection test.** Authors nothing and names no stack command, and it makes a stated guarantee enforceable.
+
+**Why not now.** A hook needs the forge's API and a trigger the plugin does not own, and classifying a review comment is a judgement the shim must not make. The class would still be chosen by someone, so the row would carry a guess. Promote when counts from recorded send-backs prove the data is worth completing.
+
+## Count the send-backs of plan branches that never merge
+
+**What.** Have `gates stats --plans` read the ledgers of `plan/*` branches that were closed without merging.
+
+**Why it is a good fit.** A plan that was sent back and then abandoned is the strongest evidence of why plans fail, and today its rows live only on its plan branch, which `gates stats --plans` never sees.
+
+**Against the rejection test.** Authors nothing, names no stack command, and gets a team learning from its plans faster.
+
+**Why not now.** It means reading remote branches the checkout may not hold, with their own fetch and retention questions, and the stats say plainly what they cannot see. Promote when abandoned plans turn out to be a large share of the send-backs.
