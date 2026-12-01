@@ -493,7 +493,11 @@ enforcement:
   tests passed before any implementation, an observation rather than a claim they are
   wrong; the author re-declares the task or rewrites the tests, and past the cap a human
   decides, `oracle-conflict`). A defect row from before kinds existed counts as
-  `assertion`. A defect at a completed task reopens it: the re-handed-off tests are placed
+  `assertion`. A `setup` or `assertion` defect must `--cite` evidence the shim can resolve
+  (a path, `path:line`, `path:a-b` or `spec:<capability>#<scenario>`), a `green` defect is refused
+  without a passing run of the task's oracle gate recorded since its placement, and the author's
+  answer is recorded as a `test-defence` row by `gates tests handoff --task N.M --defend … --cite …`
+  over unchanged tests; the refusal past the `assertion` cap prints the whole exchange. A defect at a completed task reopens it: the re-handed-off tests are placed
   and locked as usual, and the red run its first placement recorded stays the record. A
   halt voids a placement only at a task not yet completed, completion being ordered by
   the commits that tick the task and carry the row (`unblock-authored-lock` D2–D5).

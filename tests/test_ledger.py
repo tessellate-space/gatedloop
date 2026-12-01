@@ -71,6 +71,9 @@ LEDGER_FIELDS = {
     # on every other row kind.
     "via",
     "v",
+    # checkable-disputes design D6: the dispute stamp on handoff rows and the
+    # citations on defect and defence rows; `None` on every other row.
+    "disputes", "cites",
 }
 
 NO_LIVE_CHECK_ANYWHERE = 'gatesVersion: 1\ngates:\n  ci: "true"\n'

@@ -115,7 +115,8 @@ class StagedCheckOutputTest(unittest.TestCase):
     def test_a_voided_placement_carrying_an_edit(self):
         self.repo.place("1.1")
         self.repo.red("1.1")
-        self.repo.must("tests", "defect", "1.1", "--kind", "assertion", "--detail", "wrong")
+        self.repo.must("tests", "defect", "1.1", "--kind", "assertion", "--detail", "wrong",
+                       "--cite", f"{TEST_REL}:1")
         self.repo.write(TEST_REL, TEST_EDITED)
 
         r = self._check()
