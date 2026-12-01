@@ -15509,6 +15509,29 @@ def _merge_prove_head(m: dict, root: Path, change: str, require_acceptance: bool
                 f"defect <N.M>` and its author; restore it on '{change}', then merge."
             )
 
+    # review-provenance D4: how each task's (and the authored set's) latest
+    # clean review ran. A task with no clean review is not this check's
+    # concern: review never gated a commit. A row with no `via` predates the
+    # field and counts as inline.
+    latest: dict = {}
+    for r in rows:
+        if r.get("gate") == "review" and r.get("exit") == 0:
+            key = "authored set" if r.get("scope") == "authored" else r.get("task")
+            if key:
+                latest[key] = r
+    inline = [k for k, r in latest.items() if r.get("via") != "subagent"]
+    if inline and ((m.get("loop") or {}).get("review") == "isolated"):
+        problems.append(
+            "gatedloop: `loop.review: isolated` refuses a review that ran inline; "
+            f"inline: {', '.join(str(k) for k in inline)}.\n  -> re-run each as the "
+            "`convention-review` subagent (staged index, then `gates review record clean`), then merge."
+        )
+    elif inline:
+        print(
+            f"gatedloop: merge — {len(inline)} review(s) ran inline "
+            "(loop.review: recorded; set isolated to refuse them)"
+        )
+
     if require_acceptance:
         rc, _out, err = _captured(_acceptance_check, m, root, argparse.Namespace(tree=tree, change=change))
         if rc != 0:
