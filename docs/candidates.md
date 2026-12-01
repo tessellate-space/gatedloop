@@ -502,3 +502,13 @@ task (`budget-ticked-task` D1), so it is nobody's attempt, and a change-level bu
 a new kind of counter with its own restart story. `verify` and `live-check` have run
 under the prompt-level rule without a field report of a runaway loop. Promote when one
 shows a READY `ci` retried past the rule.
+
+## Record each task's line in the handoff row
+
+**What.** Record each task's `tasks.md` line in the handoff row, and refuse placement when the line moved since the handoff.
+
+**Why it is a good fit.** It catches a text-only amendment of a pending task that a sync brings in, which `sync-merge-lock` D5 leaves to the prompts (the loop compares `HEAD^1` and `HEAD` after a sync). That makes a stated guarantee, that the tests match the task, enforceable in code.
+
+**Against the rejection test.** Authors nothing, names no stack command, and makes a stated guarantee enforceable.
+
+**Why not now.** It adds a field to the handoff row, which `approved-tests` and `checkable-disputes` are also extending, and the case it adds is one the dispatcher already handles: an amendment follows a halt, and the halt's resolution is a re-author. Promote if text-only amendments are seen slipping through.

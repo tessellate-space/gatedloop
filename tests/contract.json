@@ -73,6 +73,9 @@
   "checker",
   "report",
   "snapshot",
+  "agent_id",
+  "transcript",
+  "via",
   "v"
  ],
  "ledger_row_version": 1,
@@ -659,6 +662,12 @@
    "positionals": [],
    "visibility": "public"
   },
+  "review provenance": {
+   "options": [],
+   "positionals": [],
+   "reason": "called only by the bundled SubagentStop hook (hooks/record-review-provenance.sh)",
+   "visibility": "internal"
+  },
   "review record": {
    "options": [
     "--attempt",
@@ -781,6 +790,13 @@
   "tests": {
    "options": [],
    "positionals": [],
+   "visibility": "public"
+  },
+  "tests adopt": {
+   "options": [],
+   "positionals": [
+    "change"
+   ],
    "visibility": "public"
   },
   "tests brief": {

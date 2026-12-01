@@ -3519,6 +3519,31 @@
   "help_in_parent": "record a convention review's invocation and verdict",
   "prog": "gates review"
  },
+ "review provenance": {
+  "args": [
+   {
+    "action": "_HelpAction",
+    "choices": null,
+    "const": null,
+    "default": "==SUPPRESS==",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "formatter_class": "HelpFormatter",
+  "help_in_parent": "called only by the bundled SubagentStop hook: record a review subagent's stop from the hook JSON on stdin",
+  "prog": "gates review provenance"
+ },
  "review record": {
   "args": [
    {
@@ -4468,6 +4493,44 @@
   "formatter_class": "HelpFormatter",
   "help_in_parent": "the authored-test lock: handoff, place, check, defect, show, brief",
   "prog": "gates tests"
+ },
+ "tests adopt": {
+  "args": [
+   {
+    "action": "_HelpAction",
+    "choices": null,
+    "const": null,
+    "default": "==SUPPRESS==",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "action": "_StoreAction",
+    "choices": null,
+    "const": null,
+    "default": null,
+    "dest": "change",
+    "help": null,
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [],
+    "required": null,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "formatter_class": "HelpFormatter",
+  "help_in_parent": "copy the approved preflight snapshot's tests into the holding area for every task whose inputs have not moved; prints adopted:, stale: and present: lines",
+  "prog": "gates tests adopt"
  },
  "tests brief": {
   "args": [
