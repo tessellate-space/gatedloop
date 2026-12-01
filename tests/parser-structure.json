@@ -4658,6 +4658,21 @@
     "type": null
    },
    {
+    "action": "_AppendAction",
+    "choices": null,
+    "const": null,
+    "default": [],
+    "dest": "cite",
+    "help": "evidence for a setup or assertion defect, repeatable: path, path:line, path:a-b or spec:<capability>#<scenario> (a green defect takes none)",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--cite"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
     "action": "_StoreAction",
     "choices": null,
     "const": null,

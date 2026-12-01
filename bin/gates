@@ -5292,6 +5292,11 @@ LEDGER_ROW_FIELDS = (
     # meaning changes (a field renamed or removed, a value reinterpreted);
     # appending a field under the union rule keeps the version.
     "v",
+    # checkable-disputes D6: `disputes` is "cited" on a `tests-handoff` row
+    # this shim writes (None elsewhere); `cites` is the citation list on a
+    # `test-defect` / `test-defence` row (None elsewhere, and on a green
+    # defect). Appended after `v` per the union rule; the version stays 1.
+    "disputes", "cites",
 )
 
 # The highest ledger row version this shim writes and reads (D1, D2).
@@ -6851,7 +6856,7 @@ def _tests_handoff(m: dict, root: Path, args) -> int:
         "change": change, "task": only, "tree": None, "attempt": None,
         "approved_by": _read_approved_by(root, change), "sha": None,
         "author": author, "tests": tests, "base": base, "no_behaviour": reasons,
-        "characterization": characterization,
+        "characterization": characterization, "disputes": DISPUTES_CITED,
     })
     n_tests = sum(len(v) for v in tests.values())
     scope = f"task {only}" if only else f"{len(tests) + len(reasons)} task(s)"
@@ -7742,6 +7747,7 @@ def _tests_check(m: dict, root: Path, args) -> int:
 # author re-declares the task or rewrites its tests, and a second one goes
 # to a human.
 TEST_DEFECT_KINDS = ("setup", "assertion", "green")
+DISPUTES_CITED = "cited"
 MAX_TEST_DEFECTS_BY_KIND = {"setup": 3, "assertion": 2, "green": 1}
 TEST_DEFECT_HALT_CAUSE = {"setup": "weak-spec", "assertion": "oracle-conflict",
                           "green": "oracle-conflict"}
@@ -7752,6 +7758,16 @@ def test_defect_kind(row: dict) -> str:
     reads as `assertion`, the conservative reading (design D3)."""
     kind = row.get("kind")
     return kind if kind in TEST_DEFECT_KINDS else "assertion"
+
+
+def _governing_handoff(rows: list[dict], task: str) -> dict | None:
+    """The latest `tests-handoff` row that is a full handoff or a `--task`
+    handoff of `task` (checkable-disputes D6)."""
+    found = None
+    for r in rows:
+        if r.get("gate") == TESTS_HANDOFF_EVENT and r.get("task") in (None, "", task):
+            found = r
+    return found
 
 
 def _tests_defect(m: dict, root: Path, args) -> int:
@@ -7782,6 +7798,13 @@ def _tests_defect(m: dict, root: Path, args) -> int:
             f"no handoff recorded for '{change}' — there is no authored test to "
             "record a defect against."
         )
+    cites = list(getattr(args, "cite", None) or [])
+    if kind == "green" and cites:
+        return _tests_refuse(
+            f"refusing --cite with --kind green for task {task} — a green "
+            "defect's evidence is its recorded run, which the shim checks, so it "
+            "takes no citation."
+        )
     earlier = [r for r in rows if r.get("gate") == TEST_DEFECT_EVENT
                and r.get("task") == task and test_defect_kind(r) == kind]
     cap = MAX_TEST_DEFECTS_BY_KIND[kind]
@@ -7809,11 +7832,25 @@ def _tests_defect(m: dict, root: Path, args) -> int:
             f"record {cause} --task {task} --detail \"test-defect {task}: <what "
             "the tests could not run against>\"`."
         )
+    governing = _governing_handoff(rows, task)
+    cited = bool(governing and governing.get("disputes") == DISPUTES_CITED)
+    if cited and kind != "green" and not cites:
+        return _tests_refuse(
+            f"refusing a {kind} test defect for task {task} with no --cite — "
+            "point at the failing assertion or fixture and the spec scenario it "
+            f"contradicts, with one or more `--cite` of the forms {CITATION_FORMS}."
+        )
+    unresolved = unresolved_citations(root, change, cites)
+    if unresolved:
+        return _tests_refuse(
+            f"refusing the test defect for task {task} — these citations do not "
+            f"resolve: {', '.join(unresolved)}. Accepted forms: {CITATION_FORMS}."
+        )
     _append_ledger_row(root, {
         "ts": _now_iso(), "gate": TEST_DEFECT_EVENT, "exit": None, "duration_ms": 0,
         "change": change, "task": task, "tree": _head_tree(root), "attempt": None,
         "approved_by": _read_approved_by(root, change), "sha": None,
-        "detail": detail, "kind": kind,
+        "detail": detail, "kind": kind, "cites": cites or None,
     })
     print(
         f"gatedloop: recorded {kind} test defect {len(earlier) + 1} of "
@@ -16523,6 +16560,8 @@ def _build_parser() -> argparse.ArgumentParser:
     sp_td.add_argument("--kind", required=True, choices=TEST_DEFECT_KINDS,
                        help="setup: the test cannot run as written; assertion: it asserts the wrong behaviour; green: it passed before any implementation")
     sp_td.add_argument("--detail", required=True, help="why the test is wrong")
+    sp_td.add_argument("--cite", action="append", default=[],
+                       help="evidence for a setup or assertion defect, repeatable: path, path:line, path:a-b or spec:<capability>#<scenario> (a green defect takes none)")
     sp_td.add_argument("--change", help="change name (default: current branch)")
     sp_td.set_defaults(fn=cmd_tests)
     sp_tw = tests_sub.add_parser("show", help="print the authoring state: author, each task's tests or reason, placement, defects")

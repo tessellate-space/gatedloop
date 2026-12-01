@@ -73,7 +73,9 @@
   "checker",
   "report",
   "snapshot",
-  "v"
+  "v",
+  "disputes",
+  "cites"
  ],
  "ledger_row_version": 1,
  "manifest_keys": [
@@ -804,6 +806,7 @@
   "tests defect": {
    "options": [
     "--change",
+    "--cite",
     "--detail",
     "--kind"
    ],

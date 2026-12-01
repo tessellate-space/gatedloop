@@ -67,6 +67,9 @@ LEDGER_FIELDS = {
     # plan-preflight D5: plan-round / plan-review fields.
     "loop", "round", "plan_sha", "tasks_sha", "signals", "floor", "classifier", "override", "tier", "checker", "report", "snapshot",
     "v",
+    # checkable-disputes design D6: the dispute stamp on handoff rows and the
+    # citations on defect and defence rows; `None` on every other row.
+    "disputes", "cites",
 }
 
 

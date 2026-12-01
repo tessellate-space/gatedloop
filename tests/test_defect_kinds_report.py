@@ -80,7 +80,10 @@ def _repo(tmp):
 
 
 def _defect(root, task, kind, detail):
-    result = _run_gates(root, "tests", "defect", task, "--kind", kind, "--detail", detail)
+    # checkable-disputes D1, D6: a defect under a handoff cites a file that
+    # resolves; `_repo` commits `.gates.yaml`.
+    result = _run_gates(root, "tests", "defect", task, "--kind", kind, "--detail", detail,
+                        "--cite", ".gates.yaml:1")
     assert result.returncode == 0, result.stderr
 
 
