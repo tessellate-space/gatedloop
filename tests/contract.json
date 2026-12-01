@@ -817,6 +817,8 @@
   },
   "tests handoff": {
    "options": [
+    "--cite",
+    "--defend",
     "--dry-run",
     "--inline",
     "--task"

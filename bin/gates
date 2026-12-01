@@ -6765,9 +6765,35 @@ def _oracle_handoff_problems(m: dict, root: Path, change: str, held_tests: dict,
     return problems
 
 
+def _defence_flag_refusal(args) -> int | None:
+    """checkable-disputes D6, check (1): the flag combinations `--defend` and
+    `--cite` allow, before the holding area is read."""
+    defend = getattr(args, "defend", None)
+    cites = getattr(args, "cite", None) or []
+    if defend is None:
+        if cites:
+            return _tests_refuse("refusing --cite on a handoff without --defend — a "
+                                 "citation is the evidence for a defence.")
+        return None
+    if not getattr(args, "task", None):
+        return _tests_refuse("refusing --defend without --task — a defence answers "
+                             "one task's defect.")
+    if getattr(args, "dry_run", False):
+        return _tests_refuse("refusing --defend with --dry-run — a dry run records "
+                             "nothing, so it cannot record a defence.")
+    if not cites:
+        return _tests_refuse("refusing --defend without a --cite — a defence points "
+                             f"at its evidence, of the forms {CITATION_FORMS}.")
+    return None
+
+
 def _tests_handoff(m: dict, root: Path, args) -> int:
     change = args.change
     only = getattr(args, "task", None)
+    refused = _defence_flag_refusal(args)
+    if refused is not None:
+        return refused
+    defend = getattr(args, "defend", None)
     # plan-preflight D9: a dry run reads the preflight store, runs every
     # refusal but the tag-drift comparison, and writes no row and no object.
     dry = getattr(args, "dry_run", False)
@@ -6846,6 +6872,32 @@ def _tests_handoff(m: dict, root: Path, args) -> int:
                 continue
             base[path] = _file_blob(root, path)
 
+    if defend is not None:
+        previous = ((_authoring_state(rows) or {}).get("tests") or {}).get(only)
+        if tests.get(only) != previous:
+            return _tests_refuse(
+                f"refusing --defend for task {only} — its held tests differ from its "
+                "previous handoff. Changed tests are a revision: hand them off "
+                "without --defend."
+            )
+        after_handoff = False
+        answerable = False
+        for r in rows:
+            if r.get("gate") == TESTS_HANDOFF_EVENT and r.get("task") in (None, "", only):
+                after_handoff, answerable = True, False
+            elif after_handoff and r.get("gate") == TEST_DEFECT_EVENT and r.get("task") == only:
+                answerable = True
+        if not answerable:
+            return _tests_refuse(
+                f"refusing --defend for task {only} — no test defect for it follows "
+                "its previous handoff, so there is nothing to answer."
+            )
+        unresolved = unresolved_citations(root, change, list(args.cite))
+        if unresolved:
+            return _tests_refuse(
+                f"refusing --defend for task {only} — these citations do not "
+                f"resolve: {', '.join(unresolved)}. Accepted forms: {CITATION_FORMS}."
+            )
     for task, path in _undeclared_overwrites(root, change, tests, base, known_base):
         print(f"gatedloop: advisory: task {task} overwrites existing {path} without "
               "declaring it (rewrites: on its oracle tag); its author could not see "
@@ -6858,6 +6910,13 @@ def _tests_handoff(m: dict, root: Path, args) -> int:
         "author": author, "tests": tests, "base": base, "no_behaviour": reasons,
         "characterization": characterization, "disputes": DISPUTES_CITED,
     })
+    if defend is not None:
+        _append_ledger_row(root, {
+            "ts": _now_iso(), "gate": TEST_DEFENCE_EVENT, "exit": None, "duration_ms": 0,
+            "change": change, "task": only, "tree": None, "attempt": None,
+            "approved_by": _read_approved_by(root, change), "sha": None,
+            "detail": defend, "cites": list(args.cite),
+        })
     n_tests = sum(len(v) for v in tests.values())
     scope = f"task {only}" if only else f"{len(tests) + len(reasons)} task(s)"
     print(
@@ -10380,6 +10439,7 @@ def _usage_show(root: Path, args) -> int:
 TESTS_HANDOFF_EVENT = "tests-handoff"
 TESTS_PLACED_EVENT = "tests-placed"
 TEST_DEFECT_EVENT = "test-defect"
+TEST_DEFENCE_EVENT = "test-defence"
 
 NON_GATE_EVENTS = frozenset({
     "merge", "taint", "taint-clear", "review", TASK_BASELINE_EVENT,
@@ -10391,7 +10451,7 @@ NON_GATE_EVENTS = frozenset({
     # acceptance-gate D2: a human's verdict on the increment, never a gate run.
     ACCEPTANCE_EVENT,
     # split-test-author D4: the authored-test lifecycle, never a gate run.
-    TESTS_HANDOFF_EVENT, TESTS_PLACED_EVENT, TEST_DEFECT_EVENT,
+    TESTS_HANDOFF_EVENT, TESTS_PLACED_EVENT, TEST_DEFECT_EVENT, TEST_DEFENCE_EVENT,
     # merge-pull-request D4: the implementer's readiness, never a gate run.
     READY_EVENT,
     # retry-budget D3/D4: a lesson and a fresh restart, never a gate run.
@@ -16561,6 +16621,10 @@ def _build_parser() -> argparse.ArgumentParser:
     sp_th.add_argument("change")
     sp_th.add_argument("--task", help="re-record one task only; supersedes that task's earlier entry")
     sp_th.add_argument("--inline", action="store_true", help="the implementer authored these itself (loop.test-author: inline)")
+    sp_th.add_argument("--defend", metavar="WHY",
+                       help="answer the task's latest defect: re-hand off its tests unchanged and record this reason as a `test-defence` row (needs --task and --cite)")
+    sp_th.add_argument("--cite", action="append", default=[],
+                       help="evidence for --defend, repeatable: path, path:line, path:a-b or spec:<capability>#<scenario>")
     sp_th.add_argument("--dry-run", dest="dry_run", action="store_true",
                        help="run every refusal against the preflight store (all but the tag-drift comparison); record no row and write no git object")
     sp_th.set_defaults(fn=cmd_tests)
