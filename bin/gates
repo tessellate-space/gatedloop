@@ -7829,6 +7829,36 @@ def _governing_handoff(rows: list[dict], task: str) -> dict | None:
     return found
 
 
+def _exchange_entries(rows: list[dict], task: str) -> list[dict]:
+    """The task's defects and defences in ledger order (checkable-disputes
+    D4, D6); a legacy kindless defect reads as `assertion`."""
+    out = []
+    for r in rows:
+        if r.get("task") != task:
+            continue
+        if r.get("gate") == TEST_DEFECT_EVENT:
+            out.append({"event": TEST_DEFECT_EVENT, "kind": test_defect_kind(r),
+                        "detail": r.get("detail"), "cites": list(r.get("cites") or [])})
+        elif r.get("gate") == TEST_DEFENCE_EVENT:
+            out.append({"event": TEST_DEFENCE_EVENT, "kind": None,
+                        "detail": r.get("detail"), "cites": list(r.get("cites") or [])})
+    return out
+
+
+def _exchange_lines(entries: list[dict], indent: str) -> list[str]:
+    """One line per defect or defence, each followed by its citations line."""
+    lines, n = [], 0
+    for e in entries:
+        if e["event"] == TEST_DEFECT_EVENT:
+            n += 1
+            lines.append(f"{indent}defect {n} ({e['kind']}): {e['detail']}")
+        else:
+            lines.append(f"{indent}defence: {e['detail']}")
+        if e["cites"]:
+            lines.append(f"{indent}  cites: {', '.join(e['cites'])}")
+    return lines
+
+
 def _tests_defect(m: dict, root: Path, args) -> int:
     """`gates tests defect <N.M> --kind setup|assertion|green --detail` (design D5
     of `split-test-author`, D3 of `authored-test-kinds`): the implementer's
@@ -7878,11 +7908,13 @@ def _tests_defect(m: dict, root: Path, args) -> int:
                 f"{task} --detail \"test-defect {task}: still green after re-handoff\"`."
             )
         if kind == "assertion":
+            exchange = "\n".join(_exchange_lines(_exchange_entries(rows, task), "  "))
             return _tests_refuse(
                 f"refusing assertion test defect {cap + 1} for task {task} — "
-                f"author and implementer have disagreed {len(earlier)} times "
-                f"({prior}). This goes to a human: `gates halt record {cause} "
-                f"--task {task} --detail \"test-defect {task}: <both positions>\"`."
+                f"author and implementer have disagreed {len(earlier)} times. "
+                f"This goes to a human: `gates halt record {cause} "
+                f"--task {task} --detail \"test-defect {task}: <both positions>\"`. "
+                f"The exchange so far:\n{exchange}\n"
             )
         return _tests_refuse(
             f"refusing setup test defect {cap + 1} for task {task} — the author "
@@ -7973,6 +8005,11 @@ def _tests_show_doc(m: dict, root: Path, change: str) -> dict:
     # authored-test-kinds D3: each defect with its kind, so a mislabelled
     # one is visible; a kindless legacy row reads as `assertion`.
     defect_log: dict[str, list[dict]] = {}
+    exchanges: dict[str, list[dict]] = {}
+    for r in rows:
+        if r.get("gate") in (TEST_DEFECT_EVENT, TEST_DEFENCE_EVENT) and r.get("task") \
+                and r["task"] not in exchanges:
+            exchanges[r["task"]] = _exchange_entries(rows, r["task"])
     for r in rows:
         if r.get("gate") == TEST_DEFECT_EVENT and r.get("task"):
             defect_log.setdefault(r["task"], []).append(
@@ -8000,6 +8037,7 @@ def _tests_show_doc(m: dict, root: Path, change: str) -> dict:
         "handoff": state is not None,
         "authors": state["authors"] if state is not None else [],
         "tasks": tasks,
+        "exchanges": exchanges,
     }
 
 
@@ -8131,6 +8169,18 @@ def _preflight_show(m: dict, root: Path, change: str, args) -> int:
     return 0
 
 
+def _exchange_lines_show(entries: list[dict]) -> list[str]:
+    lines = []
+    for e in entries:
+        if e["event"] == TEST_DEFECT_EVENT:
+            lines.append(f"        defect ({e['kind']}): {e['detail']}")
+        else:
+            lines.append(f"        defence: {e['detail']}")
+        if e["cites"]:
+            lines.append(f"          cites: {', '.join(e['cites'])}")
+    return lines
+
+
 def _tests_show(m: dict, root: Path, args) -> int:
     change = args.change or _tests_change_or_refuse(root, args, "show")
     if change is None:
@@ -8164,8 +8214,8 @@ def _tests_show(m: dict, root: Path, args) -> int:
                 counts = (f"+{rw['added']} -{rw['removed']} vs base" if rw["added"] is not None
                           else "no base to compare")
                 print(f"        rewrites {path} ({counts})")
-        for d in t["defect_log"]:
-            print(f"        defect ({d['kind']}): {d['detail']}")
+        for line in _exchange_lines_show(doc["exchanges"].get(task, [])):
+            print(line)
     return 0
 
 
