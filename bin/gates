@@ -964,6 +964,12 @@ def _errors(m: dict, root: Path) -> list[str]:
                     f"{' or '.join(repr(x) for x in REVIEW_MODES)} "
                     f"(got {loop.get('review')!r})"
                 )
+            if "plan-returns" in loop and loop.get("plan-returns") not in PLAN_RETURNS_MODES:
+                errs.append(
+                    "loop.plan-returns must be "
+                    f"{' or '.join(repr(x) for x in PLAN_RETURNS_MODES)} "
+                    f"(got {loop.get('plan-returns')!r})"
+                )
             errs.extend(_plan_preflight_errors(loop))
             # retry-budget D5: the attempt budget, integers >= 0. `bool` is an
             # `int` subclass, so `true` is refused by name.
@@ -1037,8 +1043,11 @@ CI_SCOPE_MODES = ("single", "union")
 # review-provenance D4: whether `gates merge` refuses a change whose
 # convention reviews ran inline.
 REVIEW_MODES = ("recorded", "isolated")
+# plan-send-backs D8: whether the propose path's prompts record a plan's
+# send-backs. `record`/`skip`, never `on`/`off`, for plan-preflight's reason.
+PLAN_RETURNS_MODES = ("record", "skip")
 LOOP_KEYS = ("test-author", "attempts", "fresh-restarts", "token-budget", "task-oracle", "ci-at",
-             "ci-scope", "plan-preflight", "review")
+             "ci-scope", "plan-preflight", "review", "plan-returns")
 DEFAULT_LOOP_ATTEMPTS = 2
 DEFAULT_LOOP_FRESH_RESTARTS = 1
 
@@ -5304,6 +5313,12 @@ LEDGER_ROW_FIELDS = (
     # `review-provenance` rows. `None` on every other row kind. Appended per
     # the union rule.
     "via",
+    # plan-send-backs D2: on `plan-returned` rows only -- `by` is the sender
+    # (PLAN_RETURN_SENDERS), `words` what the sender said, exactly as given,
+    # `ref` free text locating it (a PR or comment URL, or nothing). The
+    # class goes in `cause`, as an intervention's kind does. `None` on every
+    # other row kind. Appended per the union rule; the row version stays 1.
+    "by", "words", "ref",
     # approved-tests D3: on a full `tests-handoff` row only -- the snapshot
     # tree whose adoption `ADOPTED.json` recorded, and the task ids (in
     # `tasks.md` order) whose held files still equal it; `None` on every
@@ -6198,6 +6213,16 @@ def _review_provenance(root: Path) -> int:
     })
     return 0
 
+# plan-send-backs D3: the two closed sets of a recorded send-back, defined
+# once here and resolved by the writer and by `gates stats --plans`. `checker`
+# is not a sender: a checker's send-back is already a `plan-review` row.
+PLAN_RETURN_EVENT = "plan-returned"
+PLAN_RETURN_SENDERS = ("human", "reviewer")
+PLAN_RETURN_CLASSES = (
+    "scope", "approach", "spec-gap", "decision", "collision", "drift",
+    "safety", "nit", "other",
+)
+
 
 def cmd_review(m: dict, root: Path, args) -> int:
     if args.review_cmd == "provenance":
@@ -6287,6 +6312,8 @@ def _escalation_refusal(event: str, cause: str | None, accepted: tuple,
 
 
 def _escalation_noun(event: str) -> str:
+    if event == PLAN_RETURN_EVENT:
+        return "class"
     return "cause" if event == HALT_EVENT else "kind"
 
 
@@ -10158,6 +10185,13 @@ def _plan_preflight_mode(m: dict) -> str:
     return _plan_preflight_settings(m)["mode"]
 
 
+def _plan_returns_mode(m: dict) -> str:
+    """The effective `loop.plan-returns` (D8): `skip` unless declared valid."""
+    loop = m.get("loop") if isinstance(m.get("loop"), dict) else {}
+    v = loop.get("plan-returns")
+    return v if v in PLAN_RETURNS_MODES else "skip"
+
+
 def _plan_check_doc(m: dict, root: Path, change: str, against: str | None = None,
                     base: str | None = None) -> dict:
     findings, advisories = _plan_check_findings(m, root, change, against or "HEAD")
@@ -10166,6 +10200,7 @@ def _plan_check_doc(m: dict, root: Path, change: str, against: str | None = None
     return {
         "change": change,
         "preflight": _plan_preflight_mode(m),
+        "returns": _plan_returns_mode(m),
         "tier": _plan_tier_doc(m, root, change, run_classifier=False),
         "against": against,
         "findings": findings,
@@ -10368,6 +10403,57 @@ def _plan_record(m: dict, root: Path, args) -> int:
     return 0 if checker != "dry-run" else exit_code
 
 
+def _plan_returned_fields(args) -> tuple[str | None, dict | None]:
+    """Validate a send-back's flags (D2, D3) before anything is written:
+    `(refusal, None)` or `(None, fields)`. The class goes in `cause`; the
+    words are kept exactly as given, a file's trailing newlines included."""
+    by = getattr(args, "by", None)
+    if by not in PLAN_RETURN_SENDERS:
+        return (f"gatedloop: refusing to record a {PLAN_RETURN_EVENT} with sender '{by}' — "
+                f"it is not in the closed set. Accepted: {', '.join(PLAN_RETURN_SENDERS)}. "
+                "Nothing was written."), None
+    cls = getattr(args, "cls", None)
+    detail = getattr(args, "detail", None)
+    refusal = _escalation_refusal(PLAN_RETURN_EVENT, cls, PLAN_RETURN_CLASSES, detail, ("other",))
+    if refusal:
+        return refusal, None
+    words, words_file = getattr(args, "words", None), getattr(args, "words_file", None)
+    if (words is None) == (words_file is None):
+        return ("gatedloop: give exactly one of --words <text> or --words-file <path>. "
+                "Nothing was written."), None
+    if words_file is not None:
+        try:
+            words = Path(words_file).read_bytes().decode("utf-8")
+        except (OSError, UnicodeDecodeError) as e:
+            why = e.strerror if isinstance(e, OSError) and e.strerror else "not valid UTF-8"
+            return (f"gatedloop: cannot read --words-file {words_file} ({why}). "
+                    "Nothing was written."), None
+    if not words.strip():
+        return ("gatedloop: refusing to record a send-back with empty words — the sender's "
+                "exact words are the record. Nothing was written."), None
+    return None, {"by": by, "cause": cls, "detail": detail, "words": words,
+                  "ref": getattr(args, "ref", None)}
+
+
+def _plan_write_returned(root: Path, change: str, fields: dict) -> None:
+    digests = _plan_digests(root, change)
+    loop, _rnd = _plan_loop_position(_plan_rows(root, change))
+    _plan_row(root, change, PLAN_RETURN_EVENT, loop=loop, plan_sha=digests["plan_sha"],
+              tasks_sha=digests["tasks_sha"], **fields)
+
+
+def _plan_returned(m: dict, root: Path, args) -> int:
+    change = args.change
+    _plan_require_change(root, change)
+    refusal, fields = _plan_returned_fields(args)
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return 1
+    _plan_write_returned(root, change, fields)
+    print(f"gatedloop: recorded a {fields['cause']} send-back by {fields['by']} for '{change}'.")
+    return 0
+
+
 def _plan_resume(m: dict, root: Path, args) -> int:
     change = args.change
     _plan_require_change(root, change)
@@ -10376,6 +10462,26 @@ def _plan_resume(m: dict, root: Path, args) -> int:
         print("gatedloop: gates plan resume needs a --reason: what the human decided.",
               file=sys.stderr)
         return 1
+    returned_flags = ("by", "cls", "words", "words_file", "ref", "detail")
+    fields = None
+    if any(getattr(args, k, None) is not None for k in returned_flags):
+        # D4: any send-back flag means the whole send-back is required, and it
+        # is validated before the first write so a refusal leaves neither row.
+        missing = [flag for flag, key in (("--by", "by"), ("--class", "cls"))
+                   if getattr(args, key, None) is None]
+        if getattr(args, "words", None) is None and getattr(args, "words_file", None) is None:
+            missing.append("--words")
+        if missing:
+            print("gatedloop: a send-back on resume needs --by, --class and --words (or "
+                  f"--words-file); missing: {', '.join(missing)}. Nothing was written.",
+                  file=sys.stderr)
+            return 1
+        refusal, fields = _plan_returned_fields(args)
+        if refusal:
+            print(refusal, file=sys.stderr)
+            return 1
+    if fields:
+        _plan_write_returned(root, change, fields)
     loop, _rnd = _plan_loop_position(_plan_rows(root, change))
     digests = _plan_digests(root, change)
     _plan_row(root, change, PLAN_ROUND_EVENT, loop=loop + 1, round=0, outcome="resume",
@@ -10436,7 +10542,15 @@ def _plan_status_doc(m: dict, root: Path, change: str) -> dict:
     digests = _plan_digests(root, change)
     moved = bool(green_round) and (green_round["plan_sha"], green_round["tasks_sha"]) != (
         digests["plan_sha"], digests["tasks_sha"])
-    return {"change": change, "state": state, "loops": loops,
+    # plan-send-backs D5: the recorded send-backs, in file order. They are read
+    # beside `_plan_rows`, never through it, so the state, the rounds and
+    # `green_round_moved` above come from the same rows as before.
+    returns = [{"by": r.get("by"), "class": r.get("cause"), "detail": r.get("detail"),
+                "words": r.get("words"), "ref": r.get("ref"), "plan_sha": r.get("plan_sha"),
+                "tasks_sha": r.get("tasks_sha"), "loop": r.get("loop"), "ts": r.get("ts")}
+               for r in _read_ledger_rows(root, change)
+               if r.get("gate") == PLAN_RETURN_EVENT]
+    return {"change": change, "state": state, "loops": loops, "returns": returns,
             "digests": digests, "green_round_moved": moved,
             "snapshot": {"branch": _preflight_branch(change),
                          "tip": _preflight_snapshot_tip(root, change)}}
@@ -10475,6 +10589,17 @@ def _plan_status_lines(doc: dict, markdown: bool) -> list[str]:
                 verdict = v["verdict"] if v else "not run"
                 report = f" ({v['report']})" if v and v.get("report") else ""
                 out.append(("  - " if markdown else "      ") + f"{checker}: {verdict}{report}")
+    if doc["returns"]:
+        out.append("**Sent back**" if markdown else "sent back:")
+        for r in doc["returns"]:
+            ref = r.get("ref") or "-"
+            sha = (r.get("plan_sha") or "")[:12]
+            if markdown:
+                out.append(f"- **{r.get('by')}** · {r.get('class')} · plan `{sha}` · {ref}")
+            else:
+                out.append(f"  {r.get('by')} · {r.get('class')} · plan {sha} · {ref}")
+            for line in (r.get("words") or "").splitlines():
+                out.append((f"> {line}" if line else ">") if markdown else f"      {line}")
     if doc["green_round_moved"]:
         out.append("The plan's digests have moved since its last green round: that round "
                    "checked other content.")
@@ -10571,6 +10696,7 @@ def cmd_plan(m: dict, root: Path, args) -> int:
         "round": _plan_round,
         "record": _plan_record,
         "resume": _plan_resume,
+        "returned": _plan_returned,
         "status": _plan_status,
         "save": _plan_save,
         "restore": _plan_restore,
@@ -10950,6 +11076,9 @@ NON_GATE_EVENTS = frozenset({
     USAGE_EVENT,
     # plan-preflight D5: the plan loop's record-only rows, never a gate run.
     "plan-round", "plan-review",
+    # plan-send-backs D7: a recorded send-back, planning before approval and
+    # record-only, never a gate run.
+    PLAN_RETURN_EVENT,
     # review-provenance D1: the host's record of a review subagent's stop,
     # never a gate run.
     PROVENANCE_EVENT,
@@ -11003,7 +11132,8 @@ def stats_from_rows(rows: list[dict], idle_gap_ms: int) -> dict:
     rows = [r for r in rows if r.get("gate") != USAGE_EVENT]
     # plan-preflight D5: plan-loop rows are planning before approval and
     # record-only, so the stats are byte-identical with or without them.
-    rows = [r for r in rows if r.get("gate") not in ("plan-round", "plan-review")]
+    rows = [r for r in rows
+            if r.get("gate") not in ("plan-round", "plan-review", PLAN_RETURN_EVENT)]
     usable: list[tuple] = []
     rows_without_ts = 0
     for r in rows:
@@ -11147,6 +11277,9 @@ def outcomes_from_rows(rows: list[dict], acceptance_policy: str | None = None,
     merge_tree = None
     verdict_by_tree: dict = {}
     first = None  # (utc datetime, original string)
+    # plan-send-backs D7: a send-back is never a first activity, a row
+    # without a session, or an intervention; `gates stats --plans` reads it.
+    rows = [r for r in rows if r.get("gate") != PLAN_RETURN_EVENT]
     for r in rows:
         gate = r.get("gate")
         if gate == ACCEPTANCE_EVENT and not declared:
@@ -11328,6 +11461,79 @@ def outcomes_aggregate(per_change: list[dict], acceptance_policy: str | None = N
     }
 
 
+def plans_from_rows(rows: list[dict]) -> dict:
+    """Pure (plan-send-backs D6): one change's parsed ledger rows in, its
+    send-back counts out. A malformed send-back (sender or class missing or
+    outside its closed set) counts only in `data_quality.malformed_returns`.
+    A well-formed one without a usable `ts` counts in the totals and in
+    `data_quality.rows_without_ts`, never in `first_ts` or `months`. `months`
+    (each month of a dated send-back to every class) is for
+    `plans_aggregate`'s trend and is dropped before output."""
+    returns = 0
+    by = {s: 0 for s in PLAN_RETURN_SENDERS}
+    cls_counts = {c: 0 for c in PLAN_RETURN_CLASSES}
+    checker_returns: dict[str, int] = {}
+    resumes = 0
+    months: dict[str, dict] = {}
+    first = None  # (utc datetime, original string)
+    dq = {"malformed_returns": 0, "rows_without_ts": 0}
+    for r in rows:
+        gate = r.get("gate")
+        if gate == PLAN_RETURN_EVENT:
+            sender, cls = r.get("by"), r.get("cause")
+            if sender not in PLAN_RETURN_SENDERS or cls not in PLAN_RETURN_CLASSES:
+                dq["malformed_returns"] += 1
+                continue
+            returns += 1
+            by[sender] += 1
+            cls_counts[cls] += 1
+            ts = _stats_parse_ts(r.get("ts"))
+            if ts is None:
+                dq["rows_without_ts"] += 1
+                continue
+            key = _outcomes_utc(ts)
+            if first is None or key < first[0]:
+                first = (key, r.get("ts"))
+            month = months.setdefault(key.strftime("%Y-%m"), {c: 0 for c in PLAN_RETURN_CLASSES})
+            month[cls] += 1
+        elif gate == PLAN_REVIEW_EVENT and r.get("verdict") in ("findings", "question"):
+            checker = r.get("checker")
+            if isinstance(checker, str) and checker:
+                checker_returns[checker] = checker_returns.get(checker, 0) + 1
+        elif gate == PLAN_ROUND_EVENT and r.get("outcome") == "resume":
+            resumes += 1
+    return {"returns": returns, "by": by, "class": cls_counts,
+            "checker_returns": dict(sorted(checker_returns.items())), "resumes": resumes,
+            "first_ts": first[1] if first else None, "months": months,
+            "data_quality": dq}
+
+
+def plans_aggregate(per_change: list[dict]) -> dict:
+    """Pure: the `--all` view composed from `plans_from_rows` results. The
+    trend maps each month holding a dated send-back to every class."""
+    by = {s: 0 for s in PLAN_RETURN_SENDERS}
+    cls_counts = {c: 0 for c in PLAN_RETURN_CLASSES}
+    checker_returns: dict[str, int] = {}
+    returns = resumes = 0
+    trend: dict[str, dict] = {}
+    for c in per_change:
+        returns += c["returns"]
+        resumes += c["resumes"]
+        for k, n in c["by"].items():
+            by[k] += n
+        for k, n in c["class"].items():
+            cls_counts[k] += n
+        for k, n in c["checker_returns"].items():
+            checker_returns[k] = checker_returns.get(k, 0) + n
+        for month, counts in c["months"].items():
+            t = trend.setdefault(month, {k: 0 for k in PLAN_RETURN_CLASSES})
+            for k, n in counts.items():
+                t[k] += n
+    return {"returns": returns, "by": by, "class": cls_counts,
+            "checker_returns": dict(sorted(checker_returns.items())), "resumes": resumes,
+            "trend": dict(sorted(trend.items()))}
+
+
 def _token_bucket() -> dict:
     return {"total": 0, "models": {}}
 
@@ -11364,6 +11570,8 @@ def tokens_from_rows(rows: list[dict]) -> dict:
     per model and unattributed, with what is unrecorded disclosed -- the
     tasks the ledger knows with no counted usage row, and how much of the
     ledger's span (first row to last) no counted window covers."""
+    # plan-send-backs D7: a send-back is never part of the ledger's span.
+    rows = [r for r in rows if r.get("gate") != PLAN_RETURN_EVENT]
     usage = [r for r in rows if r.get("gate") == USAGE_EVENT]
     counted = [r for r in usage if usage_row_counted(r)]
     whole = _token_bucket()
@@ -11719,10 +11927,89 @@ def _outcomes_report(root: Path, changes: list[str], as_json: bool,
     return 0
 
 
+_PLANS_NOTE = (
+    "Send-backs are counted only where someone recorded them, and only on the ledgers "
+    "this checkout holds: a plan PR closed without merging keeps its rows on its plan "
+    "branch."
+)
+
+
+def _plans_counts(d: dict) -> str:
+    return ", ".join(f"{k} {n}" for k, n in d.items()) or "none"
+
+
+def _plans_format_human(doc: dict, show_aggregate: bool) -> str:
+    lines: list[str] = []
+
+    def block(c: dict) -> None:
+        lines.append(f"returns:         {c['returns']}")
+        lines.append(f"by sender:       {_plans_counts(c['by'])}")
+        lines.append(f"by class:        {_plans_counts(c['class'])}")
+        lines.append(f"checker returns: {_plans_counts(c['checker_returns'])}")
+        lines.append(f"resumes:         {c['resumes']}")
+
+    for c in doc["changes"]:
+        lines.append(f"=== {c['change']} ===")
+        block(c)
+        lines.append(f"first send-back: {c['first_ts'] or 'unknown'}")
+        lines.append("")
+    if show_aggregate:
+        a = doc["aggregate"]
+        lines.append("=== all changes ===")
+        block(a)
+        for month, counts in a["trend"].items():
+            lines.append(f"trend {month}: {_plans_counts(counts)}")
+        lines.append("")
+    dq = doc["data_quality"]
+    lines.append(
+        f"data quality: {dq['unparseable_lines']} unparseable line(s) skipped, "
+        f"{dq['rows_without_ts']} send-back row(s) had no usable timestamp, "
+        f"{dq['malformed_returns']} malformed send-back row(s)"
+    )
+    lines.append(_PLANS_NOTE)
+    return "\n".join(lines) + "\n"
+
+
+def _plans_report(root: Path, changes: list[str], as_json: bool, show_aggregate: bool) -> int:
+    """`gates stats --plans`: read and format only -- the arithmetic is in
+    `plans_from_rows` / `plans_aggregate`. JSON is one `sort_keys` document
+    with the same three top-level keys under any scope."""
+    full: list[dict] = []
+    dq_total = {"unparseable_lines": 0, "rows_without_ts": 0, "malformed_returns": 0}
+    for name in changes:
+        rows, skipped = _read_ledger_rows_and_skipped(root, name)
+        out = plans_from_rows(rows)
+        out["change"] = name
+        dq_total["unparseable_lines"] += skipped
+        for k in ("rows_without_ts", "malformed_returns"):
+            dq_total[k] += out["data_quality"][k]
+        full.append(out)
+    per_change = [{k: v for k, v in c.items() if k not in ("months", "data_quality")}
+                  for c in full]
+    doc = {"changes": per_change, "aggregate": plans_aggregate(full),
+           "data_quality": dq_total}
+    if as_json:
+        print(json.dumps(doc, sort_keys=True))
+    else:
+        sys.stdout.write(_plans_format_human(doc, show_aggregate))
+    return 0
+
+
 def cmd_stats(m: dict, root: Path, args) -> int:
     """CLI surface for gate economics (design D2: thin -- scope resolution,
     reading, and formatting only; all the math lives in `stats_from_rows`)."""
     idle_gap_ms = int(round(getattr(args, "idle_gap", DEFAULT_IDLE_GAP_MINUTES) * 60000))
+
+    if getattr(args, "plans", False):
+        # plan-send-backs D6: refused before anything is read.
+        clash = [flag for flag, on in (("--outcomes", getattr(args, "outcomes", False)),
+                                       ("--cost", getattr(args, "cost", False)),
+                                       ("--epic", bool(getattr(args, "epic", None)))) if on]
+        if clash:
+            print(f"gatedloop: `gates stats --plans` cannot be combined with "
+                  f"{', '.join(clash)}; it is a view of its own. Nothing was read.",
+                  file=sys.stderr)
+            return 1
 
     if getattr(args, "epic", None):
         # epic-linkage D6: the same per-change economics, grouped by child.
@@ -11759,6 +12046,10 @@ def cmd_stats(m: dict, root: Path, args) -> int:
             )
             return 1
         changes = [change]
+
+    if getattr(args, "plans", False):
+        return _plans_report(root, changes, getattr(args, "json", False),
+                             getattr(args, "all", False))
 
     if getattr(args, "outcomes", False):
         # escalation-outcomes D7: the same scope resolution and fail-loud
@@ -17372,7 +17663,22 @@ def _build_parser() -> argparse.ArgumentParser:
     sp_pu = plan_sub.add_parser("resume", help="start a new plan loop with a fresh round budget, after a human's answer (a `plan-round` resume row)")
     sp_pu.add_argument("change")
     sp_pu.add_argument("--reason", required=True, help="what the human decided")
+    sp_pu.add_argument("--by", help="record the send-back that caused this resume: " + ", ".join(PLAN_RETURN_SENDERS))
+    sp_pu.add_argument("--class", dest="cls", help="the send-back's class, one of: " + ", ".join(PLAN_RETURN_CLASSES))
+    sp_pu.add_argument("--words", help="the sender's exact words")
+    sp_pu.add_argument("--words-file", metavar="PATH", help="a UTF-8 file holding the sender's words, kept exactly")
+    sp_pu.add_argument("--ref", help="where it was said")
+    sp_pu.add_argument("--detail", help="what `other` means")
     sp_pu.set_defaults(fn=cmd_plan)
+    sp_pw = plan_sub.add_parser("returned", help="record a send-back: who sent the plan back, its class and their exact words (a `plan-returned` row; decides nothing)")
+    sp_pw.add_argument("change")
+    sp_pw.add_argument("--by", required=True, help="the sender: " + ", ".join(PLAN_RETURN_SENDERS))
+    sp_pw.add_argument("--class", dest="cls", required=True, help="one of: " + ", ".join(PLAN_RETURN_CLASSES) + " (`other` requires --detail)")
+    sp_pw.add_argument("--words", help="what the sender said, exactly")
+    sp_pw.add_argument("--words-file", metavar="PATH", help="a UTF-8 file holding what the sender said, kept exactly")
+    sp_pw.add_argument("--ref", help="where it was said: a PR or comment URL, or nothing")
+    sp_pw.add_argument("--detail", help="what `other` means (required for it)")
+    sp_pw.set_defaults(fn=cmd_plan)
     sp_pz = plan_sub.add_parser("status", help="the plan loop's record from its rows: each loop and round, the tier's layers, each checker's verdict, every resume, the state")
     sp_pz.add_argument("change")
     fmt = sp_pz.add_mutually_exclusive_group()
@@ -17399,6 +17705,10 @@ def _build_parser() -> argparse.ArgumentParser:
     sp.add_argument(
         "--outcomes", action="store_true",
         help="report autonomy instead of cost: terminal state, hands-off verdict, halts by cause, interventions by kind",
+    )
+    sp.add_argument(
+        "--plans", action="store_true",
+        help="report why plans come back: send-backs by sender and class, the checkers' returns, resumes, and a monthly trend under --all",
     )
     sp.add_argument(
         "--cost", action="store_true",

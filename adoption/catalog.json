@@ -268,6 +268,20 @@
       "detector": {"kind": "manifest-key", "key": "loop.review"},
       "applies_when": null,
       "action": {"kind": "manifest-key", "key": "loop.review"}
+    },
+    {
+      "id": "plan-returns",
+      "since": "0.14.0",
+      "what": "`loop.plan-returns` decides whether the propose path records why a plan went back. Under `record`, each send-back by a human or a non-checker session is written to the change's ledger with `gates plan returned` before the plan is amended: who sent it back, one of nine classes, and their exact words. `gates plan status` lists them and `gates stats --plans` counts them by sender and class. A checker's findings are already recorded by the plan loop and are never recorded this way.",
+      "question": "Should the propose path record why each plan goes back? The sender's exact words land in the change's ledger, which is committed and pushed with the plan, so they are visible to everyone who can read the plan PR.",
+      "options": [
+        {"answer": "declined", "label": "Leave `loop.plan-returns` unset: the default, `skip`, applies and nothing is recorded (Recommended)"},
+        {"answer": "adopted", "value": "record", "label": "Record send-backs: `plan-returns: record`"},
+        {"answer": "adopted", "value": "skip", "label": "Set `plan-returns: skip` explicitly: nothing is recorded"}
+      ],
+      "detector": {"kind": "manifest-key", "key": "loop.plan-returns"},
+      "applies_when": null,
+      "action": {"kind": "manifest-key", "key": "loop.plan-returns"}
     }
   ]
 }

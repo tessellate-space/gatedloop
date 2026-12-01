@@ -76,6 +76,9 @@
   "agent_id",
   "transcript",
   "via",
+  "by",
+  "words",
+  "ref",
   "preflight_tree",
   "adopted",
   "v",
@@ -612,7 +615,27 @@
   },
   "plan resume": {
    "options": [
-    "--reason"
+    "--by",
+    "--class",
+    "--detail",
+    "--reason",
+    "--ref",
+    "--words",
+    "--words-file"
+   ],
+   "positionals": [
+    "change"
+   ],
+   "visibility": "public"
+  },
+  "plan returned": {
+   "options": [
+    "--by",
+    "--class",
+    "--detail",
+    "--ref",
+    "--words",
+    "--words-file"
    ],
    "positionals": [
     "change"
@@ -740,7 +763,8 @@
     "--epic",
     "--idle-gap",
     "--json",
-    "--outcomes"
+    "--outcomes",
+    "--plans"
    ],
    "positionals": [],
    "visibility": "public"

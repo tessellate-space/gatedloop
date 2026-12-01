@@ -63,12 +63,19 @@ comes from the user; if it hasn't been given, ask for it before the first send.
    - **green**: the PR opens ready for review. Report its URL and stop for review.
    - **question**: a checker found what only a human can decide. The PR opens as a
      draft with the question and its options at the top of its body. Report both and
-     stop. When the human answers, amend the plan as they said, run
-     `gates plan resume <change> --reason "<their answer>"`, run the loop again, and
-     update the PR (marking it ready if the loop ends green). Never resume before the
-     answer.
+     stop. When the human answers, record the send-back when the answer changes the plan
+     (under `returns: record`, as `/gatedloop:propose` describes), amend the plan as they
+     said, run `gates plan resume <change> --reason "<their answer>"`, run the loop
+     again, and update the PR (marking it ready if the loop ends green). Never resume
+     before the answer.
    - **stalled**: the round budget is spent. The PR opens as a draft with the status.
-     Report it and stop: a human decides whether to amend and resume.
+     Report it and stop: a human decides whether to amend and resume. A human who
+     resumes it unchanged records nothing; one who changes the plan records the
+     send-back first, as above.
+   - **sent back in review**: on requested changes on the plan PR, a defect a non-checker
+     session reports, or the plan PR closed without merging, follow `/gatedloop:propose`'s
+     "on an update to an open plan PR" paragraph, which records the send-back under
+     `returns: record`.
    A person reviews and merges the plan; you never do.
 
 3. **Wait for the approval to land.** Under `approval.plan: self` in pull-request mode,
