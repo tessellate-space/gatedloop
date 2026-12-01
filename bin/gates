@@ -5290,6 +5290,11 @@ LEDGER_ROW_FIELDS = (
     # the path of its `transcript`. `None` on every other row kind. Appended
     # per the union rule.
     "agent_id", "transcript",
+    # review-provenance D2: on a `review` row only -- how that review ran,
+    # `subagent` or `inline`, joined on the tree against the change's
+    # `review-provenance` rows. `None` on every other row kind. Appended per
+    # the union rule.
+    "via",
     # stability-contract D1: the row version, set by `_append_ledger_row`
     # itself on every row (as `session` is), so no caller can omit or forge
     # it. A row without the key was written before the field existed and is
@@ -6200,6 +6205,13 @@ def cmd_review(m: dict, root: Path, args) -> int:
         return 1
 
     clean = args.verdict == "clean"
+    # review-provenance D2: `subagent` only when the host recorded the review
+    # subagent's stop on exactly this tree; every other review (no record, or
+    # the index moved on since) is `inline`.
+    via = "subagent" if any(
+        r.get("gate") == PROVENANCE_EVENT and r.get("tree") == tree
+        for r in _read_ledger_rows(root, change)
+    ) else "inline"
     _append_ledger_row(root, {
         "ts": _now_iso(), "gate": "review", "exit": 0 if clean else 1,
         "duration_ms": None, "change": change, "task": getattr(args, "task", None),
@@ -6207,14 +6219,14 @@ def cmd_review(m: dict, root: Path, args) -> int:
         "approved_by": _read_approved_by(root, change), "sha": None,
         # split-test-author D7: `authored` marks the review over a change's
         # whole authored test set; `None` is a per-task review, as before.
-        "scope": getattr(args, "scope", None),
+        "scope": getattr(args, "scope", None), "via": via,
     })
     if clean:
         _write_marker(root, "review", tree)
     where = f" for task {args.task}" if getattr(args, "task", None) else ""
     print(
         f"gatedloop: recorded convention review ({args.verdict}){where} on tree "
-        f"{tree} in {_ledger_path(root, change)}"
+        f"{tree} in {_ledger_path(root, change)} via: {via}"
     )
     return 0
 

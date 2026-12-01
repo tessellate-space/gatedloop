@@ -75,6 +75,7 @@
   "snapshot",
   "agent_id",
   "transcript",
+  "via",
   "v"
  ],
  "ledger_row_version": 1,
