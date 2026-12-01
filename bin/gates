@@ -7846,6 +7846,24 @@ def _tests_defect(m: dict, root: Path, args) -> int:
             f"refusing the test defect for task {task} — these citations do not "
             f"resolve: {', '.join(unresolved)}. Accepted forms: {CITATION_FORMS}."
         )
+    if cited and kind == "green":
+        oracle_gate = _task_oracle_gate(root, change, task)
+        placed_at = -1
+        for i, r in enumerate(rows):
+            if r.get("gate") == TESTS_PLACED_EVENT and (
+                    r.get("task") == task or task in (r.get("tests") or {})):
+                placed_at = i
+        passed = placed_at >= 0 and any(
+            r.get("gate") == oracle_gate and r.get("task") == task and r.get("exit") == 0
+            for r in rows[placed_at + 1:])
+        if not passed:
+            return _tests_refuse(
+                f"refusing a green test defect for task {task} — no passing run of "
+                f"its oracle gate `{oracle_gate}` is recorded since its latest "
+                f"placement. Run `gates run {oracle_gate} --task {task}` against "
+                "the placed tests and see it pass first; the recorded run is the "
+                "evidence a green defect rests on."
+            )
     _append_ledger_row(root, {
         "ts": _now_iso(), "gate": TEST_DEFECT_EVENT, "exit": None, "duration_ms": 0,
         "change": change, "task": task, "tree": _head_tree(root), "attempt": None,

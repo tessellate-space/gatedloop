@@ -7,7 +7,7 @@
 
 ## 2. Green evidence
 
-- [ ] 2.1 Refuse `gates tests defect --kind green` unless a passing run of the task's oracle gate is recorded after its latest placement, when the task's governing handoff carries `disputes` (design D5, D6: under an older handoff a `green` defect is recorded as before), counting only runs after the latest `tests-placed` row carrying the task (design D6), and name the gate in the refusal; a task with no placement has no such run and is refused the same way. The `--cite` refusal for `green` is 1.2's. No flag, field or document key changes, so `tests/contract.json` is untouched. Verify in a new `tests/test_green_evidence.py` the scenarios of the green-defect requirement and the in-flight green scenario [oracle: unit]
+- [x] 2.1 Refuse `gates tests defect --kind green` unless a passing run of the task's oracle gate is recorded after its latest placement, when the task's governing handoff carries `disputes` (design D5, D6: under an older handoff a `green` defect is recorded as before), counting only runs after the latest `tests-placed` row carrying the task (design D6), and name the gate in the refusal; a task with no placement has no such run and is refused the same way. The `--cite` refusal for `green` is 1.2's. No flag, field or document key changes, so `tests/contract.json` is untouched. Verify in a new `tests/test_green_evidence.py` the scenarios of the green-defect requirement and the in-flight green scenario [oracle: unit]
 
 ## 3. Recorded defence
 
