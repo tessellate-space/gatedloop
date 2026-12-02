@@ -201,12 +201,7 @@ For a preserve task in flight, `gates tests check` SHALL fail unless a run of th
 
 ### Requirement: The preserve conditions hold at any commit
 
-`gates tests check --ref <commit>` SHALL judge, from commits only, each preserve task checked at that commit at the commit C that ticks it. The test-path condition SHALL judge the task's commits up to C as staged mode does, with test paths from C's ledger. The green-run condition SHALL accept a passing run of the task's gate for that task, recorded after its latest `task-start` and carried by C's ledger, without comparing trees. Every reader that evaluates the lock at a commit (step 1 of `gates merge`, the push check and the `gatedloop/tests` status) SHALL apply the same conditions.
-
-#### Scenario: Every reader of the lock at a commit
-
-- **WHEN** the commit C that ticks preserve task 2.1 changed `features/login.feature`, and `.gates.yaml`'s `acceptance.match` is `features/**/*.feature`
-- **THEN** `gates tests check --ref <head>`, step 1 of `gates merge`, the push check and the `gatedloop/tests` status each refuse, naming the path, 2.1 and C
+`gates tests check --ref <commit>` SHALL judge, from commits only, each preserve task checked at that commit at the commit C that ticks it. The test-path condition SHALL judge the task's commits up to C as staged mode does, with test paths from C's ledger. The green-run condition SHALL accept a passing run of the task's gate for that task, recorded after its latest `task-start` and carried by C's ledger, without comparing trees.
 
 #### Scenario: A test edited past the commit hooks
 
@@ -258,6 +253,15 @@ For a preserve task in flight, `gates tests check` SHALL fail unless a run of th
 
 - **WHEN** preserve task 2.2 is not checked at the commit
 - **THEN** the `--ref` check applies no preserve condition to 2.2
+
+### Requirement: Every reader of the lock at a commit applies the preserve conditions
+
+Every reader that evaluates the lock at a commit (step 1 of `gates merge`, the push check and the `gatedloop/tests` status) SHALL apply the same preserve conditions as `gates tests check --ref <commit>`.
+
+#### Scenario: Every reader of the lock at a commit
+
+- **WHEN** the commit C that ticks preserve task 2.1 changed `features/login.feature`, and `.gates.yaml`'s `acceptance.match` is `features/**/*.feature`
+- **THEN** `gates tests check --ref <head>`, step 1 of `gates merge`, the push check and the `gatedloop/tests` status each refuse, naming the path, 2.1 and C
 
 ### Requirement: Each oracle-tag adoption item carries only its own clause
 
