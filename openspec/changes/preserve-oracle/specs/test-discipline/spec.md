@@ -108,7 +108,7 @@ A path SHALL count as a test path when the brief's heuristic classes it as a tes
 
 ### Requirement: A preserve task changes no test path
 
-While a preserve task is in flight, `gates tests check` SHALL fail for each test path the task changed, naming the path, the task and whether it was modified, deleted or added. The task's changes SHALL be those of the commits after the last commit that ticks another task, each against its first parent, and of the staged tree against `HEAD`, leaving out what a sync merge takes from the target. A rename SHALL be refused as a deletion and an addition.
+While a preserve task is in flight, `gates tests check` SHALL fail for each test path the task changed, naming the path, the task and whether it was modified, deleted or added. The task's changes SHALL be those of the commits after the last commit that ticks another task, each against its first parent, and of the staged tree against `HEAD`, leaving out the own paths of a sync of the target (design D4). A rename SHALL be refused as a deletion and an addition.
 
 #### Scenario: An existing test edited during a refactor
 
@@ -143,6 +143,16 @@ While a preserve task is in flight, `gates tests check` SHALL fail for each test
 #### Scenario: A conflict resolved in a test during a refactor
 
 - **WHEN** that merge resolves a conflict in `tests/test_api.py` to content that matches neither parent
+- **THEN** the commit that ticks 2.1 is denied, naming the path, 2.1 and the merge commit
+
+#### Scenario: A test both sides changed, merged by git
+
+- **WHEN** an earlier task changed `tests/test_api.py`, the target changed other lines of it, and a sync merge during preserve task 2.1 takes git's automatic merge of the two
+- **THEN** the path is not charged to 2.1
+
+#### Scenario: A side branch merged during a refactor
+
+- **WHEN** a merge, committed during preserve task 2.1, brings a branch that is not in the merge target and that changes `tests/test_api.py`
 - **THEN** the commit that ticks 2.1 is denied, naming the path, 2.1 and the merge commit
 
 #### Scenario: A tree that cannot be read
@@ -186,7 +196,12 @@ For a preserve task in flight, `gates tests check` SHALL fail unless a run of th
 
 ### Requirement: The preserve conditions hold at any commit
 
-`gates tests check --ref <commit>` SHALL judge, from commits only, each preserve task checked at that commit at the commit C that ticks it. The test-path condition SHALL judge the task's commits up to C as staged mode does, with test paths from C's ledger. The green-run condition SHALL accept a passing run of the task's gate for that task, recorded after its latest `task-start` and carried by C's ledger, without comparing trees.
+`gates tests check --ref <commit>` SHALL judge, from commits only, each preserve task checked at that commit at the commit C that ticks it. The test-path condition SHALL judge the task's commits up to C as staged mode does, with test paths from C's ledger. The green-run condition SHALL accept a passing run of the task's gate for that task, recorded after its latest `task-start` and carried by C's ledger, without comparing trees. Every reader that evaluates the lock at a commit (step 1 of `gates merge`, the push check and the `gatedloop/tests` status) SHALL apply the same conditions.
+
+#### Scenario: Every reader of the lock at a commit
+
+- **WHEN** the commit C that ticks preserve task 2.1 changed `features/login.feature`, and `.gates.yaml`'s `acceptance.match` is `features/**/*.feature`
+- **THEN** `gates tests check --ref <head>`, step 1 of `gates merge`, the push check and the `gatedloop/tests` status each refuse, naming the path, 2.1 and C
 
 #### Scenario: A test edited past the commit hooks
 
