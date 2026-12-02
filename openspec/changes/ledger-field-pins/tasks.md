@@ -2,7 +2,7 @@
 
 ## 1. The shared list
 
-- [ ] 1.1 Per D1-D3: add `tests/_ledger_fields.py` exporting `LEDGER_FIELDS`, a tuple of every field name in the shim's current `LEDGER_ROW_FIELDS` order, written out literally and carrying the per-field design comments the copies in `tests/test_ledger.py` now have (the copies comment only some fields, so add a comment for each of the first ten fields and for `v`, which they leave bare), with a header comment naming the one-place rule and the `tests/test_cited_defects.py` last-three pin. It must not import `bin/gates`. Verify by `python3 -c "import sys; sys.path.insert(0, 'tests'); import _ledger_fields"` printing nothing, and by task 1.2's tests, which compare it with the shim's rows. [oracle: none] a test-support module with no behaviour of its own, covered by 1.2's tests.
+- [ ] 1.1 Per D1-D3: add `tests/_ledger_fields.py` exporting `LEDGER_FIELDS`, a tuple of every field name in the shim's current `LEDGER_ROW_FIELDS` order, written out literally and carrying the per-field design comments the copies in `tests/test_ledger.py` now have (the copies comment only some fields, so add a comment for each of the first ten fields and for `v`, which they leave bare), with a header comment naming the one-place rule and the `tests/test_cited_defects.py` last-three pin. It must not import `bin/gates`. Verify by `python3 -c "import sys; sys.path.insert(0, 'tests'); import _ledger_fields"` printing nothing, and by task 2.1's tests, which compare it with the shim's rows. [oracle: none] a test-support module with no behaviour of its own, covered by 2.1's tests.
 
 ## 2. The four pins use it
 
