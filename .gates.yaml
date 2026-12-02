@@ -95,5 +95,14 @@ surfaces:
     gates:
       ci: "python3 scripts/test-parallel --affected && python3 scripts/release check && claude plugin validate ."
 
+  # The prompt evals (prompt-evals D7). Model-graded cases and their fixtures:
+  # no rules of their own (the planted violation in a fixture is test data, so
+  # the `prompts` rules must not apply), and no live-check. A diff that touches
+  # only this surface runs only the modules that read it.
+  - name: evals
+    match: "evals/**"
+    gates:
+      ci: "python3 scripts/test-parallel --affected && python3 scripts/release check && claude plugin validate ."
+
 conventions:
   rules-doc: docs/conventions.md

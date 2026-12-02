@@ -14,3 +14,6 @@ __pycache__/
 
 # macOS Finder metadata.
 .DS_Store
+
+# Prompt-eval run output (prompt-evals D7): reports and per-run traces, regenerated.
+evals/results/
