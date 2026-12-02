@@ -7873,9 +7873,11 @@ def _lock_problems(root: Path, change: str, rows: list[dict], state: dict,
     #    it was. The oracle gate is the plan's tag, read from the evaluated
     #    tree, or `unit` for an untagged task (task-oracle D4).
     problems.extend(_oracle_drift_problems(root, change, oracles, only))
+    # lock-parity D3: every task in force, whatever `only` names -- `--ref`
+    # and the commit hooks check them all, so a scoped run must not pass a
+    # gap they refuse. `--task` still scopes conditions 1, the tag drift and
+    # the in-flight half.
     for task, (index, paths) in sorted(active.items()):
-        if only is not None and task != only:
-            continue
         if not paths:
             continue
         oracle = oracles.get(task)
