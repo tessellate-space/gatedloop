@@ -52,44 +52,41 @@ While the author runs, each `Read`, `Grep`, `Glob` and `Bash` call SHALL be appe
 - **WHEN** the subagent stops with no call logged since its handoff closed the log
 - **THEN** no row is written
 
-### Requirement: The record names its change and its dispatch
+### Requirement: The record names its change
 
-A row's change SHALL come from the author's own `gates tests brief <change>` call, so a preflight author on a `plan/*` branch is recorded in that change's ledger. When no brief call names a change, the current branch's change SHALL be used. When neither yields a change, the log SHALL be discarded with a stderr note and no row written. A row SHALL carry the agent id, `preflight` (whether its brief call had `--preflight`), the task named by `--task` on its handoff when there is one, and the classified reads.
-
-#### Scenario: Re-dispatch for one task
-- **WHEN** an author calls `gates tests brief <change>` and later `gates tests handoff <change> --task 2.1`
-- **THEN** the row's task is `2.1` and `preflight` is false
+A row's change SHALL come from the author's own `gates tests brief <change>` call, so a preflight author on a `plan/*` branch is recorded in that change's ledger. When no brief call names a change, the current branch's change SHALL be used. When neither yields a change, the log SHALL be discarded with a stderr note and no row written.
 
 #### Scenario: No change can be named
 - **WHEN** the author never called `gates tests brief` and the branch is not a change branch
 - **THEN** no row is written, the log is removed, and stderr says why
 
-### Requirement: Each read is classified against the brief
+### Requirement: The record names its dispatch
 
-Each recorded path SHALL be classified as one of:
-- `brief`: the change's own artifacts under `openspec/changes/<change>/`, the project's rules-doc, the built-in rules file, the shared fixtures and helpers the brief lists, the paths declared under `rewrites:`, and the change's holding area or preflight store.
-- `interface`: a non-test path the brief names for a task (from its task line, or else from `design.md`). The author may read its public interface. A `Read` SHALL record its line range from `offset`/`limit`.
-- `test`: an existing test path not declared under `rewrites:`.
-- `other`: anything else, including a path outside the repository and a `Bash` command other than `gates` whose arguments name no path.
-- `list`: a `Glob` call, or a `Grep` whose output mode is not `content`. These reveal names, not file contents.
+A row SHALL carry the agent id, `preflight` (whether its brief call had `--preflight`), the task named by `--task` on its handoff when there is one, and the classified reads.
 
-`test` and `other` SHALL be the reads outside the brief.
+#### Scenario: Re-dispatch for one task
+- **WHEN** an author calls `gates tests brief <change>` and later `gates tests handoff <change> --task 2.1`
+- **THEN** the row's task is `2.1` and `preflight` is false
+
+### Requirement: Reads inside the brief are `brief` or `interface`
+
+A recorded path SHALL be `brief` when it is one of the change's own artifacts under `openspec/changes/<change>/`, the project's rules-doc, the built-in rules file, a shared fixture or helper the brief lists, a path declared under `rewrites:`, or the change's holding area or preflight store. A non-test path the brief names for a task (from its task line, or else from `design.md`) SHALL be `interface`, and a `Read` of it SHALL record its line range from `offset`/`limit`.
 
 #### Scenario: Reading the design
 - **WHEN** the author reads `openspec/changes/<change>/design.md`
 - **THEN** that read is `brief`
 
-#### Scenario: Reading an undeclared test
-- **WHEN** the author reads an existing test file that no task declares under `rewrites:`
-- **THEN** that read is `test`, outside the brief
-
 #### Scenario: Reading a named source file
 - **WHEN** the author calls `Read` with `offset: 10, limit: 31` on a source path a task line names
 - **THEN** that read is `interface`, with the range 10-40 recorded
 
-#### Scenario: A shell read
-- **WHEN** the author runs `cat src/x.py` through `Bash`
-- **THEN** a `Bash` read of `src/x.py` is recorded, classified like any other path
+### Requirement: Reads outside the brief and listings are classified apart
+
+An existing test path not declared under `rewrites:` SHALL be `test`. A `Glob` call, or a `Grep` whose output mode is not `content`, SHALL be `list`, since it reveals names, not contents. Any other path SHALL be `other`, including one outside the repository and a non-`gates` `Bash` command whose arguments name no path. `test` and `other` SHALL be the reads outside the brief.
+
+#### Scenario: Reading an undeclared test
+- **WHEN** the author reads an existing test file that no task declares under `rewrites:`
+- **THEN** that read is `test`, outside the brief
 
 #### Scenario: Searching the whole repository
 - **WHEN** the author runs `Grep` with `output_mode: content` and no path
@@ -103,21 +100,37 @@ A `Read` SHALL name its file path. A relative path SHALL be resolved against the
 - **WHEN** the author runs `./bin/gates tests show <change>`
 - **THEN** no read is recorded for it
 
-### Requirement: Reads outside the brief are reported, never refused
+#### Scenario: A shell read
+- **WHEN** the author runs `cat src/x.py` through `Bash`
+- **THEN** a `Bash` read of `src/x.py` is recorded, classified like any other path
 
-`gates tests show <change>` SHALL print, for each real-run `author-reads` row, its counts by class and each path read outside the brief with its tool. `gates tests show <change> --preflight` SHALL print the same for preflight rows, and `--json` SHALL carry the rows. Under `loop.author-reads: record`, a tests handoff with no `author-reads` row SHALL be reported as not recorded, never as clean. No command SHALL refuse anything because of a read.
+### Requirement: Reads are shown with the change's tests
+
+`gates tests show <change>` SHALL print, for each real-run `author-reads` row, its counts by class and each path read outside the brief with its tool. `gates tests show <change> --preflight` SHALL print the same for preflight rows, even when the preflight store is empty. `--json` SHALL carry the real-run rows, and `--preflight --json` the preflight rows.
 
 #### Scenario: Show with an outside read
 - **WHEN** a change's real-run row holds one `test` read of `tests/test_x.py`
 - **THEN** `gates tests show <change>` names `tests/test_x.py` as read outside the brief, and exits 0
 
-#### Scenario: Handoff without a record
-- **WHEN** `loop.author-reads: record` is set and a change has a `tests-handoff` row but no `author-reads` row
-- **THEN** `gates tests show <change>` says the author's reads were not recorded
-
 #### Scenario: Reads without a handoff
 - **WHEN** a change has a real-run `author-reads` row and no `tests-handoff` row
 - **THEN** `gates tests show <change>` prints "no handoff recorded" and then the reads summary
+
+#### Scenario: Preflight reads
+- **WHEN** a change has a preflight `author-reads` row and an empty preflight store
+- **THEN** `gates tests show <change> --preflight` prints that row's reads summary, and `gates tests show <change>` does not
+
+#### Scenario: Reads in JSON
+- **WHEN** a change has one real-run and one preflight `author-reads` row
+- **THEN** `gates tests show <change> --json` carries only the real-run row under `author_reads`, and `--preflight --json` carries only the preflight row
+
+### Requirement: A missing record is never clean, and no read is refused
+
+Under `loop.author-reads: record`, a tests handoff with no `author-reads` row SHALL be reported as not recorded, never as clean. No command SHALL refuse anything because of a read.
+
+#### Scenario: Handoff without a record
+- **WHEN** `loop.author-reads: record` is set and a change has a `tests-handoff` row but no `author-reads` row
+- **THEN** `gates tests show <change>` says the author's reads were not recorded
 
 ### Requirement: The merge reports reads outside the brief
 
@@ -130,3 +143,7 @@ A `Read` SHALL name its file path. A relative path SHALL be resolved against the
 #### Scenario: A repeated outside path
 - **WHEN** one outside path appears in a change's handoff-close row and again in its stop-close row
 - **THEN** it counts twice, once per row
+
+#### Scenario: Preflight reads are not counted at merge
+- **WHEN** a change's only reads outside the brief are in preflight `author-reads` rows
+- **THEN** merge step 1 prints no author-reads advisory line
