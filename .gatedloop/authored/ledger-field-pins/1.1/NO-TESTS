@@ -1,1 +1,0 @@
-A test-support module (tests/_ledger_fields.py, a literal tuple of field names) with no behaviour of its own; task 2.1's row-shape tests compare it with the shim's rows, so asserting the literal directly would only test a constant.
