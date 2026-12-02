@@ -2367,7 +2367,10 @@ def _task_oracle_problems(m: dict, root: Path) -> tuple[list[str], list[str]]:
             # test-rewrites D1: warnings only -- whether a path exists is
             # refused at handoff, against HEAD, when it matters.
             for path in _oracle_rewrites(oracle):
-                if not (root / path).is_file():
+                # plan-amendment-staleness D3: a path the change branch (or
+                # HEAD) holds is not missing.
+                if (not (root / path).is_file()
+                        and _rewrite_ref(root, d.name, path) is None):
                     warns.append(
                         f"{where} declares rewrites: {path}, which does not exist in "
                         "the working tree — the handoff refuses it unless it exists at HEAD"
@@ -6806,6 +6809,28 @@ def _exists_at(root: Path, commit: str, path: str) -> bool:
                           capture_output=True).returncode == 0
 
 
+def _change_branch_ref(root: Path, change: str) -> str | None:
+    """The change's own branch (plan-amendment-staleness D3):
+    `refs/heads/<change>` when it resolves, else
+    `refs/remotes/origin/<change>`, else None."""
+    for ref in (f"refs/heads/{change}", f"refs/remotes/origin/{change}"):
+        if _ref_commit(root, ref):
+            return ref
+    return None
+
+
+def _rewrite_ref(root: Path, change: str, path: str, at: str = "HEAD") -> str | None:
+    """The ref a declared rewrite is read at (plan-amendment-staleness D3):
+    the change branch when it holds `path`, else `at` when it does, else
+    None."""
+    branch = _change_branch_ref(root, change)
+    if branch is not None and _exists_at(root, branch, path):
+        return branch
+    if _exists_at(root, at, path):
+        return at
+    return None
+
+
 def _undeclared_overwrites(root: Path, change: str, tests: dict[str, dict[str, str]],
                            base: dict[str, str | None],
                            known_base: dict[str, str | None]) -> list[tuple[str, str]]:
@@ -6828,12 +6853,15 @@ def _undeclared_overwrites(root: Path, change: str, tests: dict[str, dict[str, s
 
 def _oracle_handoff_problems(m: dict, root: Path, change: str, held_tests: dict,
                              reasons: dict, characterization: dict,
-                             only: str | None, drift: bool = True) -> list[str]:
+                             only: str | None, drift: bool = True,
+                             rewrite_fallback: bool = False) -> list[str]:
     """task-oracle D3: each way the holding area contradicts a task's tag,
     and, under `loop.task-oracle: required`, the untagged tasks. Only
     contradictions: whether the tests exercise the declared gate is for the
     red run on that gate to show. `drift=False` (a dry run, plan-preflight
-    D9) skips only the tag comparison with the merge target."""
+    D9) skips only the tag comparison with the merge target.
+    `rewrite_fallback=True` (a dry run, plan-amendment-staleness D3) accepts
+    a declared rewrite the change branch holds as well as one `HEAD` holds."""
     oracles = _change_task_oracles(root, change)
     problems: list[str] = _oracle_drift_problems(root, change, oracles, only) if drift else []
     untagged: list[str] = []
@@ -6872,7 +6900,9 @@ def _oracle_handoff_problems(m: dict, root: Path, change: str, held_tests: dict,
         # test-rewrites D3: a declared rewrite is handed off as a full file at
         # its path, and is of a file HEAD has.
         for path in _oracle_rewrites(oracle):
-            if not _exists_at(root, "HEAD", path):
+            present = (_rewrite_ref(root, change, path) is not None if rewrite_fallback
+                       else _exists_at(root, "HEAD", path))
+            if not present:
                 problems.append(
                     f"task {task} declares rewrites: {path}, which does not exist at "
                     "HEAD — amend the plan (on its merge target) and re-attest"
@@ -6997,7 +7027,8 @@ def _tests_handoff(m: dict, root: Path, args) -> int:
         )
 
     contradictions = _oracle_handoff_problems(m, root, change, held_tests, reasons,
-                                              characterization, only, drift=not dry)
+                                              characterization, only, drift=not dry,
+                                              rewrite_fallback=dry)
     if contradictions:
         return _tests_refuse(
             f"refusing the handoff for '{change}' — it contradicts the plan's oracle "
@@ -8323,35 +8354,41 @@ def _tests_show_diff(root: Path, change: str) -> int:
     return 0
 
 
-def _preflight_rewrite_pairs(root: Path, store_tests: dict, task: str,
-                            oracle: dict | None) -> list[tuple[str, str | None, str]]:
-    """`(path, content at HEAD or None, held content)` for each rewrite the
-    task declares and the store holds (plan-preflight D7)."""
+def _preflight_rewrite_pairs(root: Path, change: str, store_tests: dict, task: str,
+                            oracle: dict | None
+                            ) -> list[tuple[str, str | None, str, str | None]]:
+    """`(path, content or None, held content, ref or None)` for each rewrite
+    the task declares and the store holds (plan-preflight D7), its content
+    read at `_rewrite_ref` (plan-amendment-staleness D3)."""
     out = []
     for path in _oracle_rewrites(oracle):
         held = store_tests.get(task, {}).get(path)
         if held is not None:
-            out.append((path, _blob_at(root, "HEAD", path), held.read_text()))
+            ref = _rewrite_ref(root, change, path)
+            before = _blob_at(root, ref, path) if ref is not None else None
+            out.append((path, before, held.read_text(), ref))
     return out
 
 
 def _preflight_show_doc(m: dict, root: Path, change: str) -> dict:
     """`gates tests show`'s document built from the preflight store, with
-    no ledger read: each rewrite counted against the path at `HEAD`."""
+    no ledger read: each rewrite counted against the path where
+    `_rewrite_ref` reads it."""
     held, reasons, characterization, _problems = _read_holding_area(
         _preflight_store(root, change) / "authored")
     oracles = _change_task_oracles(root, change)
     tasks: dict[str, dict] = {}
     for task in sorted(set(held) | set(reasons) | set(characterization), key=_task_sort_key):
         rewrites = {}
-        for path, before, after in _preflight_rewrite_pairs(root, held, task, oracles.get(task)):
+        for path, before, after, ref in _preflight_rewrite_pairs(root, change, held, task,
+                                                                 oracles.get(task)):
             added = removed = None
             if before is not None:
                 diff = list(difflib.unified_diff(before.splitlines(), after.splitlines(),
                                                  lineterm="", n=0))
                 added = sum(1 for ln in diff if ln.startswith("+") and not ln.startswith("+++"))
                 removed = sum(1 for ln in diff if ln.startswith("-") and not ln.startswith("---"))
-            rewrites[path] = {"base": "HEAD" if before is not None else None,
+            rewrites[path] = {"base": ref if before is not None else None,
                               "added": added, "removed": removed}
         tasks[task] = {
             "oracle": _oracle_label(oracles.get(task)),
@@ -8379,17 +8416,17 @@ def _preflight_show(m: dict, root: Path, change: str, args) -> int:
         oracles = _change_task_oracles(root, change)
         shown = 0
         for task in sorted(held, key=_task_sort_key):
-            for path, before, after in _preflight_rewrite_pairs(root, held, task,
-                                                                oracles.get(task)):
+            for path, before, after, ref in _preflight_rewrite_pairs(root, change, held, task,
+                                                                     oracles.get(task)):
                 shown += 1
                 print(f"## task {task}: rewrites {path}")
                 if before is None:
-                    print("(absent at HEAD — nothing to diff against)")
+                    print(f"(absent at {ref or 'HEAD'} — nothing to diff against)")
                     continue
                 body = list(difflib.unified_diff(
                     before.splitlines(), after.splitlines(),
-                    fromfile=f"a/{path}", tofile=f"b/{path}", lineterm=""))
-                print("\n".join(body) if body else "(identical to HEAD)")
+                    fromfile=f"a/{path} ({ref})", tofile=f"b/{path}", lineterm=""))
+                print("\n".join(body) if body else f"(identical to {ref})")
         if not shown:
             print(f"change: {change}\nno task in the preflight store holds a declared rewrite")
         return 0
@@ -8413,8 +8450,8 @@ def _preflight_show(m: dict, root: Path, change: str, args) -> int:
         for path in t["tests"]:
             print(f"        {path}")
         for path, rw in t["rewrites"].items():
-            counts = (f"+{rw['added']} -{rw['removed']} vs HEAD" if rw["added"] is not None
-                      else "absent at HEAD")
+            counts = (f"+{rw['added']} -{rw['removed']} vs {rw['base']}"
+                      if rw["added"] is not None else "absent at HEAD")
             print(f"        rewrites {path} ({counts})")
     return 0
 
@@ -8766,7 +8803,8 @@ def _tracked_files(root: Path) -> list[str]:
             if p.strip() and not p.startswith(STATE_PREFIXES)]
 
 
-def _render_tests_brief(m: dict, root: Path, change: str) -> str | None:
+def _render_tests_brief(m: dict, root: Path, change: str,
+                        preflight: bool = False) -> str | None:
     change_dir = root / "openspec" / "changes" / change
     if not change_dir.is_dir():
         return None
@@ -8811,7 +8849,10 @@ def _render_tests_brief(m: dict, root: Path, change: str) -> str | None:
     for tid, paths in declaring:
         lines.append(f"{tid}:")
         for p in paths:
-            content = _blob_at(root, "HEAD", p)
+            # plan-amendment-staleness D3: a preflight reads the change
+            # branch first, the copy the lane will rewrite.
+            ref = _rewrite_ref(root, change, p) if preflight else "HEAD"
+            content = _blob_at(root, ref, p) if ref is not None else None
             if content is None:
                 lines.append(f"- {p}: absent at HEAD — the handoff refuses {tid} until "
                              "the plan is amended")
@@ -8819,7 +8860,7 @@ def _render_tests_brief(m: dict, root: Path, change: str) -> str | None:
             fence = "```"
             while fence in content:
                 fence += "`"
-            lines.append(f"- {p} (content at HEAD):")
+            lines.append(f"- {p} (content at {ref}):")
             lines.append(fence)
             lines.append(content.rstrip("\n"))
             lines.append(fence)
@@ -8984,7 +9025,8 @@ def _preflight_change_wide(m: dict, root: Path, change: str) -> str:
 def _preflight_task_digests(m: dict, root: Path, change: str) -> dict[str, str]:
     """`{task: digest}` of the brief content each task is authored from: its
     task line with its tag, its block (plan-amendment-staleness D1), its
-    declared rewrites' copies at `HEAD`, and the change-wide sections (D7)."""
+    declared rewrites' copies where `_rewrite_ref` reads them (D3), and the
+    change-wide sections (D7)."""
     wide = _preflight_change_wide(m, root, change)
     tasks_md = root / "openspec" / "changes" / change / "tasks.md"
     tasks_text = tasks_md.read_text() if tasks_md.is_file() else ""
@@ -8999,7 +9041,8 @@ def _preflight_task_digests(m: dict, root: Path, change: str) -> dict[str, str]:
             for b in block:
                 h.update(f"{b}\n".encode())
         for path in _oracle_rewrites(oracle):
-            content = _blob_at(root, "HEAD", path)
+            ref = _rewrite_ref(root, change, path)
+            content = _blob_at(root, ref, path) if ref is not None else None
             h.update(f"rewrites {path}\n".encode())
             h.update(b"<absent>" if content is None else content.encode())
         out[tid] = h.hexdigest()
@@ -9074,7 +9117,8 @@ def _preflight_brief_sections(m: dict, root: Path, change: str) -> str:
 
 
 def _tests_brief(m: dict, root: Path, args) -> int:
-    text = _render_tests_brief(m, root, args.change)
+    text = _render_tests_brief(m, root, args.change,
+                               preflight=getattr(args, "preflight", False))
     if text is not None and getattr(args, "preflight", False):
         head, _sep, rest = text.partition("\n\n")
         text = head + "\n\n" + _preflight_brief_sections(m, root, args.change) + rest
@@ -9616,7 +9660,8 @@ def _plan_check_findings(m: dict, root: Path, change: str,
                 "tier needs one: `Plan tier: light — <reason>`, which the approver reads"))
     for i, (tid, _raw, _text, oracle, _tag) in enumerate(lines):
         for path in _oracle_rewrites(oracle):
-            if _blob_at(root, at, path) is not None:
+            # plan-amendment-staleness D3: the change branch, then `at`.
+            if _rewrite_ref(root, change, path, at) is not None:
                 continue
             creator = next((e[0] for e in lines[:i] if path in _named_paths(e[1])), None)
             detail = f"task {tid} declares rewrites: {path}, which does not exist at {at}"
