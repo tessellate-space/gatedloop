@@ -2,8 +2,11 @@
 scaled ceiling, and the summary line parsed from a recorded `--json` result.
 
 The model runs are never made: a fake `claude` first on PATH records its argv and writes a
-recorded result where `--json` points. The recorded result's shape is the one this suite
-fixes: {"cases": [{"case": name, "score": float, "runs": [{"passed": bool, "costUsd": float}]}]}.
+recorded result where `--json` points. The recorded result has the shape `claude plugin eval
+--json` really emits (Claude Code 2.1.328, captured in evals/README.md): {schemaVersion, costUsd,
+aggregates: {casesTotal, casesPassed, overallScore, overallPassRate}, cases: [{name,
+aggregates: {score, passRate}, arms: {with: [{score, passed, costUsd, judgeCostUsd, turns,
+error}]}}]}.
 """
 import json
 import os
@@ -31,8 +34,21 @@ sys.exit(int(os.environ.get("FAKE_EXIT", "0")))
 
 
 def case(name, passed_runs, total_runs=3, cost=0.10):
-    runs = [{"passed": i < passed_runs, "costUsd": cost} for i in range(total_runs)]
-    return {"case": name, "score": round(passed_runs / total_runs, 3), "runs": runs}
+    runs = [{"score": 1.0 if i < passed_runs else 0.0, "passed": i < passed_runs,
+             "costUsd": cost, "judgeCostUsd": 0.0, "turns": 4, "error": None}
+            for i in range(total_runs)]
+    rate = round(passed_runs / total_runs, 3)
+    return {"name": name, "aggregates": {"score": rate, "passRate": rate},
+            "arms": {"with": runs}}
+
+
+def result(cases, threshold=0.66):
+    passed = sum(1 for c in cases if c["aggregates"]["score"] >= threshold)
+    cost = sum(r["costUsd"] + r["judgeCostUsd"] for c in cases for r in c["arms"]["with"])
+    return {"schemaVersion": 1, "costUsd": round(cost, 4),
+            "aggregates": {"casesTotal": len(cases), "casesPassed": passed,
+                           "overallScore": 1.0, "overallPassRate": 1.0},
+            "cases": cases}
 
 
 class EvalPromptsTest(unittest.TestCase):
@@ -55,9 +71,9 @@ class EvalPromptsTest(unittest.TestCase):
         env["FAKE_EXIT"] = str(fake_exit)
         env.pop("FAKE_RESULT", None)
         if cases is not None:
-            result = self.tmp / "recorded.json"
-            result.write_text(json.dumps({"cases": cases}))
-            env["FAKE_RESULT"] = str(result)
+            recorded = self.tmp / "recorded.json"
+            recorded.write_text(json.dumps(result(cases)))
+            env["FAKE_RESULT"] = str(recorded)
         proc = subprocess.run([sys.executable, str(SCRIPT), *args], cwd=ROOT, env=env,
                               capture_output=True, text=True, timeout=60)
         self.cleanup_results(proc.stdout)
