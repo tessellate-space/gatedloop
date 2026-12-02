@@ -9618,10 +9618,14 @@ _PLAN_ADVISORY_SUFFIX = "does not look like a test path — the test author will
 
 
 def _plan_check_findings(m: dict, root: Path, change: str,
-                         at: str = "HEAD") -> tuple[list[dict], list[dict]]:
+                         at: str = "HEAD", *, against: str | None = None
+                         ) -> tuple[list[dict], list[dict]]:
     """Every static finding for one change's plan (D10): its oracle-tag errors
-    and warnings, its untagged tasks under `loop.task-oracle: required`, and
-    each `rewrites:` path absent at `at` -- and, apart, its advisories: a
+    and warnings, its untagged tasks under `loop.task-oracle: required`, each
+    `rewrites:` path absent on the change branch and at `at`, and, under
+    `loop.plan-preflight: run`, each task an amendment adds or retags with no
+    current preflight entry (plan-amendment-staleness D2; the baseline is
+    `against`, else the merge target) -- and, apart, its advisories: a
     `rewrites:` path that does not look like a test path, which the handoff
     does not refuse (advisory-rewrite-paths D1)."""
     findings: list[dict] = []
@@ -9672,7 +9676,50 @@ def _plan_check_findings(m: dict, root: Path, change: str,
             else:
                 detail += " — the handoff refuses a rewrite of a file absent at the base"
             findings.append(_plan_finding("rewrite-absent", tid, path, detail))
+    if _plan_preflight_mode(m) == "run":
+        findings += _plan_amendment_findings(
+            m, root, change, [(tid, oracle) for tid, _raw, _text, oracle, _tag in lines],
+            against)
     return findings, advisories
+
+
+def _plan_amendment_findings(m: dict, root: Path, change: str,
+                             current: list[tuple[str, dict | None]],
+                             against: str | None) -> list[dict]:
+    """`amendment-untested` (plan-amendment-staleness D2): each task added or
+    retagged since the plan on the baseline (`against`, else the merge
+    target) that the preflight store holds no kept entry for. None for a
+    fresh plan (the baseline lacks the change's `tasks.md`) or when no
+    baseline resolves."""
+    baseline = against if against else _resolve_merge_target(root)[0]
+    if not baseline:
+        return []
+    base_text = _blob_at(root, baseline, f"openspec/changes/{change}/tasks.md")
+    if base_text is None:
+        return []
+    base = {tid: oracle for tid, _text, oracle in _task_lines_text(base_text)}
+    store = _preflight_store(root, change)
+    held, reasons, characterization, _problems = _read_holding_area(store / "authored")
+    _stale, kept = _preflight_stale(_preflight_task_digests(m, root, change),
+                                    _preflight_read_digests(store), held)
+    out = []
+    for tid, oracle in current:
+        if tid in base:
+            old, new = _oracle_label(base[tid]), _oracle_label(oracle)
+            if old == new:
+                continue
+            what = f"retagged ({old or 'untagged'} → {new or 'untagged'})"
+        else:
+            what = "added"
+        if (tid in held or tid in reasons or tid in characterization) and tid in kept:
+            continue
+        out.append(_plan_finding(
+            "amendment-untested", tid, None,
+            f"task {tid} is {what} since the plan on {baseline}, and the preflight store "
+            "holds no current entry for it — dispatch the test author in preflight mode "
+            f"for it, ending with `gates tests handoff {change} --dry-run --task {tid}`, "
+            "so the amendment carries its tests or its NO-TESTS reason"))
+    return out
 
 
 def _plan_print_advisories(advisories: list[dict]) -> None:
@@ -10317,7 +10364,8 @@ def _plan_returns_mode(m: dict) -> str:
 
 def _plan_check_doc(m: dict, root: Path, change: str, against: str | None = None,
                     base: str | None = None) -> dict:
-    findings, advisories = _plan_check_findings(m, root, change, against or "HEAD")
+    findings, advisories = _plan_check_findings(m, root, change, against or "HEAD",
+                                                against=against)
     if against and base:
         findings += _plan_drift_findings(root, change, against, base)
     return {
