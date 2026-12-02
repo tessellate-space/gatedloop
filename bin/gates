@@ -7480,18 +7480,40 @@ def _active_placements(rows: list[dict], completion: _Completion | None = None
     back to the author and are placed again before it is implemented. A later
     `halt` voids it only at a task not completed at that row (D3, with
     `completion` from D2): the restart that follows places again, while a
-    halt at a finished task means "wait" and says nothing about its tests."""
+    halt at a finished task means "wait" and says nothing about its tests.
+
+    lock-parity D4: a placement a `test-defect` voided at a completed task
+    is back in force, at its voided index, from a later per-task handoff of
+    that task whose `tests[task]` is byte-identical to it (same paths, same
+    blobs) and which declares it neither behaviour-free nor
+    characterization. A changed re-handoff leaves it void, and a defect in
+    flight never qualifies."""
     latest: dict[str, tuple[int, dict]] = {}
+    voided: dict[str, tuple[int, dict]] = {}
     for i, r in enumerate(rows):
         gate, task = r.get("gate"), r.get("task")
         if not task:
             continue
         if gate == TESTS_PLACED_EVENT:
             latest[task] = (i, dict((r.get("tests") or {}).get(task) or {}))
+            voided.pop(task, None)
         elif gate == HALT_EVENT and completion is not None and completion.completed(task, i):
             continue
         elif gate in (TEST_DEFECT_EVENT, HALT_EVENT):
-            latest.pop(task, None)
+            placed = latest.pop(task, None)
+            if (gate == TEST_DEFECT_EVENT and completion is not None
+                    and completion.completed(task, i)):
+                if placed is not None:
+                    voided[task] = placed
+            else:
+                voided.pop(task, None)
+        elif gate == TESTS_HANDOFF_EVENT and task in voided:
+            index, paths = voided[task]
+            if (dict((r.get("tests") or {}).get(task) or {}) == paths
+                    and task not in (r.get("no_behaviour") or {})
+                    and task not in (r.get("characterization") or {})):
+                latest[task] = (index, paths)
+                del voided[task]
     return latest
 
 
