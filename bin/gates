@@ -6970,6 +6970,34 @@ def _defence_flag_refusal(args) -> int | None:
     return None
 
 
+def _remove_kept_holding(root: Path, change: str, task: str, area: Path,
+                         files: dict[str, Path]) -> None:
+    """lock-parity D4: the re-handoff just recorded put `task`'s voided
+    placement back in force, so its holding files go, as `gates tests place`
+    would remove them; the placed paths already hold the content."""
+    removed = []
+    for _path, f in sorted(files.items()):
+        try:
+            f.unlink()
+        except OSError:
+            continue
+        removed.append(f.relative_to(root).as_posix())
+    held_dir = area / task
+    for d in sorted((p for p in held_dir.rglob("*") if p.is_dir()),
+                    key=lambda p: len(p.parts), reverse=True) + [held_dir]:
+        try:
+            d.rmdir()
+        except OSError:
+            pass
+    where = held_dir.relative_to(root).as_posix()
+    print(
+        f"gatedloop: task {task}'s placement stays in force — this re-handoff is "
+        "byte-identical to its placed tests, so nothing is re-placed and its first "
+        f"red run stays the record. Removed its holding files: {', '.join(removed) or where}. "
+        f"Stage the removal: `git add -A {where}`"
+    )
+
+
 def _tests_handoff(m: dict, root: Path, args) -> int:
     change = args.change
     only = getattr(args, "task", None)
@@ -7023,6 +7051,21 @@ def _tests_handoff(m: dict, root: Path, args) -> int:
         )
 
     rows = _read_ledger_rows(root, change)
+    kept_before: set[str] = set()
+    completion = None
+    if only is not None:
+        # lock-parity D4: whether this handoff keeps a reopened task's
+        # placement depends on the completion walk, so every per-task
+        # handoff, a dry run included, walks -- and refuses with D2's cause,
+        # writing and removing nothing, when the walk cannot run.
+        try:
+            completion = _lock_completion(root, change, rows, "HEAD")
+        except _CompletionUnavailable as unavailable:
+            return _tests_refuse(f"refusing the handoff of task {only} for '{change}' — "
+                                 f"{unavailable}.")
+        except _LedgerRewritten:
+            completion = None
+        kept_before = set(_active_placements(rows, completion))
     if only is None:
         # loop-hardening D10: a full handoff states the whole set, so one
         # missing a placed task would drop that task's tests and its
@@ -7111,6 +7154,9 @@ def _tests_handoff(m: dict, root: Path, args) -> int:
             (area / ADOPTED_FILE).unlink()
         except OSError:
             pass
+    if only is not None and only not in kept_before and only in _active_placements(
+            _read_ledger_rows(root, change), completion):
+        _remove_kept_holding(root, change, only, area, held_tests.get(only, {}))
     if defend is not None:
         _append_ledger_row(root, {
             "ts": _now_iso(), "gate": TEST_DEFENCE_EVENT, "exit": None, "duration_ms": 0,
