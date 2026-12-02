@@ -53,6 +53,39 @@ def _spawn_gates(root, *args) -> subprocess.Popen:
     )
 
 
+def _wait_until(predicate, what, timeout=60):
+    """Poll `predicate` until true; fail with a message naming `what` never happened."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"timed out after {timeout}s waiting for {what}")
+
+
+def _read(path: Path) -> str:
+    try:
+        return path.read_text()
+    except FileNotFoundError:
+        return ""
+
+
+def _spawn_gates_err_to_file(root, err_path, *args) -> subprocess.Popen:
+    with open(err_path, "w") as err:
+        return subprocess.Popen(
+            [sys.executable, str(GATES_SHIM), *args], cwd=root,
+            stdout=subprocess.DEVNULL, stderr=err, text=True,
+        )
+
+
+def _blocking_ci_manifest(order: Path, release: Path) -> str:
+    return (
+        'gatesVersion: 1\n'
+        f'gates:\n  ci: "echo start >> {order} && while [ ! -e {release} ]; do sleep 0.05; done && echo end >> {order}"\n'
+        'concurrency:\n  serialize:\n    - ci\n'
+    )
+
+
 def _commit_via_hook(session_cwd: Path, worktree: Path, message: str):
     env = dict(os.environ)
     env.pop("CLAUDE_PROJECT_DIR", None)
@@ -141,22 +174,36 @@ class TestScriptedLaneRehearsal(unittest.TestCase):
             # --- 4. A serialized gate blocks its twin, with a visible
             # waiting heartbeat.
             marker_file = primary / "order.txt"
-            serialized_manifest = (
-                'gatesVersion: 1\n'
-                f'gates:\n  ci: "echo start >> {marker_file} && sleep 1 && echo end >> {marker_file}"\n'
-                'concurrency:\n  serialize:\n    - ci\n'
-            )
-            (primary / ".gates.yaml").write_text(serialized_manifest)
-            p1 = _spawn_gates(primary, "run", "ci")
-            time.sleep(0.3)
-            p2 = _spawn_gates(primary, "run", "ci")
-            out1, err1 = p1.communicate(timeout=15)
-            out2, err2 = p2.communicate(timeout=15)
-            self.assertEqual(p1.returncode, 0, err1)
-            self.assertEqual(p2.returncode, 0, err2)
-            self.assertIn("waiting for gate 'ci'", err2)
-            lines = marker_file.read_text().splitlines()
-            self.assertEqual(lines, ["start", "end", "start", "end"])
+            release = primary / "release"
+            err2_path = primary / "p2.err"
+            (primary / ".gates.yaml").write_text(_blocking_ci_manifest(marker_file, release))
+            procs = []
+            try:
+                p1 = _spawn_gates(primary, "run", "ci")
+                procs.append(p1)
+                _wait_until(
+                    lambda: "start" in _read(marker_file).split(), "p1 to start its gate command",
+                )
+                p2 = _spawn_gates_err_to_file(primary, err2_path, "run", "ci")
+                procs.append(p2)
+                _wait_until(
+                    lambda: "waiting for gate 'ci'" in _read(err2_path),
+                    "p2 to print the waiting notice",
+                )
+                release.write_text("go\n")
+                out1, err1 = p1.communicate(timeout=60)
+                p2.wait(timeout=60)
+                err2 = _read(err2_path)
+                self.assertEqual(p1.returncode, 0, err1)
+                self.assertEqual(p2.returncode, 0, err2)
+                self.assertIn("waiting for gate 'ci'", err2)
+                lines = marker_file.read_text().splitlines()
+                self.assertEqual(lines, ["start", "end", "start", "end"])
+            finally:
+                for p in procs:
+                    if p.poll() is None:
+                        p.kill()
+                        p.wait()
 
 
 if __name__ == "__main__":

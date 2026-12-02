@@ -99,7 +99,8 @@ class LockRepo(MergeRepo):
         discard the task's partial work, committing only the ledger."""
         self.place(task)
         self.red(task)
-        self.must("tests", "defect", task, "--kind", "assertion", "--detail", "asserts the wrong thing")
+        self.must("tests", "defect", task, "--kind", "assertion", "--detail", "asserts the wrong thing",
+                  "--cite", ".gates.yaml:1")  # every fixture repo commits its manifest
         ledger = self.lane / ".gatedloop" / "runs" / f"{CHANGE}.jsonl"
         rows = ledger.read_bytes()
         git(self.lane, "checkout", "-q", "--", ".")  # the placed path and holding file come back
