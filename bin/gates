@@ -8599,6 +8599,64 @@ def _task_lines(tasks_md: Path) -> list[tuple[str, str, dict | None]]:
     return _task_lines_text(tasks_md.read_text())
 
 
+_BLOCK_CHECKBOX_RE = re.compile(r"^([-*+]|\d+[.)])\s+\[[ xX]\]")
+
+
+def _task_blocks_text(text: str) -> dict[str, list[str]]:
+    """`{task id: [block lines]}` in file order (plan-amendment-staleness D1):
+    a task's block is the non-blank lines after its task line indented deeper
+    than it, ending at the next task line, a `#` heading or a non-blank line
+    indented no deeper. Each line is stripped and a ticked checkbox after a
+    list marker normalised, so neither ticking nor re-indenting moves it.
+    Pure."""
+    out: dict[str, list[str]] = {}
+    current: str | None = None
+    indent = 0
+    for line in text.splitlines():
+        mt = _TASK_LINE_RE.match(line)
+        if mt:
+            current = mt.group(1)
+            indent = len(line) - len(line.lstrip())
+            out.setdefault(current, [])
+            continue
+        if current is None or not line.strip():
+            continue
+        if line.startswith("#") or len(line) - len(line.lstrip()) <= indent:
+            current = None
+            continue
+        out[current].append(_BLOCK_CHECKBOX_RE.sub(r"\1 [ ]", line.strip()))
+    return out
+
+
+def _change_supporting_files(root: Path, change: str) -> list[Path]:
+    """The change's supporting files (plan-amendment-staleness D1): what git's
+    index lists under `openspec/changes/<change>/` that is a regular file in
+    the working tree, except `proposal.md`, `design.md`, `tasks.md`,
+    `specs/**/*.md` and any path with a dot-named component; sorted by POSIX
+    path relative to the change directory."""
+    change_dir = root / "openspec" / "changes" / change
+    prefix = f"openspec/changes/{change}/"
+    r = _git(root, "ls-files", "-z", "--", prefix)
+    if r.returncode != 0:
+        return []
+    rels = set()
+    for entry in r.stdout.split("\0"):
+        if not entry.startswith(prefix):
+            continue
+        rel = entry[len(prefix):]
+        parts = rel.split("/")
+        if not rel or any(p.startswith(".") for p in parts):
+            continue
+        if rel in ("proposal.md", "design.md", "tasks.md"):
+            continue
+        if parts[0] == "specs" and len(parts) > 1 and rel.endswith(".md"):
+            continue
+        f = change_dir / rel
+        if f.is_file() and not f.is_symlink():
+            rels.add(rel)
+    return [change_dir / rel for rel in sorted(rels)]
+
+
 def _oracle_label(oracle: dict | None) -> str | None:
     """A declared oracle as one word or two: `<gate>`, `<gate>
     characterization` or `none`, then ` rewrites: <p1>, <p2>` when the tag
@@ -8899,17 +8957,17 @@ def _preflight_ensure_store(root: Path, change: str) -> Path:
 
 def _preflight_change_wide(m: dict, root: Path, change: str) -> str:
     """The digest of the brief's change-wide content: the design, every spec
-    delta, the project's test rules (ids and text), the built-in rule ids
+    delta, the change's supporting files, the project's test rules (ids and text), the built-in rule ids
     and the runner. A change here re-authors every task (D7)."""
     change_dir = root / "openspec" / "changes" / change
     h = hashlib.sha256()
     files = [change_dir / "design.md"]
     if (change_dir / "specs").is_dir():
         files += sorted((change_dir / "specs").rglob("*.md"))
+    files = [f for f in files if f.is_file()] + _change_supporting_files(root, change)
     for f in files:
-        if f.is_file():
-            h.update(f.relative_to(change_dir).as_posix().encode() + b"\n")
-            h.update(f.read_bytes() + b"\n")
+        h.update(f.relative_to(change_dir).as_posix().encode() + b"\n")
+        h.update(f.read_bytes() + b"\n")
     rules_doc = (m.get("conventions") or {}).get("rules-doc")
     sections: dict[str, str] = {}
     if rules_doc and (root / rules_doc).is_file():
@@ -8925,14 +8983,21 @@ def _preflight_change_wide(m: dict, root: Path, change: str) -> str:
 
 def _preflight_task_digests(m: dict, root: Path, change: str) -> dict[str, str]:
     """`{task: digest}` of the brief content each task is authored from: its
-    task line with its tag, its declared rewrites' copies at `HEAD`, and the
-    change-wide sections (D7)."""
+    task line with its tag, its block (plan-amendment-staleness D1), its
+    declared rewrites' copies at `HEAD`, and the change-wide sections (D7)."""
     wide = _preflight_change_wide(m, root, change)
     tasks_md = root / "openspec" / "changes" / change / "tasks.md"
+    tasks_text = tasks_md.read_text() if tasks_md.is_file() else ""
+    blocks = _task_blocks_text(tasks_text)
     out: dict[str, str] = {}
-    for tid, text, oracle in _task_lines(tasks_md):
+    for tid, text, oracle in _task_lines_text(tasks_text):
         h = hashlib.sha256()
         h.update(f"{wide}\n{tid} {text} [oracle: {_oracle_label(oracle)}]\n".encode())
+        block = blocks.get(tid)
+        if block:
+            h.update(f"block {tid}\n".encode())
+            for b in block:
+                h.update(f"{b}\n".encode())
         for path in _oracle_rewrites(oracle):
             content = _blob_at(root, "HEAD", path)
             h.update(f"rewrites {path}\n".encode())
@@ -9258,15 +9323,28 @@ def _preflight_branch(change: str) -> str:
 
 def _plan_tasks_sha(root: Path, change: str) -> str | None:
     """`tasks_sha` (D5): the task lines, tags included, without their
-    checkbox state, so ticking a box never moves it."""
+    checkbox state, so ticking a box never moves it; then each task's block
+    and the change's supporting files (plan-amendment-staleness D1), each
+    skipped when empty so a plan without them hashes as before."""
     tasks_md = root / "openspec" / "changes" / change / "tasks.md"
     if not tasks_md.is_file():
         return None
     h = hashlib.sha256()
-    for line in tasks_md.read_text().splitlines():
+    text = tasks_md.read_text()
+    blocks = _task_blocks_text(text)
+    for line in text.splitlines():
         mt = _TASK_LINE_RE.match(line)
         if mt:
             h.update(f"{mt.group(1)} {mt.group(2).rstrip()}\n".encode())
+            block = blocks.get(mt.group(1))
+            if block:
+                h.update(f"block {mt.group(1)}\n".encode())
+                for b in block:
+                    h.update(f"{b}\n".encode())
+    change_dir = tasks_md.parent
+    for f in _change_supporting_files(root, change):
+        h.update(f"file {f.relative_to(change_dir).as_posix()}\n".encode())
+        h.update(f.read_bytes() + b"\n")
     return h.hexdigest()
 
 
