@@ -193,6 +193,7 @@ class StillPinnedTest(unittest.TestCase):
         change = VoidedScript(Path(self._tmp.name))
         git(change.lane, "remote", "set-head", "origin", "-d")
         git(change.repo.primary, "branch", "-m", "main", "trunk")
+        git(change.lane, "update-ref", "-d", "refs/remotes/origin/main")
         change.edit_script()
 
         self.assert_pinned(change.check(), "could not be read")

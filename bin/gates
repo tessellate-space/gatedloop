@@ -3371,10 +3371,19 @@ def _changed_files(args) -> list[str]:
 
 def _resolve_merge_target(root: Path) -> tuple[str | None, str | None]:
     """Resolve the merge target generically (design D2), without hard-coding
-    a branch name: the remote's default branch via `origin/HEAD`, else a
-    local `main`, else a local `master`. Returns `(target, None)` on success
-    — `target` is a ref git accepts directly (e.g. `origin/main` or `main`)
-    — or `(None, reason)` when nothing resolves.
+    a branch name. Five steps, in order:
+
+    1. the remote's default branch via `origin/HEAD`;
+    2. a local `main`;
+    3. a local `master`;
+    4. the remote-tracking `origin/main`;
+    5. the remote-tracking `origin/master`.
+
+    Steps 4 and 5 (lock-parity D1) run only when nothing earlier resolves --
+    a CI checkout detached at a pull request's head, with no `origin/HEAD`
+    and no local branch. Returns `(target, None)` on success — `target` is
+    a ref git accepts directly (e.g. `origin/main` or `main`) — or
+    `(None, reason)` when nothing resolves.
     """
     def _exists(ref: str) -> bool:
         try:
@@ -3402,7 +3411,12 @@ def _resolve_merge_target(root: Path) -> tuple[str | None, str | None]:
         if _exists(f"refs/heads/{candidate}"):
             return candidate, None
 
-    return None, "no origin/HEAD, local 'main', or local 'master' found"
+    for candidate in ("main", "master"):
+        if _exists(f"refs/remotes/origin/{candidate}"):
+            return f"origin/{candidate}", None
+
+    return None, ("no origin/HEAD, local 'main' or 'master', or remote-tracking "
+                  "'origin/main' or 'origin/master' found")
 
 
 def _merge_base_diff(root: Path, target: str) -> list[str] | None:
