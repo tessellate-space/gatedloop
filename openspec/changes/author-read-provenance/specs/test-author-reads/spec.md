@@ -62,30 +62,54 @@ A row's change SHALL come from the author's own `gates tests brief <change>` cal
 
 ### Requirement: The record names its dispatch
 
-A row SHALL carry the agent id, `preflight` (whether its brief call had `--preflight`), the task named by `--task` on its handoff when there is one, and the classified reads.
+A row SHALL carry the agent id, `preflight` (whether its brief call had `--preflight`), the task named by `--task` on its handoff when there is one, and the classified reads. A row closed when the subagent stops SHALL also carry the stop payload's transcript path; a row closed by a handoff SHALL carry none.
 
 #### Scenario: Re-dispatch for one task
 - **WHEN** an author calls `gates tests brief <change>` and later `gates tests handoff <change> --task 2.1`
 - **THEN** the row's task is `2.1` and `preflight` is false
 
-### Requirement: Reads inside the brief are `brief` or `interface`
+#### Scenario: Transcript on a stop close
+- **WHEN** an author reads a file after its handoff and then stops, and the stop payload names `agent_transcript_path`
+- **THEN** the stop-close row's `transcript` is that path, and the handoff-close row's `transcript` is null
 
-A recorded path SHALL be `brief` when it is one of the change's own artifacts under `openspec/changes/<change>/`, the project's rules-doc, the built-in rules file, a shared fixture or helper the brief lists, a path declared under `rewrites:`, or the change's holding area or preflight store. A non-test path the brief names for a task (from its task line, or else from `design.md`) SHALL be `interface`, and a `Read` of it SHALL record its line range from `offset`/`limit`.
+### Requirement: Reads inside the brief are `brief`
+
+A recorded path SHALL be `brief` when it is one of the change's own artifacts under `openspec/changes/<change>/`, the project's rules-doc, the built-in rules file wherever the plugin is installed, a shared fixture or helper the brief lists, a path declared under `rewrites:`, a test path in the change's handed-off tests, or a path in the change's holding area or preflight store.
 
 #### Scenario: Reading the design
 - **WHEN** the author reads `openspec/changes/<change>/design.md`
 - **THEN** that read is `brief`
 
+#### Scenario: Reading the built-in rules from an installed plugin
+- **WHEN** the author reads the built-in rules file by its absolute path in a plugin installed outside the repository
+- **THEN** that read is `brief`, not `other`
+
+#### Scenario: Reading a placed test to defend it
+- **WHEN** the author reads a test path that the change's tests handoff placed and no task declares under `rewrites:`
+- **THEN** that read is `brief`, not `test`
+
+### Requirement: Named source paths are `interface`
+
+A non-test path the brief names for a task (from its task line, or else from `design.md`) SHALL be `interface`, and a `Read` of it SHALL record its line range from `offset`/`limit`.
+
 #### Scenario: Reading a named source file
 - **WHEN** the author calls `Read` with `offset: 10, limit: 31` on a source path a task line names
 - **THEN** that read is `interface`, with the range 10-40 recorded
 
+### Requirement: Classes are tested in order
+
+A read SHALL take the first class that matches, in this order: `list` (by tool), `brief`, `interface`, `test`, `other`.
+
+#### Scenario: A held test file
+- **WHEN** the author reads a held `.authored` file in the change's holding area under a `tests/` directory
+- **THEN** that read is `brief`, not `test`
+
 ### Requirement: Reads outside the brief and listings are classified apart
 
-An existing test path not declared under `rewrites:` SHALL be `test`. A `Glob` call, or a `Grep` whose output mode is not `content`, SHALL be `list`, since it reveals names, not contents. Any other path SHALL be `other`, including one outside the repository and a non-`gates` `Bash` command whose arguments name no path. `test` and `other` SHALL be the reads outside the brief.
+An existing test path that no earlier class matches (not declared under `rewrites:`, not in the change's handed-off tests, not in its holding area or preflight store) SHALL be `test`. A `Glob` call, or a `Grep` whose output mode is not `content`, SHALL be `list`, since it reveals names, not contents. Any other path SHALL be `other`, including one outside the repository and a non-`gates` `Bash` command whose arguments name no path. `test` and `other` SHALL be the reads outside the brief.
 
 #### Scenario: Reading an undeclared test
-- **WHEN** the author reads an existing test file that no task declares under `rewrites:`
+- **WHEN** the author reads an existing test file that no task declares under `rewrites:` and the change's handoff did not place
 - **THEN** that read is `test`, outside the brief
 
 #### Scenario: Searching the whole repository
@@ -94,7 +118,7 @@ An existing test path not declared under `rewrites:` SHALL be `test`. A `Glob` c
 
 ### Requirement: Each tool's call names the paths it read
 
-A `Read` SHALL name its file path. A relative path SHALL be resolved against the call's working directory. A `Grep` in `content` mode SHALL name its search path, the repository root when none is given. A `Bash` command SHALL name each argument that is an existing path, or its program when none is. A `gates` invocation SHALL not be recorded as a read.
+A `Read` SHALL name its file path. A relative path SHALL be resolved against the call's working directory. A `Grep` in `content` mode SHALL name its search path, the repository root when none is given. A `Bash` command SHALL name each argument that is an existing path, or its program when none is. A `gates` invocation SHALL not be recorded as a read. A `Bash` command that cannot be split SHALL be one `other` read carrying its first word, and SHALL neither name a change nor close the log.
 
 #### Scenario: A gates call
 - **WHEN** the author runs `./bin/gates tests show <change>`
@@ -103,6 +127,10 @@ A `Read` SHALL name its file path. A relative path SHALL be resolved against the
 #### Scenario: A shell read
 - **WHEN** the author runs `cat src/x.py` through `Bash`
 - **THEN** a `Bash` read of `src/x.py` is recorded, classified like any other path
+
+#### Scenario: A command that cannot be split
+- **WHEN** the author runs `cat "unterminated` through `Bash`
+- **THEN** one `other` read carrying `cat` is recorded, and the call neither names a change nor closes the log
 
 ### Requirement: Reads are shown with the change's tests
 
@@ -147,3 +175,11 @@ Under `loop.author-reads: record`, a tests handoff with no `author-reads` row SH
 #### Scenario: Preflight reads are not counted at merge
 - **WHEN** a change's only reads outside the brief are in preflight `author-reads` rows
 - **THEN** merge step 1 prints no author-reads advisory line
+
+### Requirement: Upgrading offers the key
+
+`/gatedloop:upgrade` SHALL offer `loop.author-reads` as an adoption item introduced in 0.14.0, detected by whether the manifest sets the key.
+
+#### Scenario: An undecided install
+- **WHEN** with the plugin at 0.14.0, a project whose manifest does not set `loop.author-reads` has recorded no decision for it
+- **THEN** `gates adoption status` lists `author-reads` as undecided
