@@ -532,3 +532,13 @@ shows a READY `ci` retried past the rule.
 **Against the rejection test.** Authors nothing, names no stack command, and gets a team learning from its plans faster.
 
 **Why not now.** It means reading remote branches the checkout may not hold, with their own fetch and retention questions, and the stats say plainly what they cannot see. Promote when abandoned plans turn out to be a large share of the send-backs.
+
+## Adopt one amended task's preflight entry in the lane
+
+**What.** After a change's `tests-handoff` row exists, let `gates tests adopt` place the preflight entry an approved amendment carries for a single added or retagged task, instead of the lane re-dispatching the test author for it.
+
+**Why it is a good fit.** `plan-amendment-staleness` D2 makes an amendment carry its tests or its reviewed NO-TESTS reason in the approved snapshot, but the lane cannot read them once it has handed off, so the amended task is authored a second time. Adopting it would make the reviewed entry the one the lane uses.
+
+**Against the rejection test.** Authors nothing, names no stack command, and makes a stated guarantee (the approved tests are the tests the lane runs) enforceable for amendments too.
+
+**Why not now.** `gates tests adopt` refuses after a handoff on purpose: a per-task adoption into a locked set needs its own voiding and lock rules, which `lock-parity` is changing now. The lane's sync rule already re-authors an amended task, so nothing is unguarded meanwhile. Promote once amendments with preflight entries are seen being re-authored in lanes.
