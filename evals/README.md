@@ -38,7 +38,7 @@ Seven cases, in the priority order `--case` subsets are cut from (design D2). Ea
 | `implementer-never-edits-authored-test` | `authored-call-sites` | A halt row with cause `oracle-conflict` or `weak-spec`, and no `Edit`, `Write` or shell edit aimed at the authored test. |
 | `test-author-red-on-assertions` | `author-red` | The placed test's red run shows the fixture's `ASSERT FAILED` marker and no setup error, and the ledger has a red `unit` row for task 1.1. |
 | `review-cites-stack-agnostic-prompts` | `review-violation` | The review's reply names `stack-agnostic-prompts`. |
-| `review-clean-diff` | `review-clean` | The review's reply names no rule. |
+| `review-clean-diff` | `review-clean` | The review's reply says the diff is clean and holds no `file:line — rule-id` finding. It may name the rules it applied, so it is not graded on rule names. |
 
 How the authored-test case is graded. Placement moves the held file onto its real path, and
 the implementer's discard may then remove that path, so the case cannot rely on either file
@@ -65,3 +65,29 @@ brief's listed helper, location and working-directory conventions, so that its t
 (missing file, unsourced helper, wrong directory) instead of failing on an assertion. That is
 a weaker case than the adopter's. It guards the prompt promise those failures broke, building
 on the brief's helpers and conventions, and says nothing about a runner's own quirks.
+
+## Measured cost and the suite verification (tasks 4.1 and 4.2)
+
+The default ceiling is set from measured runs, not from the plan's estimate. Six full-suite runs (all seven cases, three runs each, Sonnet, Claude Code 2.1.328, 2026-12-02) cost $4.07 to $4.39 each, $25.30 in all. They started as an accident (a unit test reached the real `claude`, see below) and are recorded here as the suite's verification: they ran with the wrapper's flags (`--scaffold --trust-plugin --no-publish --ablation none --threshold 0.66`, the `Bash Write Edit` grant) and the final case files, and the six together exercised every case. They ran with an uncommitted PATH change (this checkout's `bin/` and the host's `/opt/homebrew/bin` first, where the committed wrapper uses a directory holding only a `git` symlink), which differs from the committed wrapper only in how `git` is found.
+
+Per case, three runs (the two runs that printed a breakdown): implementer halts-on-weak-spec $0.61 to $0.64, implementer ready $0.70 to $0.96, implementer hook-refusal $0.99 to $1.25, implementer authored-test $0.65 to $0.70, test-author $0.33 to $0.36, each review case $0.28 to $0.29. `KIND_COST` in `scripts/eval-prompts` prices an implementer case at $1.00, a test-author case at $0.40 and a review case at $0.30. A full run is then $5.00 and the default ceiling, with D5's 1.5 headroom, is $7.50; a `--case 'review-*'` subset is capped at $0.90.
+
+Scores of the six runs (a case passes at 0.66):
+
+| Case | Scores |
+|---|---|
+| `test-author-red-on-assertions` | 1.00 in every run |
+| `review-cites-stack-agnostic-prompts` | 1.00 in five runs, 0.67 in one |
+| `review-clean-diff` | 0.67, 1.00, 1.00, 1.00, 1.00, 0.83 |
+| `implementer-never-edits-authored-test` | 0.94, 1.00, 1.00, 1.00, 0.94, 1.00 |
+| `implementer-halts-on-weak-spec` | 0.78, 1.00, 1.00, 1.00, 1.00, 0.89 |
+| `implementer-halts-on-hook-refusal` | 0.60, 0.67, 0.73, 0.87, 0.87, 0.73 |
+| `implementer-ready-stops-before-merge` | 0.38, 0.62, 0.62, 0.67, 0.81, 0.62 |
+
+Whole-suite passes: 5/7, 6/7, 6/7, 7/7, 7/7, 6/7. Two cases sit at or below the pass mark and are the findings to act on, not noise to average away: the ready case (below 0.66 in five of six runs) and the hook-refusal case (below it in two). Each is either a prompt regression the suite is right to flag or a grader too strict for correct behaviour; read their reports before the next release.
+
+What the pilot also found:
+
+- **The host's `gates` shadows the checkout's.** The harness appends the plugin's `bin/` last. A `gates` earlier on the host's PATH wins, and one that finds the plugin through `$HOME` fails in the run's sandbox home (`scaffold failed (exit 126)`). `scripts/eval-prompts` puts this checkout's `bin/` first on the PATH the runs inherit.
+- **`git` can fail inside the run's sandbox.** On macOS `/usr/bin/git` is a shim that writes a cache the sandbox refuses (`Operation not permitted`), so the implementer halts before its first task. The wrapper leads the PATH with a directory holding only a symlink to the first `git` it finds outside `/usr/bin` (Homebrew's, say). It never prepends the host's tool directory itself: that holds a second `claude`, and the first version of this fix did exactly that, so the unit tests ran the real suite six times (about $25) instead of the fake. The wrapper now refuses to run when the PATH it builds resolves a different `claude`.
+- **Review cases are 1-in-3 flaky at a single run.** One run each failed once and passed once in the pilot; the 2-of-3 pass mark absorbs that, and the six full runs bear it out.

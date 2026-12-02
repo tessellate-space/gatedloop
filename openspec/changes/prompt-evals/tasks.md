@@ -19,5 +19,5 @@
 
 ## 4. Docs and close
 
-- [ ] 4.1 Add a "Prompt evals" step to RELEASING.md. Rewrite CLAUDE.md's "Prompts stay untested" line and the `.gates.yaml` header to say what the suite covers and that `ci` still doesn't. Record the measured cost of a full run in `evals/README.md` [oracle: none]
+- [x] 4.1 Add a "Prompt evals" step to RELEASING.md. Rewrite CLAUDE.md's "Prompts stay untested" line and the `.gates.yaml` header to say what the suite covers and that `ci` still doesn't. Record the measured cost of a full run in `evals/README.md` [oracle: none]
 - [ ] 4.2 Run `python3 scripts/eval-prompts` once on the branch and paste its summary line into the PR. `gates run ci` green; `openspec validate prompt-evals --strict` passes [oracle: none]

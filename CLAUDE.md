@@ -13,9 +13,18 @@ The one exception is `tests/` — a stdlib-only `unittest` suite covering the sh
 (`bin/gates`) and the hook scripts, which it drives with real git repositories and
 worktrees. It began with `_mini_yaml`, a *conditional* code path (it runs only where
 PyYAML is absent), so a defect there is invisible to anyone whose machine has PyYAML
-and corrupts silently for everyone whose machine does not. Prompts stay untested;
-branching Python does not. Tests set `CLAUDECODE` explicitly rather than inheriting
+and corrupts silently for everyone whose machine does not. Branching Python is
+unit-tested; prompts are not. Tests set `CLAUDECODE` explicitly rather than inheriting
 it, so they behave the same locally and in CI.
+
+Prompts are checked a different way, and not by `ci`: `evals/` holds seven model-graded
+cases for the implementer, the test author and the convention review (halt rather than
+guess, stop before the merge, never edit an authored test, cite the rule), run on demand
+and at release by `python3 scripts/eval-prompts` (about $4 a full run; needs a model
+credential). It grades outcomes in files, so a reworded prompt that keeps the behaviour
+passes, and a case passes on 2 of 3 runs. It catches a regression in those promises and
+says nothing about the rest of the prompts: convention review is still the gate for
+their wording, and a green `ci` still says nothing about whether a prompt is right.
 
 ## Commands
 
@@ -24,6 +33,7 @@ Everything is exercised by running the shim or the OpenSpec CLI directly.
 ```bash
 python3 -m unittest discover -s tests   # the whole suite, serially (~14 min)
 python3 scripts/test-parallel          # the same suite, one process per module (~3 min); what `ci` runs
+python3 scripts/eval-prompts           # the model-graded prompt evals under evals/ (~$4; never run by ci)
 python3 scripts/test-parallel --affected   # only modules the branch's changes reach; a surface's scoped `ci`
 ./bin/gates validate               # validate a .gates.yaml (exits 1 with all errors listed)
 ./bin/gates run ci                 # run a declared gate, exit with its code

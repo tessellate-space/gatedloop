@@ -5,7 +5,10 @@
 # harden-manifest-parser added tests/ for the shim, so `ci` finally means
 # something here.
 #
-# Note what is NOT claimed: no gate checks a prompt. `ci` covers the branching
+# Note what is NOT claimed: no gate checks a prompt. The prompt evals under
+# `evals/` (`python3 scripts/eval-prompts`, run on demand and at release, never by
+# `ci`) grade the agents' halt, stop-before-merge and rule-citing promises with a
+# model, and are not a gate here either. `ci` covers the branching
 # Python, version consistency (`scripts/release check`: the three manifest
 # version fields agree and are not behind the latest v* tag), and the plugin
 # manifest, and nothing else. A green `ci` here means "the shim still parses,

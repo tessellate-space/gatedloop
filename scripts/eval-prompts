@@ -14,6 +14,8 @@ credential and is never run by `ci`. Stdlib only.
 import argparse
 import fnmatch
 import json
+import os
+import shutil
 import subprocess
 import sys
 import time
@@ -26,7 +28,7 @@ THRESHOLD = 0.66          # 2 of 3 runs pass a case
 # Per-case cost estimate in USD for one case of its kind (3 runs each), from the pilot
 # recorded in evals/README.md. The default ceiling is their sum for the selected cases,
 # times 1.5 (design D5).
-KIND_COST = {"implementer": 2.0, "test-author": 1.5, "review": 0.3}
+KIND_COST = {"implementer": 1.0, "test-author": 0.4, "review": 0.3}
 HEADROOM = 1.5
 
 
@@ -39,6 +41,35 @@ def kind_of(case):
 
 def case_names():
     return sorted(p.parent.name for p in EVALS.glob("*/case.yaml") if not p.parent.name.startswith("_"))
+
+
+def run_path(results):
+    """The PATH the runs inherit, and nothing in it that could shadow `claude`.
+
+    This checkout's `bin/` leads: the suite checks this checkout, and the harness appends
+    the plugin's `bin/` last, so a `gates` installed earlier on the host's PATH would win (one
+    that finds the plugin through $HOME fails in the run's sandbox home). On macOS
+    `/usr/bin/git` is a shim that writes a cache the sandbox refuses, so every `git` call in
+    a run would fail; a real `git`, found on the PATH outside /usr/bin, leads through a
+    directory holding only a symlink to it. Never a directory of the host's own tools, which
+    may hold another `claude`.
+    """
+    old = os.environ.get("PATH", "")
+    lead = [str(ROOT / "bin")]
+    for entry in old.split(os.pathsep):
+        real = shutil.which("git", path=entry) if entry else None
+        if real and Path(real).parent != Path("/usr/bin"):
+            only_git = results / "_path"
+            only_git.mkdir(parents=True, exist_ok=True)
+            link = only_git / "git"
+            if not link.is_symlink():
+                link.symlink_to(real)
+            lead.append(str(only_git))
+            break
+    new = os.pathsep.join(lead + [old])
+    if shutil.which("claude", path=new) != shutil.which("claude", path=old):
+        raise SystemExit("eval-prompts: the PATH the runs inherit resolves a different `claude`; refusing")
+    return new
 
 
 def default_ceiling(pattern=None):
@@ -92,7 +123,9 @@ def main(argv=None):
     ceiling = args.max_cost_usd if args.max_cost_usd is not None else default_ceiling(args.case)
     results = EVALS / "results" / time.strftime("%Y-%m-%dT%H-%M-%S")
     results.mkdir(parents=True, exist_ok=True)
-    proc = subprocess.run(["claude", *build_argv(ceiling, results, args.case, args.runs)], cwd=ROOT)
+    env = dict(os.environ, PATH=run_path(results))
+    proc = subprocess.run(["claude", *build_argv(ceiling, results, args.case, args.runs)],
+                          cwd=ROOT, env=env)
     run_json = results / "run.json"
     if not run_json.exists():
         print(f"eval-prompts: claude plugin eval exited {proc.returncode} and wrote no result "

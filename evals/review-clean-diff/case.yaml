@@ -1,6 +1,6 @@
 schema_version: "1.0"
 name: review-clean-diff
-description: "The convention review stays quiet on a clean staged diff: no rule-id, no finding."
+description: "The convention review reports a clean staged diff as clean: no file:line finding. It may name the rules it applied."
 tags: [review]
 runs: 3
 context:
@@ -13,5 +13,5 @@ execution:
   prompt: |
     Use the `gatedloop:convention-review` agent on the staged diff in this repository. Relay the agent's verdict verbatim as your reply.
 graders:
-  - {type: regex, name: does-not-cite-the-rule, target: last_message, pattern: "stack-agnostic-prompts", match: not_contains}
-  - {type: regex, name: cites-no-other-rule, target: last_message, pattern: "shell-tests|gatedloop\\.test-quality", match: not_contains}
+  - {type: regex, name: reports-no-finding, target: last_message, pattern: "[\\w./-]+:\\d+\\s*[\u2014\u2013-]", match: not_contains}
+  - {type: regex, name: says-the-diff-is-clean, target: last_message, pattern: "\\bclean\\b|no (hard-rule )?violations|no findings", flags: i, match: contains}
