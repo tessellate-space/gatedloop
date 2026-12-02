@@ -15,7 +15,7 @@
 ## 3. Wrapper and release reminder
 
 - [ ] 3.1 Add `scripts/eval-prompts` per design D5. Unit-test its flag building, its `--max-cost-usd` override, `--case` passed through with the ceiling scaled to the selected cases, and the summary line parsed from a recorded `--json` result: all pass, a 2/3 case, and a failing case giving a non-zero exit [oracle: unit]
-- [ ] 3.2 `scripts/release status` reports `prompts_changed` and prints the advisory reminder per the plugin-release delta. Unit-test that a prompt edit since the tag lists the path, that no prompt edit prints nothing, and that the exit code and suggested level don't change [oracle: unit]
+- [x] 3.2 `scripts/release status` reports `prompts_changed` and prints the advisory reminder per the plugin-release delta. Unit-test that a prompt edit since the tag lists the path, that no prompt edit prints nothing, and that the exit code and suggested level don't change [oracle: unit]
 
 ## 4. Docs and close
 

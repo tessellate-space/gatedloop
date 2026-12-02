@@ -172,6 +172,16 @@ def shipped_commits(root, tag):
     return commits
 
 
+PROMPT_DIRS = ("commands/", "skills/", "agents/")
+EVAL_COMMAND = "python3 scripts/eval-prompts"
+
+
+def prompts_changed(root, tag):
+    """Shipped prompt paths (commands/, skills/, agents/) touched in tag..HEAD, sorted."""
+    out = git(root, "diff", "--name-only", f"{tag}..HEAD", "--", *PROMPT_DIRS).stdout
+    return sorted({line for line in out.splitlines() if line.startswith(PROMPT_DIRS)})
+
+
 def archived_changes(root, tag):
     """Archive directories added in tag..HEAD: [{name, dir, minor}], in path order."""
     out = git(root, "diff", "--name-status", "--no-renames", f"{tag}..HEAD",
@@ -284,7 +294,8 @@ def status_report(root):
     breaking, contract_note = contract_breaking(root, tag[0])
     return {"tag": tag[0], "version": ".".join(map(str, tag[1])), "due": bool(commits),
             "shipped_commits": commits, "archived_changes": changes, "suggested": suggested,
-            "breaking": breaking, "contract_note": contract_note}
+            "breaking": breaking, "contract_note": contract_note,
+            "prompts_changed": prompts_changed(root, tag[0])}
 
 
 # ------------------------------------------------------------------------- cut
@@ -844,6 +855,12 @@ def cmd_status(root, args):
             print(f"  {entry}")
     if doc["contract_note"]:
         print(f"\n({doc['contract_note']})")
+    if doc["prompts_changed"]:
+        print(f"\nShipped prompts changed since {doc['tag']} "
+              f"({len(doc['prompts_changed'])}); advisory, never blocks a release:")
+        for path in doc["prompts_changed"]:
+            print(f"  {path}")
+        print(f"Run the prompt evals: {EVAL_COMMAND}")
     print(f"\nSuggested level: {doc['suggested']}")
     print(f"Next: /release-docs (review + merge its PR), then scripts/release docs, "
           f"then scripts/release cut {doc['suggested']}")

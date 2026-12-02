@@ -220,6 +220,18 @@
           "enum": ["task", "ready"],
           "default": "task"
         },
+        "review": {
+          "description": "Whether `gates merge` refuses a change whose convention reviews ran inline (review-provenance D4). recorded (default): every review row says `via: subagent` or `via: inline`, and the merge reports how many ran inline without refusing. isolated: the merge refuses until each task's latest clean review, and the authored set's, ran as the `convention-review` subagent; needs a host with nested subagents.",
+          "type": "string",
+          "enum": ["recorded", "isolated"],
+          "default": "recorded"
+        },
+        "plan-returns": {
+          "description": "Whether the propose path's prompts record why a plan went back (plan-send-backs design D8). skip (default): nothing is recorded. record: each send-back by a human or a non-checker session is recorded with `gates plan returned` before the plan is amended, and the sender's exact words land in the ledger, which is committed with the plan. The values are record/skip, never on/off, which PyYAML and the fallback parser read differently.",
+          "type": "string",
+          "enum": ["record", "skip"],
+          "default": "skip"
+        },
         "ci-scope": {
           "description": "How `ci` scopes a staged diff that hits two or more non-catch-all surfaces (ci-at design D8). single (default): the global `ci` runs. union: when every changed path is matched and every hot surface declares a `ci` override, each override runs once (preconditions first, identical commands once, one lock, first non-zero exit wins) and the marker records scope `a+b`; a hot surface without an override, or an unmatched path, still runs the global `ci` alone. A union marker allows a commit, never READY, the merge's full-scope check or vouching.",
           "type": "string",

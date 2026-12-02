@@ -3221,6 +3221,96 @@
     ],
     "required": true,
     "type": null
+   },
+   {
+    "action": "_StoreAction",
+    "choices": null,
+    "const": null,
+    "default": null,
+    "dest": "by",
+    "help": "record the send-back that caused this resume: human, reviewer",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--by"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "action": "_StoreAction",
+    "choices": null,
+    "const": null,
+    "default": null,
+    "dest": "cls",
+    "help": "the send-back's class, one of: scope, approach, spec-gap, decision, collision, drift, safety, nit, other",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--class"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "action": "_StoreAction",
+    "choices": null,
+    "const": null,
+    "default": null,
+    "dest": "words",
+    "help": "the sender's exact words",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--words"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "action": "_StoreAction",
+    "choices": null,
+    "const": null,
+    "default": null,
+    "dest": "words_file",
+    "help": "a UTF-8 file holding the sender's words, kept exactly",
+    "metavar": "PATH",
+    "nargs": null,
+    "option_strings": [
+     "--words-file"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "action": "_StoreAction",
+    "choices": null,
+    "const": null,
+    "default": null,
+    "dest": "ref",
+    "help": "where it was said",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--ref"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "action": "_StoreAction",
+    "choices": null,
+    "const": null,
+    "default": null,
+    "dest": "detail",
+    "help": "what `other` means",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--detail"
+    ],
+    "required": false,
+    "type": null
    }
   ],
   "description": null,
@@ -3228,6 +3318,134 @@
   "formatter_class": "HelpFormatter",
   "help_in_parent": "start a new plan loop with a fresh round budget, after a human's answer (a `plan-round` resume row)",
   "prog": "gates plan resume"
+ },
+ "plan returned": {
+  "args": [
+   {
+    "action": "_HelpAction",
+    "choices": null,
+    "const": null,
+    "default": "==SUPPRESS==",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "action": "_StoreAction",
+    "choices": null,
+    "const": null,
+    "default": null,
+    "dest": "change",
+    "help": null,
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [],
+    "required": null,
+    "type": null
+   },
+   {
+    "action": "_StoreAction",
+    "choices": null,
+    "const": null,
+    "default": null,
+    "dest": "by",
+    "help": "the sender: human, reviewer",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--by"
+    ],
+    "required": true,
+    "type": null
+   },
+   {
+    "action": "_StoreAction",
+    "choices": null,
+    "const": null,
+    "default": null,
+    "dest": "cls",
+    "help": "one of: scope, approach, spec-gap, decision, collision, drift, safety, nit, other (`other` requires --detail)",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--class"
+    ],
+    "required": true,
+    "type": null
+   },
+   {
+    "action": "_StoreAction",
+    "choices": null,
+    "const": null,
+    "default": null,
+    "dest": "words",
+    "help": "what the sender said, exactly",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--words"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "action": "_StoreAction",
+    "choices": null,
+    "const": null,
+    "default": null,
+    "dest": "words_file",
+    "help": "a UTF-8 file holding what the sender said, kept exactly",
+    "metavar": "PATH",
+    "nargs": null,
+    "option_strings": [
+     "--words-file"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "action": "_StoreAction",
+    "choices": null,
+    "const": null,
+    "default": null,
+    "dest": "ref",
+    "help": "where it was said: a PR or comment URL, or nothing",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--ref"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "action": "_StoreAction",
+    "choices": null,
+    "const": null,
+    "default": null,
+    "dest": "detail",
+    "help": "what `other` means (required for it)",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--detail"
+    ],
+    "required": false,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "formatter_class": "HelpFormatter",
+  "help_in_parent": "record a send-back: who sent the plan back, its class and their exact words (a `plan-returned` row; decides nothing)",
+  "prog": "gates plan returned"
  },
  "plan round": {
   "args": [
@@ -3518,6 +3736,31 @@
   "formatter_class": "HelpFormatter",
   "help_in_parent": "record a convention review's invocation and verdict",
   "prog": "gates review"
+ },
+ "review provenance": {
+  "args": [
+   {
+    "action": "_HelpAction",
+    "choices": null,
+    "const": null,
+    "default": "==SUPPRESS==",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "formatter_class": "HelpFormatter",
+  "help_in_parent": "called only by the bundled SubagentStop hook: record a review subagent's stop from the hook JSON on stdin",
+  "prog": "gates review provenance"
  },
  "review record": {
   "args": [
@@ -4090,6 +4333,21 @@
     "choices": null,
     "const": true,
     "default": false,
+    "dest": "plans",
+    "help": "report why plans come back: send-backs by sender and class, the checkers' returns, resumes, and a monthly trend under --all",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "--plans"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "action": "_StoreTrueAction",
+    "choices": null,
+    "const": true,
+    "default": false,
     "dest": "cost",
     "help": "price the recorded tokens with `economics.prices` (per million tokens, one currency); unpriced models are named, and without prices tokens are printed alone",
     "metavar": null,
@@ -4469,6 +4727,44 @@
   "help_in_parent": "the authored-test lock: handoff, place, check, defect, show, brief",
   "prog": "gates tests"
  },
+ "tests adopt": {
+  "args": [
+   {
+    "action": "_HelpAction",
+    "choices": null,
+    "const": null,
+    "default": "==SUPPRESS==",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "action": "_StoreAction",
+    "choices": null,
+    "const": null,
+    "default": null,
+    "dest": "change",
+    "help": null,
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [],
+    "required": null,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "formatter_class": "HelpFormatter",
+  "help_in_parent": "copy the approved preflight snapshot's tests into the holding area for every task whose inputs have not moved; prints adopted:, stale: and present: lines",
+  "prog": "gates tests adopt"
+ },
  "tests brief": {
   "args": [
    {
@@ -4658,6 +4954,21 @@
     "type": null
    },
    {
+    "action": "_AppendAction",
+    "choices": null,
+    "const": null,
+    "default": [],
+    "dest": "cite",
+    "help": "evidence for a setup or assertion defect, repeatable: path, path:line, path:a-b or spec:<capability>#<scenario> (a green defect takes none)",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--cite"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
     "action": "_StoreAction",
     "choices": null,
     "const": null,
@@ -4736,6 +5047,36 @@
     "nargs": 0,
     "option_strings": [
      "--inline"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "action": "_StoreAction",
+    "choices": null,
+    "const": null,
+    "default": null,
+    "dest": "defend",
+    "help": "answer the task's latest defect: re-hand off its tests unchanged and record this reason as a `test-defence` row (needs --task and --cite)",
+    "metavar": "WHY",
+    "nargs": null,
+    "option_strings": [
+     "--defend"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "action": "_AppendAction",
+    "choices": null,
+    "const": null,
+    "default": [],
+    "dest": "cite",
+    "help": "evidence for --defend, repeatable: path, path:line, path:a-b or spec:<capability>#<scenario>",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--cite"
     ],
     "required": false,
     "type": null

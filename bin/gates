@@ -958,6 +958,18 @@ def _errors(m: dict, root: Path) -> list[str]:
                     f"{' or '.join(repr(x) for x in CI_SCOPE_MODES)} "
                     f"(got {loop.get('ci-scope')!r})"
                 )
+            if "review" in loop and loop.get("review") not in REVIEW_MODES:
+                errs.append(
+                    "loop.review must be "
+                    f"{' or '.join(repr(x) for x in REVIEW_MODES)} "
+                    f"(got {loop.get('review')!r})"
+                )
+            if "plan-returns" in loop and loop.get("plan-returns") not in PLAN_RETURNS_MODES:
+                errs.append(
+                    "loop.plan-returns must be "
+                    f"{' or '.join(repr(x) for x in PLAN_RETURNS_MODES)} "
+                    f"(got {loop.get('plan-returns')!r})"
+                )
             errs.extend(_plan_preflight_errors(loop))
             # retry-budget D5: the attempt budget, integers >= 0. `bool` is an
             # `int` subclass, so `true` is refused by name.
@@ -1028,8 +1040,14 @@ TEST_AUTHOR_MODES = ("separate", "inline")
 TASK_ORACLE_MODES = ("optional", "required")
 CI_AT_MODES = ("task", "ready")
 CI_SCOPE_MODES = ("single", "union")
+# review-provenance D4: whether `gates merge` refuses a change whose
+# convention reviews ran inline.
+REVIEW_MODES = ("recorded", "isolated")
+# plan-send-backs D8: whether the propose path's prompts record a plan's
+# send-backs. `record`/`skip`, never `on`/`off`, for plan-preflight's reason.
+PLAN_RETURNS_MODES = ("record", "skip")
 LOOP_KEYS = ("test-author", "attempts", "fresh-restarts", "token-budget", "task-oracle", "ci-at",
-             "ci-scope", "plan-preflight")
+             "ci-scope", "plan-preflight", "review", "plan-returns")
 DEFAULT_LOOP_ATTEMPTS = 2
 DEFAULT_LOOP_FRESH_RESTARTS = 1
 
@@ -5285,6 +5303,28 @@ LEDGER_ROW_FIELDS = (
     # other row kind. Appended per the union rule.
     "loop", "round", "plan_sha", "tasks_sha", "signals", "floor", "classifier", "override",
     "tier", "checker", "report", "snapshot",
+    # review-provenance D1: on a `review-provenance` row only -- the host's
+    # record that the `convention-review` subagent stopped: its `agent_id` and
+    # the path of its `transcript`. `None` on every other row kind. Appended
+    # per the union rule.
+    "agent_id", "transcript",
+    # review-provenance D2: on a `review` row only -- how that review ran,
+    # `subagent` or `inline`, joined on the tree against the change's
+    # `review-provenance` rows. `None` on every other row kind. Appended per
+    # the union rule.
+    "via",
+    # plan-send-backs D2: on `plan-returned` rows only -- `by` is the sender
+    # (PLAN_RETURN_SENDERS), `words` what the sender said, exactly as given,
+    # `ref` free text locating it (a PR or comment URL, or nothing). The
+    # class goes in `cause`, as an intervention's kind does. `None` on every
+    # other row kind. Appended per the union rule; the row version stays 1.
+    "by", "words", "ref",
+    # approved-tests D3: on a full `tests-handoff` row only -- the snapshot
+    # tree whose adoption `ADOPTED.json` recorded, and the task ids (in
+    # `tasks.md` order) whose held files still equal it; `None` on every
+    # other row kind and on a handoff that read no `ADOPTED.json`. Appended
+    # before `v` (checkable-disputes pins the last three); the version stays 1.
+    "preflight_tree", "adopted",
     # stability-contract D1: the row version, set by `_append_ledger_row`
     # itself on every row (as `session` is), so no caller can omit or forge
     # it. A row without the key was written before the field existed and is
@@ -5292,6 +5332,11 @@ LEDGER_ROW_FIELDS = (
     # meaning changes (a field renamed or removed, a value reinterpreted);
     # appending a field under the union rule keeps the version.
     "v",
+    # checkable-disputes D6: `disputes` is "cited" on a `tests-handoff` row
+    # this shim writes (None elsewhere); `cites` is the citation list on a
+    # `test-defect` / `test-defence` row (None elsewhere, and on a green
+    # defect). Appended after `v` per the union rule; the version stays 1.
+    "disputes", "cites",
 )
 
 # The highest ledger row version this shim writes and reads (D1, D2).
@@ -6115,7 +6160,73 @@ HALT_CAUSES = (
 )
 
 
+REVIEW_SUBAGENT_TYPES = ("convention-review", "gatedloop:convention-review")
+
+
+def _review_provenance(root: Path) -> int:
+    """`gates review provenance` (review-provenance D1): read the host's
+    SubagentStop payload on stdin and append a `review-provenance` row naming
+    the review subagent, its transcript and the tree it stopped on. The
+    repository, branch and tree come from the payload's `cwd`, not the process
+    cwd. Refuses (exit 1, no row) input that is not the host's record of a
+    review subagent; off a change branch it writes nothing and exits 0."""
+    def refuse(why: str) -> int:
+        print(f"gatedloop: review provenance refused — {why}; no row written.", file=sys.stderr)
+        return 1
+
+    try:
+        payload = json.loads(sys.stdin.read())
+    except Exception as e:
+        return refuse(f"stdin is not JSON ({e})")
+    if not isinstance(payload, dict):
+        return refuse("stdin is not a JSON object")
+    agent_type = payload.get("agent_type")
+    if agent_type not in REVIEW_SUBAGENT_TYPES:
+        return refuse(
+            f"agent_type {agent_type!r} is not one of {', '.join(REVIEW_SUBAGENT_TYPES)}"
+        )
+    agent_id = payload.get("agent_id")
+    if not agent_id or not isinstance(agent_id, str):
+        return refuse("agent_id is missing")
+    transcript = payload.get("agent_transcript_path")
+    if not transcript or not isinstance(transcript, str) or not Path(transcript).is_file():
+        return refuse(f"agent_transcript_path {transcript!r} is missing or not an existing file")
+
+    cwd = payload.get("cwd")
+    if isinstance(cwd, str) and cwd and Path(cwd).is_dir():
+        top = subprocess.run(
+            ["git", "-C", cwd, "rev-parse", "--show-toplevel"],
+            capture_output=True, text=True,
+        ).stdout.strip()
+        if top:
+            root = Path(top)
+    change = _resolve_change_name(root, None)
+    if change is None:
+        return 0
+    tree = _write_tree(root)
+    if tree is None:
+        return refuse("could not compute the tree (git write-tree failed)")
+    _append_ledger_row(root, {
+        "ts": _now_iso(), "gate": PROVENANCE_EVENT, "exit": 0, "change": change,
+        "tree": tree, "approved_by": _read_approved_by(root, change),
+        "agent_id": agent_id, "transcript": transcript,
+    })
+    return 0
+
+# plan-send-backs D3: the two closed sets of a recorded send-back, defined
+# once here and resolved by the writer and by `gates stats --plans`. `checker`
+# is not a sender: a checker's send-back is already a `plan-review` row.
+PLAN_RETURN_EVENT = "plan-returned"
+PLAN_RETURN_SENDERS = ("human", "reviewer")
+PLAN_RETURN_CLASSES = (
+    "scope", "approach", "spec-gap", "decision", "collision", "drift",
+    "safety", "nit", "other",
+)
+
+
 def cmd_review(m: dict, root: Path, args) -> int:
+    if args.review_cmd == "provenance":
+        return _review_provenance(root)
     if args.review_cmd != "record":
         sys.exit(f"gatedloop: unknown review subcommand '{args.review_cmd}'")
 
@@ -6139,6 +6250,13 @@ def cmd_review(m: dict, root: Path, args) -> int:
         return 1
 
     clean = args.verdict == "clean"
+    # review-provenance D2: `subagent` only when the host recorded the review
+    # subagent's stop on exactly this tree; every other review (no record, or
+    # the index moved on since) is `inline`.
+    via = "subagent" if any(
+        r.get("gate") == PROVENANCE_EVENT and r.get("tree") == tree
+        for r in _read_ledger_rows(root, change)
+    ) else "inline"
     _append_ledger_row(root, {
         "ts": _now_iso(), "gate": "review", "exit": 0 if clean else 1,
         "duration_ms": None, "change": change, "task": getattr(args, "task", None),
@@ -6146,14 +6264,14 @@ def cmd_review(m: dict, root: Path, args) -> int:
         "approved_by": _read_approved_by(root, change), "sha": None,
         # split-test-author D7: `authored` marks the review over a change's
         # whole authored test set; `None` is a per-task review, as before.
-        "scope": getattr(args, "scope", None),
+        "scope": getattr(args, "scope", None), "via": via,
     })
     if clean:
         _write_marker(root, "review", tree)
     where = f" for task {args.task}" if getattr(args, "task", None) else ""
     print(
         f"gatedloop: recorded convention review ({args.verdict}){where} on tree "
-        f"{tree} in {_ledger_path(root, change)}"
+        f"{tree} in {_ledger_path(root, change)} via: {via}"
     )
     return 0
 
@@ -6194,6 +6312,8 @@ def _escalation_refusal(event: str, cause: str | None, accepted: tuple,
 
 
 def _escalation_noun(event: str) -> str:
+    if event == PLAN_RETURN_EVENT:
+        return "class"
     return "cause" if event == HALT_EVENT else "kind"
 
 
@@ -6479,6 +6599,18 @@ def _hash_blob(root: Path, data: bytes) -> str | None:
     return out.stdout.decode().strip() or None
 
 
+def _blob_id(data: bytes, root: Path) -> str | None:
+    """The git blob id of `data` without writing it: a check must leave the
+    object store as it found it. `None` when git cannot answer."""
+    out = subprocess.run(
+        ["git", "hash-object", "--stdin"], cwd=root, input=data,
+        capture_output=True,
+    )
+    if out.returncode != 0:
+        return None
+    return out.stdout.decode().strip() or None
+
+
 def _file_blob(root: Path, rel: str) -> str | None:
     """The blob id of the working-tree file at `rel`, or `None` if absent."""
     p = root / rel
@@ -6590,6 +6722,80 @@ def _authoring_state(rows: list[dict]) -> dict | None:
     return state
 
 
+# checkable-disputes D1, D6: a dispute cites evidence the shim can resolve.
+CITATION_FORMS = ("`path`, `path:line`, `path:a-b` or "
+                  "`spec:<capability>#<scenario name>`")
+_SCENARIO_HEADING_RE = re.compile(r"^####\s+Scenario:\s*(.+?)\s*$", re.MULTILINE)
+
+
+def _collapse_ws(text: str) -> str:
+    return " ".join(text.split()).lower()
+
+
+def _scenario_resolves(root: Path, change: str, capability: str, scenario: str) -> bool:
+    want = _collapse_ws(scenario)
+    if not capability or not want or "/" in capability or capability in (".", ".."):
+        return False
+    for spec in (root / "openspec" / "changes" / change / "specs" / capability / "spec.md",
+                 root / "openspec" / "specs" / capability / "spec.md"):
+        try:
+            text = spec.read_text()
+        except (OSError, UnicodeDecodeError):
+            continue
+        if any(_collapse_ws(h) == want for h in _SCENARIO_HEADING_RE.findall(text)):
+            return True
+    return False
+
+
+def _regular_file_in_root(root: Path, rel: str) -> Path | None:
+    if not rel or Path(rel).is_absolute():
+        return None
+    try:
+        target = (root / rel).resolve()
+        target.relative_to(root.resolve())
+    except (ValueError, OSError):
+        return None
+    return target if target.is_file() else None
+
+
+def _path_citation_resolves(root: Path, citation: str) -> bool:
+    path, lines = citation, None
+    if not _regular_file_in_root(root, path) and ":" in citation:
+        path, lines = citation.rsplit(":", 1)
+    target = _regular_file_in_root(root, path)
+    if not target:
+        return False
+    if lines is None:
+        return True
+    m = re.fullmatch(r"(\d+)(?:-(\d+))?", lines)
+    if not m:
+        return False
+    start = int(m.group(1))
+    end = int(m.group(2)) if m.group(2) is not None else start
+    try:
+        total = len(target.read_text(errors="replace").splitlines())
+    except OSError:
+        return False
+    return 1 <= start <= end <= total
+
+
+def unresolved_citations(root: Path, change: str, citations: list[str]) -> list[str]:
+    """The citations that do not resolve, in input order (checkable-disputes
+    D6). A path resolves to a regular file inside `root` (1-based lines); a
+    `spec:<capability>#<scenario>` to a scenario in the change's delta specs
+    or the main specs. The holding area is never searched."""
+    out = []
+    for c in citations:
+        if c.startswith("spec:"):
+            cap, sep, scenario = c[len("spec:"):].partition("#")
+            ok = bool(sep) and _scenario_resolves(root, change, cap.strip(), scenario)
+        else:
+            ok = _path_citation_resolves(root, c)
+        if not ok:
+            out.append(c)
+    return out
+
+
 def _tests_refuse(message: str) -> int:
     print(f"gatedloop: {message} Nothing was written.", file=sys.stderr)
     return 1
@@ -6686,9 +6892,74 @@ def _oracle_handoff_problems(m: dict, root: Path, change: str, held_tests: dict,
     return problems
 
 
+def _restore_no_tests(m: dict, root: Path, change: str, task: str,
+                      area: Path) -> int | None:
+    """held-file-diagnostics D2: a per-task handoff of an empty, behaviour-free,
+    unplaced task writes its recorded reason back, with no ledger row (nothing
+    was authored). `None` when the step does not apply and the handoff goes on
+    exactly as before."""
+    held_dir = area / task
+    if held_dir.is_dir() and any(f.is_file() for f in held_dir.rglob("*")):
+        return None
+    rows = _read_ledger_rows(root, change)
+    state = _authoring_state(rows)
+    reason = ((state or {}).get("no_behaviour") or {}).get(task)
+    if reason is None:
+        return None
+    try:
+        placed = _active_placements(rows, _lock_completion(root, change, rows, "HEAD"))
+    except _LedgerRewritten:
+        placed = _active_placements(rows)
+    if task in placed:
+        return None
+    contradictions = _oracle_handoff_problems(m, root, change, {}, {task: reason}, {}, task)
+    if contradictions:
+        return _tests_refuse(
+            f"refusing the handoff for '{change}' — it contradicts the plan's oracle "
+            "tags, which only an amended, re-approved plan changes:\n  - "
+            + "\n  - ".join(contradictions) + "\n"
+        )
+    target = area / task / NO_TESTS_FILE
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(reason + "\n")
+    rel = target.relative_to(root).as_posix()
+    print(
+        f"gatedloop: restored {rel} from the handoff recorded for task {task} "
+        f"(\"{reason}\") — nothing was re-authored, so no row was recorded. "
+        f"Stage it: `git add {_state_rel(root)}`"
+    )
+    return 0
+
+
+def _defence_flag_refusal(args) -> int | None:
+    """checkable-disputes D6, check (1): the flag combinations `--defend` and
+    `--cite` allow, before the holding area is read."""
+    defend = getattr(args, "defend", None)
+    cites = getattr(args, "cite", None) or []
+    if defend is None:
+        if cites:
+            return _tests_refuse("refusing --cite on a handoff without --defend — a "
+                                 "citation is the evidence for a defence.")
+        return None
+    if not getattr(args, "task", None):
+        return _tests_refuse("refusing --defend without --task — a defence answers "
+                             "one task's defect.")
+    if getattr(args, "dry_run", False):
+        return _tests_refuse("refusing --defend with --dry-run — a dry run records "
+                             "nothing, so it cannot record a defence.")
+    if not cites:
+        return _tests_refuse("refusing --defend without a --cite — a defence points "
+                             f"at its evidence, of the forms {CITATION_FORMS}.")
+    return None
+
+
 def _tests_handoff(m: dict, root: Path, args) -> int:
     change = args.change
     only = getattr(args, "task", None)
+    refused = _defence_flag_refusal(args)
+    if refused is not None:
+        return refused
+    defend = getattr(args, "defend", None)
     # plan-preflight D9: a dry run reads the preflight store, runs every
     # refusal but the tag-drift comparison, and writes no row and no object.
     dry = getattr(args, "dry_run", False)
@@ -6696,6 +6967,10 @@ def _tests_handoff(m: dict, root: Path, args) -> int:
     if dry:
         print("gatedloop: dry run — the oracle tags are not compared with the merge "
               "target's tasks.md here; a real handoff still compares them")
+    if only is not None and not dry:
+        restored = _restore_no_tests(m, root, change, only, area)
+        if restored is not None:
+            return restored
     held_tests, reasons, characterization, problems = _read_holding_area(area)
     where = area.relative_to(root).as_posix()
     if problems:
@@ -6767,18 +7042,63 @@ def _tests_handoff(m: dict, root: Path, args) -> int:
                 continue
             base[path] = _file_blob(root, path)
 
+    if defend is not None:
+        previous = ((_authoring_state(rows) or {}).get("tests") or {}).get(only)
+        if tests.get(only) != previous:
+            return _tests_refuse(
+                f"refusing --defend for task {only} — its held tests differ from its "
+                "previous handoff. Changed tests are a revision: hand them off "
+                "without --defend."
+            )
+        after_handoff = False
+        answerable = False
+        for r in rows:
+            if r.get("gate") == TESTS_HANDOFF_EVENT and r.get("task") in (None, "", only):
+                after_handoff, answerable = True, False
+            elif after_handoff and r.get("gate") == TEST_DEFECT_EVENT and r.get("task") == only:
+                answerable = True
+        if not answerable:
+            return _tests_refuse(
+                f"refusing --defend for task {only} — no test defect for it follows "
+                "its previous handoff, so there is nothing to answer."
+            )
+        unresolved = unresolved_citations(root, change, list(args.cite))
+        if unresolved:
+            return _tests_refuse(
+                f"refusing --defend for task {only} — these citations do not "
+                f"resolve: {', '.join(unresolved)}. Accepted forms: {CITATION_FORMS}."
+            )
     for task, path in _undeclared_overwrites(root, change, tests, base, known_base):
         print(f"gatedloop: advisory: task {task} overwrites existing {path} without "
               "declaring it (rewrites: on its oracle tag); its author could not see "
               "that file")
     author = "inline" if getattr(args, "inline", False) else "separate"
+    adoption = None
+    if only is None:
+        adoption, refused = _read_adoption(root, change, area)
+        if refused is not None:
+            return _tests_refuse(refused)
     _append_ledger_row(root, {
         "ts": _now_iso(), "gate": TESTS_HANDOFF_EVENT, "exit": 0, "duration_ms": 0,
         "change": change, "task": only, "tree": None, "attempt": None,
         "approved_by": _read_approved_by(root, change), "sha": None,
         "author": author, "tests": tests, "base": base, "no_behaviour": reasons,
-        "characterization": characterization,
+        "characterization": characterization, "disputes": DISPUTES_CITED,
+        "preflight_tree": adoption[0] if adoption else None,
+        "adopted": adoption[1] if adoption else None,
     })
+    if adoption is not None:
+        try:
+            (area / ADOPTED_FILE).unlink()
+        except OSError:
+            pass
+    if defend is not None:
+        _append_ledger_row(root, {
+            "ts": _now_iso(), "gate": TEST_DEFENCE_EVENT, "exit": None, "duration_ms": 0,
+            "change": change, "task": only, "tree": None, "attempt": None,
+            "approved_by": _read_approved_by(root, change), "sha": None,
+            "detail": defend, "cites": list(args.cite),
+        })
     n_tests = sum(len(v) for v in tests.values())
     scope = f"task {only}" if only else f"{len(tests) + len(reasons)} task(s)"
     print(
@@ -6877,6 +7197,22 @@ def _tests_place(m: dict, root: Path, args) -> int:
         return _tests_refuse(
             f"no handoff recorded for '{change}' — there is nothing to place. "
             f"Dispatch the test author, then `gates tests handoff {change}`."
+        )
+    # sync-merge-lock D5: the held tests are held to the task's CURRENT tag
+    # (a sync may have amended it after the handoff) before anything moves.
+    # Drift is the lock's to check; the change-wide untagged message is not.
+    contradictions = [
+        p for p in _oracle_handoff_problems(
+            m, root, change, state["tests"], state["no_behaviour"],
+            state["characterization"], task, drift=False)
+        if not p.startswith("loop.task-oracle is required")
+    ]
+    if contradictions:
+        return _tests_refuse(
+            f"refusing to place task {task} for '{change}' — its held tests contradict "
+            "the task's current oracle tag:\n  - " + "\n  - ".join(contradictions)
+            + f"\nRe-dispatch the author for {task}, then `gates tests handoff "
+            f"{change} --task {task}`."
         )
     if task in state["no_behaviour"]:
         # The reason lives on in the handoff row; the file's job is done.
@@ -7393,34 +7729,85 @@ def _lock_problems(root: Path, change: str, rows: list[dict], state: dict,
         _characterization_rel(root, change, task): reason
         for task, reason in state["characterization"].items() if task not in active
     }
+    state_rel = _state_rel(root)
+
+    def _held_cause(rel: str, kind: str, matches, differs: str) -> str:
+        """held-file-diagnostics D1/D3: name why an index entry mismatches,
+        staged mode only -- the working tree decides not staged, missing or
+        differs. `matches` takes the working-tree bytes."""
+        task = rel[len(held_prefix):].split("/", 1)[0]
+        p = root / rel
+        if p.is_file():
+            try:
+                if matches(p.read_bytes()):
+                    return (f"{rel}: not staged — the file on disk matches the "
+                            f"handoff, but the index does not hold it. Run "
+                            f"`git add {state_rel}` and re-check")
+            except OSError:
+                pass
+            return differs
+        if rel in staged:
+            return differs
+        if kind == "reason":
+            return (
+                f"{rel}: missing from the holding area — task {task} is "
+                f"declared behaviour-free in the handoff, and `gates tests "
+                f"handoff {change} --task {task}` writes its recorded reason "
+                f"back; then `git add {state_rel}` and re-check"
+            )
+        in_head = subprocess.run(
+            ["git", "cat-file", "-e", f"HEAD:{rel}"], cwd=root,
+            capture_output=True,
+        ).returncode == 0
+        if in_head:
+            return (f"{rel}: missing from the holding area — `git checkout "
+                    f"HEAD -- {rel}` restores it; then re-check")
+        return (
+            f"{rel}: missing from the holding area, and HEAD has no copy — it "
+            f"returns only through its author: re-dispatch the author for task "
+            f"{task}, then `gates tests handoff {change} --task {task}`"
+        )
+
+    def _text_matches(reason: str):
+        return lambda data: data.decode("utf-8", "replace").strip() == reason
+
     for rel, blob in sorted(wanted_held.items()):
         if staged.get(rel) != blob:
             task = rel[len(held_prefix):].split("/", 1)[0]
-            problems.append(
+            differs = (
                 f"{rel}: the held test for task {task} differs from the handoff — "
                 f"a held test changes only through `gates tests handoff {change} "
                 f"--task {task}`"
             )
+            problems.append(
+                differs if short is not None else _held_cause(
+                    rel, "test", lambda d, b=blob: _blob_id(d, root) == b, differs))
     for rel, reason in sorted(reasons_held.items()):
         blob = staged.get(rel)
         text = _blob_text(root, blob) if blob else None
         if text is None or text.strip() != reason:
             task = rel[len(held_prefix):].split("/", 1)[0]
-            problems.append(
+            differs = (
                 f"{rel}: task {task}'s behaviour-free reason differs from the "
                 f"handoff — it changes only through `gates tests handoff {change} "
                 f"--task {task}`"
             )
+            problems.append(
+                differs if short is not None else _held_cause(
+                    rel, "reason", _text_matches(reason), differs))
     for rel, reason in sorted(declared_held.items()):
         blob = staged.get(rel)
         text = _blob_text(root, blob) if blob else None
         if text is None or text.strip() != reason:
             task = rel[len(held_prefix):].split("/", 1)[0]
-            problems.append(
+            differs = (
                 f"{rel}: task {task}'s characterization declaration differs from "
                 f"the handoff — only the author declares it, through `gates tests "
                 f"handoff {change} --task {task}`"
             )
+            problems.append(
+                differs if short is not None else _held_cause(
+                    rel, "declaration", _text_matches(reason), differs))
     for rel in sorted(staged):
         if (rel.startswith(held_prefix) and rel not in wanted_held
                 and rel not in reasons_held and rel not in declared_held):
@@ -7483,8 +7870,9 @@ def _lock_problems(root: Path, change: str, rows: list[dict], state: dict,
         return problems
     current = only or _current_task_after_handoff(rows)
     staged_paths = _staged_diff_paths(root)
+    sync_own = _sync_own_paths(root, change, staged_paths) if staged_paths else set()
     implementing = staged_paths is None or any(
-        not p.startswith(STATE_PREFIXES) for p in staged_paths
+        not p.startswith(STATE_PREFIXES) and p not in sync_own for p in staged_paths
     )
     if current and implementing and current not in active:
         if current in state["tests"]:
@@ -7668,6 +8056,7 @@ def _tests_check(m: dict, root: Path, args) -> int:
 # author re-declares the task or rewrites its tests, and a second one goes
 # to a human.
 TEST_DEFECT_KINDS = ("setup", "assertion", "green")
+DISPUTES_CITED = "cited"
 MAX_TEST_DEFECTS_BY_KIND = {"setup": 3, "assertion": 2, "green": 1}
 TEST_DEFECT_HALT_CAUSE = {"setup": "weak-spec", "assertion": "oracle-conflict",
                           "green": "oracle-conflict"}
@@ -7678,6 +8067,46 @@ def test_defect_kind(row: dict) -> str:
     reads as `assertion`, the conservative reading (design D3)."""
     kind = row.get("kind")
     return kind if kind in TEST_DEFECT_KINDS else "assertion"
+
+
+def _governing_handoff(rows: list[dict], task: str) -> dict | None:
+    """The latest `tests-handoff` row that is a full handoff or a `--task`
+    handoff of `task` (checkable-disputes D6)."""
+    found = None
+    for r in rows:
+        if r.get("gate") == TESTS_HANDOFF_EVENT and r.get("task") in (None, "", task):
+            found = r
+    return found
+
+
+def _exchange_entries(rows: list[dict], task: str) -> list[dict]:
+    """The task's defects and defences in ledger order (checkable-disputes
+    D4, D6); a legacy kindless defect reads as `assertion`."""
+    out = []
+    for r in rows:
+        if r.get("task") != task:
+            continue
+        if r.get("gate") == TEST_DEFECT_EVENT:
+            out.append({"event": TEST_DEFECT_EVENT, "kind": test_defect_kind(r),
+                        "detail": r.get("detail"), "cites": list(r.get("cites") or [])})
+        elif r.get("gate") == TEST_DEFENCE_EVENT:
+            out.append({"event": TEST_DEFENCE_EVENT, "kind": None,
+                        "detail": r.get("detail"), "cites": list(r.get("cites") or [])})
+    return out
+
+
+def _exchange_lines(entries: list[dict], indent: str) -> list[str]:
+    """One line per defect or defence, each followed by its citations line."""
+    lines, n = [], 0
+    for e in entries:
+        if e["event"] == TEST_DEFECT_EVENT:
+            n += 1
+            lines.append(f"{indent}defect {n} ({e['kind']}): {e['detail']}")
+        else:
+            lines.append(f"{indent}defence: {e['detail']}")
+        if e["cites"]:
+            lines.append(f"{indent}  cites: {', '.join(e['cites'])}")
+    return lines
 
 
 def _tests_defect(m: dict, root: Path, args) -> int:
@@ -7708,6 +8137,13 @@ def _tests_defect(m: dict, root: Path, args) -> int:
             f"no handoff recorded for '{change}' — there is no authored test to "
             "record a defect against."
         )
+    cites = list(getattr(args, "cite", None) or [])
+    if kind == "green" and cites:
+        return _tests_refuse(
+            f"refusing --cite with --kind green for task {task} — a green "
+            "defect's evidence is its recorded run, which the shim checks, so it "
+            "takes no citation."
+        )
     earlier = [r for r in rows if r.get("gate") == TEST_DEFECT_EVENT
                and r.get("task") == task and test_defect_kind(r) == kind]
     cap = MAX_TEST_DEFECTS_BY_KIND[kind]
@@ -7722,11 +8158,13 @@ def _tests_defect(m: dict, root: Path, args) -> int:
                 f"{task} --detail \"test-defect {task}: still green after re-handoff\"`."
             )
         if kind == "assertion":
+            exchange = "\n".join(_exchange_lines(_exchange_entries(rows, task), "  "))
             return _tests_refuse(
                 f"refusing assertion test defect {cap + 1} for task {task} — "
-                f"author and implementer have disagreed {len(earlier)} times "
-                f"({prior}). This goes to a human: `gates halt record {cause} "
-                f"--task {task} --detail \"test-defect {task}: <both positions>\"`."
+                f"author and implementer have disagreed {len(earlier)} times. "
+                f"This goes to a human: `gates halt record {cause} "
+                f"--task {task} --detail \"test-defect {task}: <both positions>\"`. "
+                f"The exchange so far:\n{exchange}\n"
             )
         return _tests_refuse(
             f"refusing setup test defect {cap + 1} for task {task} — the author "
@@ -7735,11 +8173,43 @@ def _tests_defect(m: dict, root: Path, args) -> int:
             f"record {cause} --task {task} --detail \"test-defect {task}: <what "
             "the tests could not run against>\"`."
         )
+    governing = _governing_handoff(rows, task)
+    cited = bool(governing and governing.get("disputes") == DISPUTES_CITED)
+    if cited and kind != "green" and not cites:
+        return _tests_refuse(
+            f"refusing a {kind} test defect for task {task} with no --cite — "
+            "point at the failing assertion or fixture and the spec scenario it "
+            f"contradicts, with one or more `--cite` of the forms {CITATION_FORMS}."
+        )
+    unresolved = unresolved_citations(root, change, cites)
+    if unresolved:
+        return _tests_refuse(
+            f"refusing the test defect for task {task} — these citations do not "
+            f"resolve: {', '.join(unresolved)}. Accepted forms: {CITATION_FORMS}."
+        )
+    if cited and kind == "green":
+        oracle_gate = _task_oracle_gate(root, change, task)
+        placed_at = -1
+        for i, r in enumerate(rows):
+            if r.get("gate") == TESTS_PLACED_EVENT and (
+                    r.get("task") == task or task in (r.get("tests") or {})):
+                placed_at = i
+        passed = placed_at >= 0 and any(
+            r.get("gate") == oracle_gate and r.get("task") == task and r.get("exit") == 0
+            for r in rows[placed_at + 1:])
+        if not passed:
+            return _tests_refuse(
+                f"refusing a green test defect for task {task} — no passing run of "
+                f"its oracle gate `{oracle_gate}` is recorded since its latest "
+                f"placement. Run `gates run {oracle_gate} --task {task}` against "
+                "the placed tests and see it pass first; the recorded run is the "
+                "evidence a green defect rests on."
+            )
     _append_ledger_row(root, {
         "ts": _now_iso(), "gate": TEST_DEFECT_EVENT, "exit": None, "duration_ms": 0,
         "change": change, "task": task, "tree": _head_tree(root), "attempt": None,
         "approved_by": _read_approved_by(root, change), "sha": None,
-        "detail": detail, "kind": kind,
+        "detail": detail, "kind": kind, "cites": cites or None,
     })
     print(
         f"gatedloop: recorded {kind} test defect {len(earlier) + 1} of "
@@ -7785,6 +8255,11 @@ def _tests_show_doc(m: dict, root: Path, change: str) -> dict:
     # authored-test-kinds D3: each defect with its kind, so a mislabelled
     # one is visible; a kindless legacy row reads as `assertion`.
     defect_log: dict[str, list[dict]] = {}
+    exchanges: dict[str, list[dict]] = {}
+    for r in rows:
+        if r.get("gate") in (TEST_DEFECT_EVENT, TEST_DEFENCE_EVENT) and r.get("task") \
+                and r["task"] not in exchanges:
+            exchanges[r["task"]] = _exchange_entries(rows, r["task"])
     for r in rows:
         if r.get("gate") == TEST_DEFECT_EVENT and r.get("task"):
             defect_log.setdefault(r["task"], []).append(
@@ -7812,6 +8287,7 @@ def _tests_show_doc(m: dict, root: Path, change: str) -> dict:
         "handoff": state is not None,
         "authors": state["authors"] if state is not None else [],
         "tasks": tasks,
+        "exchanges": exchanges,
     }
 
 
@@ -7943,6 +8419,18 @@ def _preflight_show(m: dict, root: Path, change: str, args) -> int:
     return 0
 
 
+def _exchange_lines_show(entries: list[dict]) -> list[str]:
+    lines = []
+    for e in entries:
+        if e["event"] == TEST_DEFECT_EVENT:
+            lines.append(f"        defect ({e['kind']}): {e['detail']}")
+        else:
+            lines.append(f"        defence: {e['detail']}")
+        if e["cites"]:
+            lines.append(f"          cites: {', '.join(e['cites'])}")
+    return lines
+
+
 def _tests_show(m: dict, root: Path, args) -> int:
     change = args.change or _tests_change_or_refuse(root, args, "show")
     if change is None:
@@ -7976,8 +8464,8 @@ def _tests_show(m: dict, root: Path, args) -> int:
                 counts = (f"+{rw['added']} -{rw['removed']} vs base" if rw["added"] is not None
                           else "no base to compare")
                 print(f"        rewrites {path} ({counts})")
-        for d in t["defect_log"]:
-            print(f"        defect ({d['kind']}): {d['detail']}")
+        for line in _exchange_lines_show(doc["exchanges"].get(task, [])):
+            print(line)
     return 0
 
 
@@ -8468,14 +8956,12 @@ def _preflight_write_digests(store: Path, digests: dict[str, str]) -> None:
         json.dumps({"tasks": digests}, indent=2, sort_keys=True) + "\n")
 
 
-def _preflight_reuse(m: dict, root: Path, change: str) -> tuple[list[str], list[str]]:
-    """`(stale, kept)` task ids (D7): stale when its digest moved or is
-    absent from `digests.json`, or when it holds a path a stale task holds
-    (the later task's copy holds the full file); kept otherwise."""
-    store = _preflight_store(root, change)
-    current = _preflight_task_digests(m, root, change)
-    saved = _preflight_read_digests(store)
-    held, _reasons, _char, _problems = _read_holding_area(store / "authored")
+def _preflight_stale(current: dict[str, str], saved: dict[str, str],
+                     held: dict[str, object]) -> tuple[list[str], list[str]]:
+    """`(stale, kept)` task ids (D7, approved-tests D2), in `current`'s order:
+    stale when its digest moved or is absent from `saved`, or when it holds a
+    path a stale task holds (the later task's copy holds the full file); kept
+    otherwise. `held` maps task ids to the paths they hold. Pure."""
     paths = {t: set(files) for t, files in held.items()}
     stale = {t for t in current if saved.get(t) != current[t]}
     grew = True
@@ -8488,6 +8974,15 @@ def _preflight_reuse(m: dict, root: Path, change: str) -> tuple[list[str], list[
                 grew = True
     order = list(current)
     return [t for t in order if t in stale], [t for t in order if t not in stale]
+
+
+def _preflight_reuse(m: dict, root: Path, change: str) -> tuple[list[str], list[str]]:
+    """`(stale, kept)` for the preflight store as it is on disk."""
+    store = _preflight_store(root, change)
+    current = _preflight_task_digests(m, root, change)
+    saved = _preflight_read_digests(store)
+    held, _reasons, _char, _problems = _read_holding_area(store / "authored")
+    return _preflight_stale(current, saved, held)
 
 
 def _preflight_brief_sections(m: dict, root: Path, change: str) -> str:
@@ -8546,6 +9041,188 @@ def _prune_empty_dirs(start: Path, stop: Path) -> None:
         cur = cur.parent
 
 
+# ---------- gates tests adopt (approved-tests D2) --------------------------
+
+ADOPTED_FILE = "ADOPTED.json"
+
+
+def _snapshot_commit_with_tree(root: Path, change: str, tree: str) -> str | None:
+    """A commit in the history of the local or the remote-tracking snapshot
+    branch whose tree is `tree`, or None."""
+    branch = _preflight_branch(change)
+    for ref in (f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"):
+        if not _ref_commit(root, ref):
+            continue
+        log = _git(root, "log", "--format=%H %T", ref)
+        if log.returncode != 0:
+            continue
+        for line in log.stdout.splitlines():
+            commit, _sp, t = line.partition(" ")
+            if t.strip() == tree:
+                return commit
+    return None
+
+
+def _snapshot_tree_files(root: Path, tree: str) -> dict[str, bytes] | None:
+    """Every blob of a snapshot tree as `{path: bytes}`, or None when the
+    tree is not readable locally."""
+    ls = subprocess.run(["git", "ls-tree", "-r", "-z", tree], cwd=root, capture_output=True)
+    if ls.returncode != 0:
+        return None
+    out: dict[str, bytes] = {}
+    for entry in ls.stdout.split(b"\0"):
+        if not entry:
+            continue
+        meta, _tab, path = entry.partition(b"\t")
+        parts = meta.split()
+        if len(parts) != 3 or parts[1] != b"blob":
+            continue
+        blob = subprocess.run(["git", "cat-file", "blob", parts[2].decode()], cwd=root,
+                              capture_output=True)
+        if blob.returncode != 0:
+            return None
+        out[path.decode()] = blob.stdout
+    return out
+
+
+def _read_adoption(root: Path, change: str, area: Path
+                   ) -> tuple[tuple[str, list[str]] | None, str | None]:
+    """A full handoff's reading of `ADOPTED.json` (approved-tests D3):
+    `((tree, adopted), None)`, `(None, None)` when there is no file, or
+    `(None, refusal)` when its tree is not readable locally. A listed task
+    is adopted only while its directory's files equal the snapshot's."""
+    path = area / ADOPTED_FILE
+    if not path.is_file():
+        return None, None
+    try:
+        doc = json.loads(path.read_text())
+        tree, listed = str(doc["tree"]), [str(t) for t in doc.get("tasks") or []]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None, (f"refusing the handoff for '{change}' — "
+                      f"{path.relative_to(root).as_posix()} is unreadable. Re-run "
+                      f"`gates tests adopt {change}`.")
+    snap = _snapshot_tree_files(root, tree)
+    if snap is None:
+        return None, (f"refusing the handoff for '{change}' — the snapshot tree {tree} "
+                      f"named by {path.relative_to(root).as_posix()} is not readable "
+                      f"locally. Re-run `gates tests adopt {change}`, which fetches the "
+                      "snapshot again.")
+    matching: list[str] = []
+    for task in listed:
+        want = {rel.split("/", 2)[2]: data for rel, data in snap.items()
+                if rel.startswith(f"authored/{task}/")}
+        d = area / task
+        have = ({f.relative_to(d).as_posix(): f.read_bytes()
+                 for f in d.rglob("*") if f.is_file()} if d.is_dir() else {})
+        if want and have == want:
+            matching.append(task)
+    order = {t: i for i, t in enumerate(_tasks_md_ids(root, change))}
+    matching.sort(key=lambda t: (order.get(t, len(order)), _task_sort_key(t)))
+    return (tree, matching), None
+
+
+def _tasks_md_ids(root: Path, change: str) -> list[str]:
+    tasks_md = root / "openspec" / "changes" / change / "tasks.md"
+    if not tasks_md.is_file():
+        return []
+    return [mt.group(1) for line in tasks_md.read_text().splitlines()
+            if (mt := _TASK_LINE_RE.match(line))]
+
+
+def _tests_adopt(m: dict, root: Path, args) -> int:
+    change = args.change
+    if _current_branch(root) != change:
+        print(f"gatedloop: `gates tests adopt` runs on the change's branch '{change}' "
+              f"(this is {_current_branch(root) or 'a detached HEAD'}) — nothing adopted.",
+              file=sys.stderr)
+        return 1
+    if not (root / "openspec" / "changes" / change).is_dir():
+        print(f"gatedloop: no change '{change}' under openspec/changes/.", file=sys.stderr)
+        return 1
+    ok, reason = _approval_check(root, change, m)
+    if not ok:
+        print(f"gatedloop: '{change}' has no valid approval, so nothing is adopted: {reason}",
+              file=sys.stderr)
+        return 1
+    if any(r.get("gate") == TESTS_HANDOFF_EVENT for r in _read_ledger_rows(root, change)):
+        print(f"gatedloop: '{change}' already has a tests handoff — adopting is a "
+              "pre-handoff step, nothing adopted.", file=sys.stderr)
+        return 1
+    oy = root / "openspec" / "changes" / change / ".openspec.yaml"
+    tree = _preflight_tree_value(oy.read_text() if oy.is_file() else None)
+    if tree is None:
+        print("gatedloop: the approved plan binds no preflight snapshot — nothing to adopt.")
+        return 0
+    area = _authored_dir(root, change)
+    adopted_path = area / ADOPTED_FILE
+    prior: list[str] = []
+    if adopted_path.is_file():
+        try:
+            doc = json.loads(adopted_path.read_text())
+            prior_tree, prior = doc.get("tree"), list(doc.get("tasks") or [])
+        except (OSError, ValueError, AttributeError):
+            print(f"gatedloop: {adopted_path.relative_to(root).as_posix()} is unreadable — "
+                  "nothing adopted.", file=sys.stderr)
+            return 1
+        if prior_tree != tree:
+            print(f"gatedloop: {adopted_path.relative_to(root).as_posix()} names tree "
+                  f"{prior_tree}, but the approved plan binds {tree} — nothing adopted.",
+                  file=sys.stderr)
+            return 1
+    branch = _preflight_branch(change)
+    if _snapshot_commit_with_tree(root, change, tree) is None:
+        refspec = f"+refs/heads/{branch}:refs/remotes/origin/{branch}"
+        _git(root, "fetch", "origin", refspec)
+        if _snapshot_commit_with_tree(root, change, tree) is None:
+            print(f"gatedloop: no commit of {branch} (local or origin) carries the bound "
+                  f"tree {tree} — nothing adopted. Push it from the planner's machine "
+                  f"(`git push origin {branch}`) and re-run.", file=sys.stderr)
+            return 1
+    snap = _snapshot_tree_files(root, tree)
+    if snap is None:
+        print(f"gatedloop: the tree {tree} is not readable — nothing adopted.", file=sys.stderr)
+        return 1
+    try:
+        saved = json.loads(snap.get(PREFLIGHT_DIGESTS_FILE, b"{}").decode()).get("tasks") or {}
+        saved = {str(k): str(v) for k, v in saved.items()}
+    except (ValueError, AttributeError):
+        saved = {}
+    files_of: dict[str, dict[str, bytes]] = {}
+    for rel, data in snap.items():
+        top, _sl, rest = rel.partition("/")
+        if top != "authored" or "/" not in rest:
+            continue
+        task, _sl, sub = rest.partition("/")
+        files_of.setdefault(task, {})[sub] = data
+    current = _preflight_task_digests(m, root, change)
+    _stale, kept = _preflight_stale(
+        current, saved, {t: [x for x in fs if x.endswith(AUTHORED_SUFFIX)] for t, fs in files_of.items()})
+    adopted_now: list[str] = []
+    stale: list[str] = []
+    present: list[str] = []
+    for task in current:
+        if (area / task).is_dir():
+            present.append(task)
+        elif task in kept and files_of.get(task):
+            adopted_now.append(task)
+        else:
+            stale.append(task)
+    for task in adopted_now:
+        for sub, data in files_of[task].items():
+            dest = area / task / sub
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+    order = list(current)
+    tasks = [t for t in order if t in set(prior) | set(adopted_now)]
+    area.mkdir(parents=True, exist_ok=True)
+    adopted_path.write_text(json.dumps({"tree": tree, "tasks": tasks}, indent=2) + "\n")
+    show = lambda ids: ", ".join(ids) if ids else "none"
+    print(f"adopted: {show(adopted_now)}")
+    print(f"stale: {show(stale)}")
+    print(f"present: {show(present)}")
+    return 0
+
+
 def cmd_tests(m: dict, root: Path, args) -> int:
     handlers = {
         "handoff": _tests_handoff,
@@ -8554,6 +9231,7 @@ def cmd_tests(m: dict, root: Path, args) -> int:
         "defect": _tests_defect,
         "show": _tests_show,
         "brief": _tests_brief,
+        "adopt": _tests_adopt,
     }
     handler = handlers.get(args.tests_cmd)
     if handler is None:
@@ -8666,6 +9344,31 @@ def _plan_require_change(root: Path, change: str) -> None:
         sys.exit(1)
 
 
+def _ref_tree(root: Path, commit: str) -> str:
+    return _git(root, "rev-parse", f"{commit}^{{tree}}").stdout.strip()
+
+
+def _plan_bind_tree(root: Path, change: str, tree: str) -> None:
+    """Write `x-gatedloop-preflight-tree: <tree>` into the change's
+    `.openspec.yaml`: replace the line where it is, else append it, keeping
+    every other line. Without the file the snapshot stays unbound (D1)."""
+    path = root / "openspec" / "changes" / change / ".openspec.yaml"
+    if not path.is_file():
+        print(f"gatedloop: {path.relative_to(root).as_posix()} is absent — the approval will "
+              "bind no snapshot.")
+        return
+    text = path.read_text()
+    line = f"{PREFLIGHT_TREE_KEY}: {tree}"
+    if _PREFLIGHT_TREE_RE.search(text):
+        new = _PREFLIGHT_TREE_RE.sub(lambda _m: line, text, count=1)
+    else:
+        new = text + ("" if not text or text.endswith("\n") else "\n") + line + "\n"
+    if new != text:
+        path.write_text(new)
+    print(f"gatedloop: bound the snapshot's tree {tree[:12]} in "
+          f"{path.relative_to(root).as_posix()} — commit it with the plan.")
+
+
 def _plan_save(m: dict, root: Path, args) -> int:
     change = args.change
     _plan_require_change(root, change)
@@ -8686,7 +9389,7 @@ def _plan_save(m: dict, root: Path, args) -> int:
     loop, rnd = _plan_loop_position(_read_ledger_rows(root, change))
     msg = (f"gatedloop preflight snapshot: {change}\n\n"
            f"loop {loop}, round {rnd}\n"
-           f"plan_sha: {_approval_sha_worktree(root, change)}\n"
+           f"plan_sha: {_approval_sha_worktree(root, change, preflight=False)}\n"
            f"tasks_sha: {_plan_tasks_sha(root, change)}\n")
     cmd = ["git", "commit-tree", tree, "-F", "-"]
     if old:
@@ -8704,6 +9407,7 @@ def _plan_save(m: dict, root: Path, args) -> int:
     print(f"gatedloop: saved the preflight store ({len(files)} file(s)) to "
           f"{_preflight_branch(change)} at {tip} (loop {loop}, round {rnd}"
           f"{', parent ' + old[:12] if old else ', first snapshot'}).")
+    _plan_bind_tree(root, change, _ref_tree(root, tip))
     print(f"Push it with the plan branch:  git push origin {_preflight_branch(change)}")
     return 0
 
@@ -9092,7 +9796,7 @@ PLAN_CLASSIFIER_FILE = "classifier.json"
 
 
 def _plan_digests(root: Path, change: str) -> dict:
-    return {"plan_sha": _approval_sha_worktree(root, change),
+    return {"plan_sha": _approval_sha_worktree(root, change, preflight=False),
             "tasks_sha": _plan_tasks_sha(root, change)}
 
 
@@ -9481,6 +10185,13 @@ def _plan_preflight_mode(m: dict) -> str:
     return _plan_preflight_settings(m)["mode"]
 
 
+def _plan_returns_mode(m: dict) -> str:
+    """The effective `loop.plan-returns` (D8): `skip` unless declared valid."""
+    loop = m.get("loop") if isinstance(m.get("loop"), dict) else {}
+    v = loop.get("plan-returns")
+    return v if v in PLAN_RETURNS_MODES else "skip"
+
+
 def _plan_check_doc(m: dict, root: Path, change: str, against: str | None = None,
                     base: str | None = None) -> dict:
     findings, advisories = _plan_check_findings(m, root, change, against or "HEAD")
@@ -9489,6 +10200,7 @@ def _plan_check_doc(m: dict, root: Path, change: str, against: str | None = None
     return {
         "change": change,
         "preflight": _plan_preflight_mode(m),
+        "returns": _plan_returns_mode(m),
         "tier": _plan_tier_doc(m, root, change, run_classifier=False),
         "against": against,
         "findings": findings,
@@ -9691,6 +10403,57 @@ def _plan_record(m: dict, root: Path, args) -> int:
     return 0 if checker != "dry-run" else exit_code
 
 
+def _plan_returned_fields(args) -> tuple[str | None, dict | None]:
+    """Validate a send-back's flags (D2, D3) before anything is written:
+    `(refusal, None)` or `(None, fields)`. The class goes in `cause`; the
+    words are kept exactly as given, a file's trailing newlines included."""
+    by = getattr(args, "by", None)
+    if by not in PLAN_RETURN_SENDERS:
+        return (f"gatedloop: refusing to record a {PLAN_RETURN_EVENT} with sender '{by}' — "
+                f"it is not in the closed set. Accepted: {', '.join(PLAN_RETURN_SENDERS)}. "
+                "Nothing was written."), None
+    cls = getattr(args, "cls", None)
+    detail = getattr(args, "detail", None)
+    refusal = _escalation_refusal(PLAN_RETURN_EVENT, cls, PLAN_RETURN_CLASSES, detail, ("other",))
+    if refusal:
+        return refusal, None
+    words, words_file = getattr(args, "words", None), getattr(args, "words_file", None)
+    if (words is None) == (words_file is None):
+        return ("gatedloop: give exactly one of --words <text> or --words-file <path>. "
+                "Nothing was written."), None
+    if words_file is not None:
+        try:
+            words = Path(words_file).read_bytes().decode("utf-8")
+        except (OSError, UnicodeDecodeError) as e:
+            why = e.strerror if isinstance(e, OSError) and e.strerror else "not valid UTF-8"
+            return (f"gatedloop: cannot read --words-file {words_file} ({why}). "
+                    "Nothing was written."), None
+    if not words.strip():
+        return ("gatedloop: refusing to record a send-back with empty words — the sender's "
+                "exact words are the record. Nothing was written."), None
+    return None, {"by": by, "cause": cls, "detail": detail, "words": words,
+                  "ref": getattr(args, "ref", None)}
+
+
+def _plan_write_returned(root: Path, change: str, fields: dict) -> None:
+    digests = _plan_digests(root, change)
+    loop, _rnd = _plan_loop_position(_plan_rows(root, change))
+    _plan_row(root, change, PLAN_RETURN_EVENT, loop=loop, plan_sha=digests["plan_sha"],
+              tasks_sha=digests["tasks_sha"], **fields)
+
+
+def _plan_returned(m: dict, root: Path, args) -> int:
+    change = args.change
+    _plan_require_change(root, change)
+    refusal, fields = _plan_returned_fields(args)
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return 1
+    _plan_write_returned(root, change, fields)
+    print(f"gatedloop: recorded a {fields['cause']} send-back by {fields['by']} for '{change}'.")
+    return 0
+
+
 def _plan_resume(m: dict, root: Path, args) -> int:
     change = args.change
     _plan_require_change(root, change)
@@ -9699,6 +10462,26 @@ def _plan_resume(m: dict, root: Path, args) -> int:
         print("gatedloop: gates plan resume needs a --reason: what the human decided.",
               file=sys.stderr)
         return 1
+    returned_flags = ("by", "cls", "words", "words_file", "ref", "detail")
+    fields = None
+    if any(getattr(args, k, None) is not None for k in returned_flags):
+        # D4: any send-back flag means the whole send-back is required, and it
+        # is validated before the first write so a refusal leaves neither row.
+        missing = [flag for flag, key in (("--by", "by"), ("--class", "cls"))
+                   if getattr(args, key, None) is None]
+        if getattr(args, "words", None) is None and getattr(args, "words_file", None) is None:
+            missing.append("--words")
+        if missing:
+            print("gatedloop: a send-back on resume needs --by, --class and --words (or "
+                  f"--words-file); missing: {', '.join(missing)}. Nothing was written.",
+                  file=sys.stderr)
+            return 1
+        refusal, fields = _plan_returned_fields(args)
+        if refusal:
+            print(refusal, file=sys.stderr)
+            return 1
+    if fields:
+        _plan_write_returned(root, change, fields)
     loop, _rnd = _plan_loop_position(_plan_rows(root, change))
     digests = _plan_digests(root, change)
     _plan_row(root, change, PLAN_ROUND_EVENT, loop=loop + 1, round=0, outcome="resume",
@@ -9759,7 +10542,15 @@ def _plan_status_doc(m: dict, root: Path, change: str) -> dict:
     digests = _plan_digests(root, change)
     moved = bool(green_round) and (green_round["plan_sha"], green_round["tasks_sha"]) != (
         digests["plan_sha"], digests["tasks_sha"])
-    return {"change": change, "state": state, "loops": loops,
+    # plan-send-backs D5: the recorded send-backs, in file order. They are read
+    # beside `_plan_rows`, never through it, so the state, the rounds and
+    # `green_round_moved` above come from the same rows as before.
+    returns = [{"by": r.get("by"), "class": r.get("cause"), "detail": r.get("detail"),
+                "words": r.get("words"), "ref": r.get("ref"), "plan_sha": r.get("plan_sha"),
+                "tasks_sha": r.get("tasks_sha"), "loop": r.get("loop"), "ts": r.get("ts")}
+               for r in _read_ledger_rows(root, change)
+               if r.get("gate") == PLAN_RETURN_EVENT]
+    return {"change": change, "state": state, "loops": loops, "returns": returns,
             "digests": digests, "green_round_moved": moved,
             "snapshot": {"branch": _preflight_branch(change),
                          "tip": _preflight_snapshot_tip(root, change)}}
@@ -9798,6 +10589,17 @@ def _plan_status_lines(doc: dict, markdown: bool) -> list[str]:
                 verdict = v["verdict"] if v else "not run"
                 report = f" ({v['report']})" if v and v.get("report") else ""
                 out.append(("  - " if markdown else "      ") + f"{checker}: {verdict}{report}")
+    if doc["returns"]:
+        out.append("**Sent back**" if markdown else "sent back:")
+        for r in doc["returns"]:
+            ref = r.get("ref") or "-"
+            sha = (r.get("plan_sha") or "")[:12]
+            if markdown:
+                out.append(f"- **{r.get('by')}** · {r.get('class')} · plan `{sha}` · {ref}")
+            else:
+                out.append(f"  {r.get('by')} · {r.get('class')} · plan {sha} · {ref}")
+            for line in (r.get("words") or "").splitlines():
+                out.append((f"> {line}" if line else ">") if markdown else f"      {line}")
     if doc["green_round_moved"]:
         out.append("The plan's digests have moved since its last green round: that round "
                    "checked other content.")
@@ -9894,6 +10696,7 @@ def cmd_plan(m: dict, root: Path, args) -> int:
         "round": _plan_round,
         "record": _plan_record,
         "resume": _plan_resume,
+        "returned": _plan_returned,
         "status": _plan_status,
         "save": _plan_save,
         "restore": _plan_restore,
@@ -10248,9 +11051,11 @@ def _usage_show(root: Path, args) -> int:
 # code controls. A future event kind added to the shim must be added here
 # too — a test pins today's set.
 
+PROVENANCE_EVENT = "review-provenance"
 TESTS_HANDOFF_EVENT = "tests-handoff"
 TESTS_PLACED_EVENT = "tests-placed"
 TEST_DEFECT_EVENT = "test-defect"
+TEST_DEFENCE_EVENT = "test-defence"
 
 NON_GATE_EVENTS = frozenset({
     "merge", "taint", "taint-clear", "review", TASK_BASELINE_EVENT,
@@ -10262,7 +11067,7 @@ NON_GATE_EVENTS = frozenset({
     # acceptance-gate D2: a human's verdict on the increment, never a gate run.
     ACCEPTANCE_EVENT,
     # split-test-author D4: the authored-test lifecycle, never a gate run.
-    TESTS_HANDOFF_EVENT, TESTS_PLACED_EVENT, TEST_DEFECT_EVENT,
+    TESTS_HANDOFF_EVENT, TESTS_PLACED_EVENT, TEST_DEFECT_EVENT, TEST_DEFENCE_EVENT,
     # merge-pull-request D4: the implementer's readiness, never a gate run.
     READY_EVENT,
     # retry-budget D3/D4: a lesson and a fresh restart, never a gate run.
@@ -10271,6 +11076,12 @@ NON_GATE_EVENTS = frozenset({
     USAGE_EVENT,
     # plan-preflight D5: the plan loop's record-only rows, never a gate run.
     "plan-round", "plan-review",
+    # plan-send-backs D7: a recorded send-back, planning before approval and
+    # record-only, never a gate run.
+    PLAN_RETURN_EVENT,
+    # review-provenance D1: the host's record of a review subagent's stop,
+    # never a gate run.
+    PROVENANCE_EVENT,
 })
 
 DEFAULT_IDLE_GAP_MINUTES = 30
@@ -10321,7 +11132,8 @@ def stats_from_rows(rows: list[dict], idle_gap_ms: int) -> dict:
     rows = [r for r in rows if r.get("gate") != USAGE_EVENT]
     # plan-preflight D5: plan-loop rows are planning before approval and
     # record-only, so the stats are byte-identical with or without them.
-    rows = [r for r in rows if r.get("gate") not in ("plan-round", "plan-review")]
+    rows = [r for r in rows
+            if r.get("gate") not in ("plan-round", "plan-review", PLAN_RETURN_EVENT)]
     usable: list[tuple] = []
     rows_without_ts = 0
     for r in rows:
@@ -10465,6 +11277,9 @@ def outcomes_from_rows(rows: list[dict], acceptance_policy: str | None = None,
     merge_tree = None
     verdict_by_tree: dict = {}
     first = None  # (utc datetime, original string)
+    # plan-send-backs D7: a send-back is never a first activity, a row
+    # without a session, or an intervention; `gates stats --plans` reads it.
+    rows = [r for r in rows if r.get("gate") != PLAN_RETURN_EVENT]
     for r in rows:
         gate = r.get("gate")
         if gate == ACCEPTANCE_EVENT and not declared:
@@ -10646,6 +11461,79 @@ def outcomes_aggregate(per_change: list[dict], acceptance_policy: str | None = N
     }
 
 
+def plans_from_rows(rows: list[dict]) -> dict:
+    """Pure (plan-send-backs D6): one change's parsed ledger rows in, its
+    send-back counts out. A malformed send-back (sender or class missing or
+    outside its closed set) counts only in `data_quality.malformed_returns`.
+    A well-formed one without a usable `ts` counts in the totals and in
+    `data_quality.rows_without_ts`, never in `first_ts` or `months`. `months`
+    (each month of a dated send-back to every class) is for
+    `plans_aggregate`'s trend and is dropped before output."""
+    returns = 0
+    by = {s: 0 for s in PLAN_RETURN_SENDERS}
+    cls_counts = {c: 0 for c in PLAN_RETURN_CLASSES}
+    checker_returns: dict[str, int] = {}
+    resumes = 0
+    months: dict[str, dict] = {}
+    first = None  # (utc datetime, original string)
+    dq = {"malformed_returns": 0, "rows_without_ts": 0}
+    for r in rows:
+        gate = r.get("gate")
+        if gate == PLAN_RETURN_EVENT:
+            sender, cls = r.get("by"), r.get("cause")
+            if sender not in PLAN_RETURN_SENDERS or cls not in PLAN_RETURN_CLASSES:
+                dq["malformed_returns"] += 1
+                continue
+            returns += 1
+            by[sender] += 1
+            cls_counts[cls] += 1
+            ts = _stats_parse_ts(r.get("ts"))
+            if ts is None:
+                dq["rows_without_ts"] += 1
+                continue
+            key = _outcomes_utc(ts)
+            if first is None or key < first[0]:
+                first = (key, r.get("ts"))
+            month = months.setdefault(key.strftime("%Y-%m"), {c: 0 for c in PLAN_RETURN_CLASSES})
+            month[cls] += 1
+        elif gate == PLAN_REVIEW_EVENT and r.get("verdict") in ("findings", "question"):
+            checker = r.get("checker")
+            if isinstance(checker, str) and checker:
+                checker_returns[checker] = checker_returns.get(checker, 0) + 1
+        elif gate == PLAN_ROUND_EVENT and r.get("outcome") == "resume":
+            resumes += 1
+    return {"returns": returns, "by": by, "class": cls_counts,
+            "checker_returns": dict(sorted(checker_returns.items())), "resumes": resumes,
+            "first_ts": first[1] if first else None, "months": months,
+            "data_quality": dq}
+
+
+def plans_aggregate(per_change: list[dict]) -> dict:
+    """Pure: the `--all` view composed from `plans_from_rows` results. The
+    trend maps each month holding a dated send-back to every class."""
+    by = {s: 0 for s in PLAN_RETURN_SENDERS}
+    cls_counts = {c: 0 for c in PLAN_RETURN_CLASSES}
+    checker_returns: dict[str, int] = {}
+    returns = resumes = 0
+    trend: dict[str, dict] = {}
+    for c in per_change:
+        returns += c["returns"]
+        resumes += c["resumes"]
+        for k, n in c["by"].items():
+            by[k] += n
+        for k, n in c["class"].items():
+            cls_counts[k] += n
+        for k, n in c["checker_returns"].items():
+            checker_returns[k] = checker_returns.get(k, 0) + n
+        for month, counts in c["months"].items():
+            t = trend.setdefault(month, {k: 0 for k in PLAN_RETURN_CLASSES})
+            for k, n in counts.items():
+                t[k] += n
+    return {"returns": returns, "by": by, "class": cls_counts,
+            "checker_returns": dict(sorted(checker_returns.items())), "resumes": resumes,
+            "trend": dict(sorted(trend.items()))}
+
+
 def _token_bucket() -> dict:
     return {"total": 0, "models": {}}
 
@@ -10682,6 +11570,8 @@ def tokens_from_rows(rows: list[dict]) -> dict:
     per model and unattributed, with what is unrecorded disclosed -- the
     tasks the ledger knows with no counted usage row, and how much of the
     ledger's span (first row to last) no counted window covers."""
+    # plan-send-backs D7: a send-back is never part of the ledger's span.
+    rows = [r for r in rows if r.get("gate") != PLAN_RETURN_EVENT]
     usage = [r for r in rows if r.get("gate") == USAGE_EVENT]
     counted = [r for r in usage if usage_row_counted(r)]
     whole = _token_bucket()
@@ -11037,10 +11927,89 @@ def _outcomes_report(root: Path, changes: list[str], as_json: bool,
     return 0
 
 
+_PLANS_NOTE = (
+    "Send-backs are counted only where someone recorded them, and only on the ledgers "
+    "this checkout holds: a plan PR closed without merging keeps its rows on its plan "
+    "branch."
+)
+
+
+def _plans_counts(d: dict) -> str:
+    return ", ".join(f"{k} {n}" for k, n in d.items()) or "none"
+
+
+def _plans_format_human(doc: dict, show_aggregate: bool) -> str:
+    lines: list[str] = []
+
+    def block(c: dict) -> None:
+        lines.append(f"returns:         {c['returns']}")
+        lines.append(f"by sender:       {_plans_counts(c['by'])}")
+        lines.append(f"by class:        {_plans_counts(c['class'])}")
+        lines.append(f"checker returns: {_plans_counts(c['checker_returns'])}")
+        lines.append(f"resumes:         {c['resumes']}")
+
+    for c in doc["changes"]:
+        lines.append(f"=== {c['change']} ===")
+        block(c)
+        lines.append(f"first send-back: {c['first_ts'] or 'unknown'}")
+        lines.append("")
+    if show_aggregate:
+        a = doc["aggregate"]
+        lines.append("=== all changes ===")
+        block(a)
+        for month, counts in a["trend"].items():
+            lines.append(f"trend {month}: {_plans_counts(counts)}")
+        lines.append("")
+    dq = doc["data_quality"]
+    lines.append(
+        f"data quality: {dq['unparseable_lines']} unparseable line(s) skipped, "
+        f"{dq['rows_without_ts']} send-back row(s) had no usable timestamp, "
+        f"{dq['malformed_returns']} malformed send-back row(s)"
+    )
+    lines.append(_PLANS_NOTE)
+    return "\n".join(lines) + "\n"
+
+
+def _plans_report(root: Path, changes: list[str], as_json: bool, show_aggregate: bool) -> int:
+    """`gates stats --plans`: read and format only -- the arithmetic is in
+    `plans_from_rows` / `plans_aggregate`. JSON is one `sort_keys` document
+    with the same three top-level keys under any scope."""
+    full: list[dict] = []
+    dq_total = {"unparseable_lines": 0, "rows_without_ts": 0, "malformed_returns": 0}
+    for name in changes:
+        rows, skipped = _read_ledger_rows_and_skipped(root, name)
+        out = plans_from_rows(rows)
+        out["change"] = name
+        dq_total["unparseable_lines"] += skipped
+        for k in ("rows_without_ts", "malformed_returns"):
+            dq_total[k] += out["data_quality"][k]
+        full.append(out)
+    per_change = [{k: v for k, v in c.items() if k not in ("months", "data_quality")}
+                  for c in full]
+    doc = {"changes": per_change, "aggregate": plans_aggregate(full),
+           "data_quality": dq_total}
+    if as_json:
+        print(json.dumps(doc, sort_keys=True))
+    else:
+        sys.stdout.write(_plans_format_human(doc, show_aggregate))
+    return 0
+
+
 def cmd_stats(m: dict, root: Path, args) -> int:
     """CLI surface for gate economics (design D2: thin -- scope resolution,
     reading, and formatting only; all the math lives in `stats_from_rows`)."""
     idle_gap_ms = int(round(getattr(args, "idle_gap", DEFAULT_IDLE_GAP_MINUTES) * 60000))
+
+    if getattr(args, "plans", False):
+        # plan-send-backs D6: refused before anything is read.
+        clash = [flag for flag, on in (("--outcomes", getattr(args, "outcomes", False)),
+                                       ("--cost", getattr(args, "cost", False)),
+                                       ("--epic", bool(getattr(args, "epic", None)))) if on]
+        if clash:
+            print(f"gatedloop: `gates stats --plans` cannot be combined with "
+                  f"{', '.join(clash)}; it is a view of its own. Nothing was read.",
+                  file=sys.stderr)
+            return 1
 
     if getattr(args, "epic", None):
         # epic-linkage D6: the same per-change economics, grouped by child.
@@ -11077,6 +12046,10 @@ def cmd_stats(m: dict, root: Path, args) -> int:
             )
             return 1
         changes = [change]
+
+    if getattr(args, "plans", False):
+        return _plans_report(root, changes, getattr(args, "json", False),
+                             getattr(args, "all", False))
 
     if getattr(args, "outcomes", False):
         # escalation-outcomes D7: the same scope resolution and fail-loud
@@ -11158,7 +12131,31 @@ def _update_with_oracle_tags(h, tasks_text: str | None) -> None:
         h.update(f"{tid} {tag}\n".encode())
 
 
-def _approval_sha_worktree(root: Path, change: str) -> str | None:
+PREFLIGHT_TREE_KEY = "x-gatedloop-preflight-tree"
+_PREFLIGHT_TREE_RE = re.compile(r"^" + re.escape(PREFLIGHT_TREE_KEY) + r"[ \t]*:(.*)$", re.M)
+
+
+def _preflight_tree_value(openspec_yaml: str | None) -> str | None:
+    """The value of `x-gatedloop-preflight-tree` in a change's `.openspec.yaml`
+    text, stripped, or None when the key is absent (approved-tests D1)."""
+    if not openspec_yaml:
+        return None
+    m = _PREFLIGHT_TREE_RE.search(openspec_yaml)
+    if not m:
+        return None
+    return m.group(1).strip() or None
+
+
+def _update_with_preflight_tree(h, openspec_yaml: str | None) -> None:
+    """Bind the preflight snapshot's tree into an approval hash, only when the
+    key is present: a plan without it hashes exactly as before."""
+    value = _preflight_tree_value(openspec_yaml)
+    if value is None:
+        return
+    h.update(b".openspec.yaml#x-gatedloop-preflight-tree\n" + value.encode() + b"\n")
+
+
+def _approval_sha_worktree(root: Path, change: str, preflight: bool = True) -> str | None:
     change_dir = root / "openspec" / "changes" / change
     if not change_dir.exists():
         return None
@@ -11181,6 +12178,9 @@ def _approval_sha_worktree(root: Path, change: str) -> str | None:
         h.update(b"\n")
     tasks_md = change_dir / "tasks.md"
     _update_with_oracle_tags(h, tasks_md.read_text() if tasks_md.is_file() else None)
+    if preflight:
+        oy = change_dir / ".openspec.yaml"
+        _update_with_preflight_tree(h, oy.read_text() if oy.is_file() else None)
     return h.hexdigest()
 
 
@@ -11210,6 +12210,7 @@ def _approval_sha_ref(root: Path, change: str, ref: str) -> str | None:
         h.update(content.stdout.encode())
         h.update(b"\n")
     _update_with_oracle_tags(h, _blob_at(root, ref, f"{prefix}tasks.md"))
+    _update_with_preflight_tree(h, _blob_at(root, ref, f"{prefix}.openspec.yaml"))
     return h.hexdigest()
 
 
@@ -11397,6 +12398,7 @@ class _BatchPlanReader:
             h.update(content.encode())
             h.update(b"\n")
         _update_with_oracle_tags(h, blobs.get(f"{prefix}tasks.md"))
+        _update_with_preflight_tree(h, blobs.get(f"{prefix}.openspec.yaml"))
         return h.hexdigest()
 
 
@@ -12987,6 +13989,99 @@ def _staged_diff_paths(root: Path) -> list[str] | None:
     if out.returncode != 0:
         return None
     return [p for p in out.stdout.splitlines() if p.strip()]
+
+
+def _sync_own_paths(root: Path, change: str, staged_paths: list[str]) -> set[str]:
+    """The staged paths that are a qualifying sync's own result (design D1-D4
+    of `sync-merge-lock`): empty unless a one-parent merge in progress brings
+    a commit the merge target already contains. A path is the sync's own
+    when its staged state equals its state at `MERGE_HEAD`, in the tree
+    `git merge-tree --write-tree HEAD MERGE_HEAD` prints, or -- for the
+    change's `tasks.md` -- `MERGE_HEAD`'s text with `HEAD`'s ticks applied.
+    Anything else (a hand resolution, an edit after the merge started) is
+    not, and keeps counting as implementing."""
+    def git(*args, **kw):
+        return subprocess.run(["git", *args], cwd=root, capture_output=True, **kw)
+
+    mh_file = git("rev-parse", "--git-path", "MERGE_HEAD", text=True)
+    if mh_file.returncode != 0:
+        return set()
+    mh_path = Path(mh_file.stdout.strip())
+    if not mh_path.is_absolute():
+        mh_path = root / mh_path
+    try:
+        heads = mh_path.read_text().split()
+    except OSError:
+        return set()
+    if len(heads) != 1:
+        return set()
+    merge_head = heads[0]
+    target, _why = _resolve_merge_target(root)
+    if target is None:
+        return set()
+    if git("merge-base", "--is-ancestor", merge_head, target).returncode != 0:
+        return set()
+
+    staged: dict[str, str] = {}
+    ls = git("ls-files", "--stage", "-z")
+    if ls.returncode != 0:
+        return set()
+    for rec in ls.stdout.split(b"\0"):
+        meta, sep, path = rec.partition(b"\t")
+        parts = meta.split()
+        if sep and len(parts) == 3 and parts[2] == b"0":
+            staged[path.decode()] = parts[1].decode()
+
+    def state_in(tree_ish: str, path: str) -> str | None:
+        out = git("rev-parse", "--verify", "--quiet", f"{tree_ish}:{path}", text=True)
+        return out.stdout.strip() if out.returncode == 0 else None
+
+    merged_tree = None
+    mt = git("merge-tree", "--write-tree", "HEAD", merge_head, text=True)
+    if mt.returncode in (0, 1) and mt.stdout.strip():
+        merged_tree = mt.stdout.splitlines()[0].strip()
+
+    tasks_rel = f"openspec/changes/{change}/tasks.md"
+    expected_tasks = None
+    head_text = _blob_at(root, "HEAD", tasks_rel)
+    target_text = _blob_at(root, merge_head, tasks_rel)
+    if head_text is not None and target_text is not None:
+        ticked = _checked_task_ids(head_text)
+        present = {m.group(1) for m in map(_TASK_LINE_RE.match, target_text.splitlines()) if m}
+        if ticked <= present:
+            lines = []
+            for line in target_text.splitlines(keepends=True):
+                m = _TASK_LINE_RE.match(line)
+                if m and m.group(1) in ticked:
+                    line = re.sub(r"\[ \]", "[x]", line, count=1)
+                lines.append(line)
+            expected_tasks = "".join(lines)
+
+    own: set[str] = set()
+    for path in staged_paths:
+        if path not in staged:
+            if path in {p for p in _unmerged_paths(git)}:
+                continue  # still conflicted: not resolved by the sync
+        have = staged.get(path)
+        if have == state_in(merge_head, path):
+            own.add(path)
+        elif merged_tree is not None and have == state_in(merged_tree, path):
+            own.add(path)
+        elif path == tasks_rel and expected_tasks is not None and have is not None:
+            h = git("hash-object", "--stdin", input=expected_tasks.encode())
+            if h.returncode == 0 and h.stdout.decode().strip() == have:
+                own.add(path)
+    return own
+
+
+def _unmerged_paths(git) -> list[str]:
+    out = git("ls-files", "--unmerged", "-z")
+    paths = []
+    for rec in out.stdout.split(b"\0"):
+        _meta, sep, path = rec.partition(b"\t")
+        if sep:
+            paths.append(path.decode())
+    return paths
 
 
 def _staged_change_dirs(staged: list[str]) -> list[str]:
@@ -15423,6 +16518,29 @@ def _merge_prove_head(m: dict, root: Path, change: str, require_acceptance: bool
                 f"defect <N.M>` and its author; restore it on '{change}', then merge."
             )
 
+    # review-provenance D4: how each task's (and the authored set's) latest
+    # clean review ran. A task with no clean review is not this check's
+    # concern: review never gated a commit. A row with no `via` predates the
+    # field and counts as inline.
+    latest: dict = {}
+    for r in rows:
+        if r.get("gate") == "review" and r.get("exit") == 0:
+            key = "authored set" if r.get("scope") == "authored" else r.get("task")
+            if key:
+                latest[key] = r
+    inline = [k for k, r in latest.items() if r.get("via") != "subagent"]
+    if inline and ((m.get("loop") or {}).get("review") == "isolated"):
+        problems.append(
+            "gatedloop: `loop.review: isolated` refuses a review that ran inline; "
+            f"inline: {', '.join(str(k) for k in inline)}.\n  -> re-run each as the "
+            "`convention-review` subagent (staged index, then `gates review record clean`), then merge."
+        )
+    elif inline:
+        print(
+            f"gatedloop: merge — {len(inline)} review(s) ran inline "
+            "(loop.review: recorded; set isolated to refuse them)"
+        )
+
     if require_acceptance:
         rc, _out, err = _captured(_acceptance_check, m, root, argparse.Namespace(tree=tree, change=change))
         if rc != 0:
@@ -15733,6 +16851,36 @@ def _merge_archive(m: dict, root: Path, change: str, tip: str, position: dict) -
     return sha
 
 
+def _delete_preflight_branch(root: Path, change: str, remote: str | None) -> None:
+    """approved-tests D5: once the change is archived its preflight snapshot
+    has no use. Delete `gatedloop/preflight/<change>` locally and, where the
+    remote has it, there. A failed deletion prints the command to run and
+    never changes the caller's exit status; no branch anywhere prints nothing."""
+    branch = f"{PREFLIGHT_BRANCH_PREFIX}{change}"
+    ref = f"refs/heads/{branch}"
+    if _rev(root, ref) is not None:
+        gone = _git(root, "branch", "-D", branch)
+        if gone.returncode != 0:
+            print(f"gatedloop: could not delete the local branch '{branch}': "
+                  f"{(gone.stderr or gone.stdout).strip()} — run `git branch -D {branch}`.",
+                  file=sys.stderr)
+    if remote is None or _git(root, "remote", "get-url", remote).returncode != 0:
+        return
+    command = f"git push {remote} --delete {branch}"
+    listed = _git(root, "ls-remote", "--exit-code", remote, ref)
+    if listed.returncode == 2:
+        return
+    if listed.returncode == 0:
+        deleted = _git(root, "push", remote, "--delete", branch)
+        if deleted.returncode == 0:
+            return
+        detail = (deleted.stderr or deleted.stdout).strip().splitlines()
+    else:
+        detail = (listed.stderr or listed.stdout).strip().splitlines()
+    print(f"gatedloop: could not delete '{branch}' on {remote}"
+          f"{': ' + detail[-1] if detail else ''} — run `{command}`.", file=sys.stderr)
+
+
 def _merge_publish(root: Path, target: str, tip: str, position: dict) -> bool:
     """Step 6, second half: the one push. `False` when the target moved
     since the fetch (the caller retries from step 2 once)."""
@@ -15797,6 +16945,7 @@ def _merge_run(m: dict, root: Path, change: str) -> int:
             commits = _git(root, "rev-list", "--reverse", f"{tip}..HEAD").stdout.split()
             if _merge_publish(root, target, tip, position):
                 _merge_finish(root, target, position)
+                _delete_preflight_branch(root, change, _split_target(target)[0])
                 print(
                     f"gatedloop: merged '{change}' — {len(commits)} commit(s) "
                     f"({', '.join(c[:12] for c in commits)}) published to '{target}' in one push"
@@ -16227,6 +17376,7 @@ def cmd_record_merged(m: dict, root: Path, args) -> int:
         f"archived it in {new[:12]} ({len(files)} file(s)). Nothing was pushed — landing "
         f"this commit is the caller's.{accepted}"
     )
+    _delete_preflight_branch(root, change, "origin")
     if stale:
         print(stale, file=sys.stderr)
         return 1
@@ -16353,6 +17503,8 @@ def _build_parser() -> argparse.ArgumentParser:
         help="`authored`: the review over a change's whole authored test set, before implementation (default: a per-task review)",
     )
     sp_rec.set_defaults(fn=cmd_review)
+    sp_prov = review_sub.add_parser("provenance", help="called only by the bundled SubagentStop hook: record a review subagent's stop from the hook JSON on stdin")
+    sp_prov.set_defaults(fn=cmd_review)
 
     sp = sub.add_parser("halt", help="record why the loop stopped: a `halt` ledger row with a cause from the closed set")
     halt_sub = sp.add_subparsers(dest="halt_cmd", required=True)
@@ -16432,6 +17584,10 @@ def _build_parser() -> argparse.ArgumentParser:
     sp_th.add_argument("change")
     sp_th.add_argument("--task", help="re-record one task only; supersedes that task's earlier entry")
     sp_th.add_argument("--inline", action="store_true", help="the implementer authored these itself (loop.test-author: inline)")
+    sp_th.add_argument("--defend", metavar="WHY",
+                       help="answer the task's latest defect: re-hand off its tests unchanged and record this reason as a `test-defence` row (needs --task and --cite)")
+    sp_th.add_argument("--cite", action="append", default=[],
+                       help="evidence for --defend, repeatable: path, path:line, path:a-b or spec:<capability>#<scenario>")
     sp_th.add_argument("--dry-run", dest="dry_run", action="store_true",
                        help="run every refusal against the preflight store (all but the tag-drift comparison); record no row and write no git object")
     sp_th.set_defaults(fn=cmd_tests)
@@ -16449,6 +17605,8 @@ def _build_parser() -> argparse.ArgumentParser:
     sp_td.add_argument("--kind", required=True, choices=TEST_DEFECT_KINDS,
                        help="setup: the test cannot run as written; assertion: it asserts the wrong behaviour; green: it passed before any implementation")
     sp_td.add_argument("--detail", required=True, help="why the test is wrong")
+    sp_td.add_argument("--cite", action="append", default=[],
+                       help="evidence for a setup or assertion defect, repeatable: path, path:line, path:a-b or spec:<capability>#<scenario> (a green defect takes none)")
     sp_td.add_argument("--change", help="change name (default: current branch)")
     sp_td.set_defaults(fn=cmd_tests)
     sp_tw = tests_sub.add_parser("show", help="print the authoring state: author, each task's tests or reason, placement, defects")
@@ -16463,6 +17621,9 @@ def _build_parser() -> argparse.ArgumentParser:
     sp_tb.add_argument("--preflight", action="store_true",
                        help="write to the preflight store (.gatedloop/out/preflight/<change>/) and list the tasks an earlier round already authored")
     sp_tb.set_defaults(fn=cmd_tests)
+    sp_ta = tests_sub.add_parser("adopt", help="copy the approved preflight snapshot's tests into the holding area for every task whose inputs have not moved; prints adopted:, stale: and present: lines")
+    sp_ta.add_argument("change")
+    sp_ta.set_defaults(fn=cmd_tests)
 
     sp = sub.add_parser("plan", help="the plan preflight: check a plan, its tier and digest, its rounds and their record, and the preflight store")
     plan_sub = sp.add_subparsers(dest="plan_cmd", required=True)
@@ -16502,7 +17663,22 @@ def _build_parser() -> argparse.ArgumentParser:
     sp_pu = plan_sub.add_parser("resume", help="start a new plan loop with a fresh round budget, after a human's answer (a `plan-round` resume row)")
     sp_pu.add_argument("change")
     sp_pu.add_argument("--reason", required=True, help="what the human decided")
+    sp_pu.add_argument("--by", help="record the send-back that caused this resume: " + ", ".join(PLAN_RETURN_SENDERS))
+    sp_pu.add_argument("--class", dest="cls", help="the send-back's class, one of: " + ", ".join(PLAN_RETURN_CLASSES))
+    sp_pu.add_argument("--words", help="the sender's exact words")
+    sp_pu.add_argument("--words-file", metavar="PATH", help="a UTF-8 file holding the sender's words, kept exactly")
+    sp_pu.add_argument("--ref", help="where it was said")
+    sp_pu.add_argument("--detail", help="what `other` means")
     sp_pu.set_defaults(fn=cmd_plan)
+    sp_pw = plan_sub.add_parser("returned", help="record a send-back: who sent the plan back, its class and their exact words (a `plan-returned` row; decides nothing)")
+    sp_pw.add_argument("change")
+    sp_pw.add_argument("--by", required=True, help="the sender: " + ", ".join(PLAN_RETURN_SENDERS))
+    sp_pw.add_argument("--class", dest="cls", required=True, help="one of: " + ", ".join(PLAN_RETURN_CLASSES) + " (`other` requires --detail)")
+    sp_pw.add_argument("--words", help="what the sender said, exactly")
+    sp_pw.add_argument("--words-file", metavar="PATH", help="a UTF-8 file holding what the sender said, kept exactly")
+    sp_pw.add_argument("--ref", help="where it was said: a PR or comment URL, or nothing")
+    sp_pw.add_argument("--detail", help="what `other` means (required for it)")
+    sp_pw.set_defaults(fn=cmd_plan)
     sp_pz = plan_sub.add_parser("status", help="the plan loop's record from its rows: each loop and round, the tier's layers, each checker's verdict, every resume, the state")
     sp_pz.add_argument("change")
     fmt = sp_pz.add_mutually_exclusive_group()
@@ -16529,6 +17705,10 @@ def _build_parser() -> argparse.ArgumentParser:
     sp.add_argument(
         "--outcomes", action="store_true",
         help="report autonomy instead of cost: terminal state, hands-off verdict, halts by cause, interventions by kind",
+    )
+    sp.add_argument(
+        "--plans", action="store_true",
+        help="report why plans come back: send-backs by sender and class, the checkers' returns, resumes, and a monthly trend under --all",
     )
     sp.add_argument(
         "--cost", action="store_true",

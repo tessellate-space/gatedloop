@@ -92,7 +92,8 @@ class SwitchRepo(LockRepo):
                 "detail": detail, "kind": kind,
             })
         else:
-            self.must("tests", "defect", task, "--kind", kind, "--detail", detail)
+            self.must("tests", "defect", task, "--kind", kind, "--detail", detail,
+                      "--cite", f"{TEST_REL}:1")
         self.gated_commit(f"test defect: {task}")
 
 

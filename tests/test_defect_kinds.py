@@ -83,6 +83,10 @@ def _defect(root, kind, detail, task="1.1"):
     args = ["tests", "defect", task, "--detail", detail]
     if kind is not None:
         args += ["--kind", kind]
+    if kind in ("setup", "assertion"):
+        # checkable-disputes D1, D6: a defect under a handoff cites a file that
+        # resolves; `_repo` commits `.gates.yaml`.
+        args += ["--cite", ".gates.yaml:1"]
     return _run_gates(root, *args)
 
 

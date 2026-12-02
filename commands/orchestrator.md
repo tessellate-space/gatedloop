@@ -49,7 +49,26 @@ first dispatch.
    epics` reports. Ordering between unrelated changes is the user's, or yours where
    they left it to you; say which you chose and why.
 
-3. **Dispatch one lane per change**, up to the lane count the user gave:
+3. **Dispatch one lane per change**, up to the lane count the user gave.
+
+   **When the approved plan's `.openspec.yaml` carries `x-gatedloop-preflight-tree`
+   and the project does not declare `loop.test-author: inline`**, adopt the plan
+   loop's tests first, in this order (adopt runs only on the change's branch, and a
+   lane's implementer cannot dispatch the author):
+   1. Open the lane: `git worktree add ../lanes/<change> -b <change> <target>`.
+   2. In the lane worktree run `gates tests adopt <change>`. When it exits 1, remove
+      the lane (`git worktree remove ../lanes/<change>`, then `git branch -D <change>`),
+      report adopt's message to the user, and dispatch nothing for that change.
+   3. Read adopt's `stale:` line. Dispatch the `test-author` agent in the lane worktree
+      naming only the stale tasks (the whole change when adopt said there is nothing to
+      adopt). With no stale task, run `gates tests handoff <change>` there yourself.
+   4. Make the authoring commit in the lane (`git add .gatedloop/authored/<change>
+      .gatedloop/runs/<change>.jsonl`, the commit gate, then `git commit -m 'author
+      tests: <change>'`) and wait for `gates tests show <change> --json` to report
+      `"handoff": true`. Dispatch no authored-set review.
+   5. Dispatch the `tdd-implementer` as in step 3 below; its §4b sees the handoff.
+
+   Otherwise:
    1. Unless the project declares `loop.test-author: inline`, dispatch the
       `test-author` agent with the change name, and wait for `gates tests show <change>
       --json` to report `"handoff": true`.
@@ -62,8 +81,12 @@ first dispatch.
 4. **Watch the lanes by their committed ledger**, never by a message: the newest
    relevant row on the branch. `ready`, newer than any `halt`: go to step 5. `halt`:
    route it by cause. A `test-defect` detail goes back to the `test-author` agent for
-   that task, then the lane resumes; every other cause goes to the user, with its
-   detail.
+   that task, then the lane resumes. A halt whose detail begins `re-author` is
+   routed the same way, in the lane's worktree: dispatch the `test-author` agent for
+   each named task (it ends with `gates tests handoff <change> --task <N.M>`), then
+   the `convention-review` agent in authored-set mode over those tasks, then commit
+   the holding area and the ledger's handoff rows alone on the change branch, then
+   resume the lane. Every other cause goes to the user, with its detail.
 
 5. **Merge a ready lane** with `/gatedloop:merge <change>`, or dispatch the
    `merge-runner` agent when an agent should handle a mechanical conflict. Run it from

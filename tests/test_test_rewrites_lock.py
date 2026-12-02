@@ -229,7 +229,7 @@ class TestTheLockHoldsARewrite(unittest.TestCase):
             ran = _gates(lane, "run", "unit", "--task", "2.1")
             self.assertNotIn(ran.returncode, (0, 75))
             _must(lane, "tests", "defect", "2.1", "--kind", "assertion",
-                  "--detail", "asserts the wrong key")
+                  "--detail", "asserts the wrong key", "--cite", "tests/toolbar.test.ts:1")
             _git(lane, "add", "-A")
             result = _check(lane)
             self.assertEqual(result.returncode, 1, result.stdout)

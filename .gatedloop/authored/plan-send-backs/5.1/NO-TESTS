@@ -1,0 +1,1 @@
+Documentation only (SETUP.md, README.md, docs/status.md, docs/candidates.md): no behaviour any test of ours can see; its check is `python3 scripts/release docs` and `./bin/gates validate`.

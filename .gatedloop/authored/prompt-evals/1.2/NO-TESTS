@@ -1,1 +1,0 @@
-A bash scaffold and a surface entry in .gates.yaml/.gitignore; the scaffold runs only under a live eval run, and the gates validation already covers the manifest.

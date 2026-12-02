@@ -59,9 +59,34 @@ somewhere a human can grant it — this command is that somewhere.
    ```
    It runs no model, records nothing, and reports what the handoff would refuse after
    approval anyway. On a finding, amend the plan's artifacts and run it again. Then read
-   `preflight` from `gates plan check <name> --json`: under `skip`, go to step 6. Under
-   `run`, run the loop below on `plan/<name>`. The shim counts the rounds and computes
-   every exit; never count or declare them yourself.
+   `preflight` and `returns` from `gates plan check <name> --json`: under `preflight:
+   skip`, go to step 6, except that on an update to an open plan PR, or when a person
+   tells you the plan PR was closed without merging, you first record the send-back as
+   below: for an update, then go to step 6; for a closed PR, commit and push the ledger
+   as the last paragraph of this step says, and stop. Under `run`, run the loop below on
+   `plan/<name>`. The shim counts the rounds and computes every exit; never count or
+   declare them yourself.
+
+   **Recording a send-back (`returns`).** Under `returns: record`, when a human or a
+   non-checker session sends the plan back (an answer to a recorded question, a human's
+   decision after a stall that changes the plan, requested changes on the plan PR, a
+   defect found in review, a closed PR), record it **before amending**, whatever
+   `preflight` is, so the row carries the digests of the content that was sent back.
+   Write the sender's exact words, copied and never paraphrased, to a scratch file with
+   the host's file-writing tool, never through a shell argument, then run:
+   ```bash
+   gates plan returned <name> --by human|reviewer --class <class> --words-file <file> \
+     [--ref <PR or comment URL>] [--detail "<what other means>"]
+   ```
+   The classes are `scope` (what the change covers), `approach` (the design is wrong),
+   `spec-gap` (a missing requirement or scenario), `decision` (an open question
+   answered), `collision` (an ADR, number or file clash with another change), `drift`
+   (conflicts with the target), `safety` (a risk to data, security or a project's
+   work), `nit` (wording or presentation only, no change in behaviour) and `other`
+   (none of these; `--detail` is required and says what). Then amend. Never record a
+   checker's finding this way: the loop already records it as a `plan-review` row. A
+   stalled loop that a human resumes unchanged records nothing. Under `returns: skip`,
+   record nothing.
 
    a. **The tier.** `gates plan tier <name> --json`. When its `floor` is `light` and its
       classifier block says `provider: builtin` with no verdict yet (`tier` and
@@ -102,26 +127,37 @@ somewhere a human can grant it — this command is that somewhere.
       **amended** (a light pass whose lens had findings): amend the plan against them;
       the single pass is spent, so the loop ends there. **open**: amend the plan against
       the round's findings and go to (b). A finding is a reason to change the plan,
-      never a reason to edit a held test or a recorded row.
+      never a reason to edit a held test or a recorded row. After the loop's final
+      `gates plan save <name>`, `openspec/changes/<name>/.openspec.yaml` carries the new
+      `x-gatedloop-preflight-tree` line: step 6 stages it with the plan, so the approval
+      binds the tree.
    g. **A question or a stall stops the loop.** Do not open another round. The PR opens
       as a draft (step 7), with the question and its options, or the stall, at the top
-      of its body. After a human answers or decides, amend as they said, record it with
-      `gates plan resume <name> --reason "<what was decided>"`, and go to (b).
+      of its body. After a human answers or decides, record the send-back when the
+      answer changes the plan (under `returns: record`, as above), amend as they said,
+      record it with `gates plan resume <name> --reason "<what was decided>"` (a plain
+      resume, never with the send-back flags), and go to (b).
 
    **On an update to an open plan PR** (an amendment after review), run a new loop only
    when the plan's content moved: when the current `digests` that
    `gates plan status <name> --json` prints differ from its last round's (after a green
-   loop it says so as `green_round_moved`). Record the review with
-   `gates plan resume <name> --reason "<what the review changed>"` and go to (b). An edit
-   that moves neither digest (prose outside a `Plan tier:` line in the proposal, say)
-   runs none.
+   loop it says so as `green_round_moved`). Under `returns: record`, record the
+   review's requested changes first, as above, then amend. Record the review with a plain
+   `gates plan resume <name> --reason "<what the review changed>"` (never with the
+   send-back flags) and go to (b). An edit that moves neither digest (prose outside a
+   `Plan tier:` line in the proposal, say) runs none. When a person tells you the plan
+   PR was closed without merging, record the send-back, stage only
+   `.gatedloop/runs/<name>.jsonl`, run `gates run ci`, commit on `plan/<name>` with the
+   message `propose: <name> — record send-back`, push `plan/<name>` and stop, with no
+   step 7.
 
-6. **Commit the artifacts**, with the change's ledger when the loop wrote rows to it
-   (the record of which checkers ran on which content travels with the plan). Every
+6. **Commit the artifacts**, with the change's ledger whenever the file exists, whether
+   it holds loop rows, send-back rows or both (the record of which checkers ran on which
+   content, and of why the plan went back, travels with the plan). Every
    `git commit` is hook-gated on a fresh `ci` marker matching the staged tree (design
    D1) — this commit is no exception, so run the gate first:
    ```bash
-   git add openspec/changes/<name>
+   git add openspec/changes/<name>        # includes .openspec.yaml, with the saved preflight tree
    git add .gatedloop/runs/<name>.jsonl   # when it exists
    gates run ci
    git commit -m "propose: <name>"

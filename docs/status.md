@@ -30,6 +30,7 @@ mostly one host: Claude Code, locally and on the web.
 | A task's `rewrites:` clause (`gates tests show --diff`) | not yet | new in 0.11.1; covered by the `unittest` suite only, no real change has declared one |
 | `loop.ci-at: ready` and `loop.ci-scope: union` | not yet | new in 0.12.0; covered by the `unittest` suite only, no real change has run under either |
 | The plan loop (`loop.plan-preflight`, `gates plan …`, the `plan-review` agent) | not yet | new in 0.12.0; the shim side is covered by the `unittest` suite, including an end-to-end fixture loop, and the prompts have not run a real plan; it replaces the interim preflights adopters ran by hand |
+| Recording plan send-backs (`loop.plan-returns`, `gates plan returned`, `gates stats --plans`) | not yet | new, opt-in; the shim side is covered by the `unittest` suite, and the prompts have not run on a real plan |
 | The READY report's gate block (`gates ledger record-ready`) | lightly | this repository's own changes since `loop-hardening` |
 | `/gatedloop:feedback` | barely | built for reports that never came |
 
@@ -125,9 +126,10 @@ the plan PR, and nothing in approval, handoff or merge reads them. The tier's fl
 the paths a plan names, so a plan that names fewer paths computes a lower floor; the
 implementability lens flags a task that changes code without naming it. Declaring an
 external classifier sends the plan digest to that provider. The preflight's held tests
-are not yet the handed-off ones: the test author runs again after approval until
-`approved-tests` lands, and the `gatedloop/preflight/<change>` branch is deleted by hand
-once the change is archived.
+are the handed-off ones: the approved plan binds the snapshot's tree, `gates tests adopt`
+writes those tests into the holding area after approval, only tasks whose inputs moved go
+to the author again, and the `gatedloop/preflight/<change>` branch is deleted once the
+change is archived.
 
 ### A scoped `ci` or `unit` errs full on an unmatched path — *shipped*
 
