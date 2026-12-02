@@ -35,7 +35,7 @@ Opt-in by construction: a task changes behaviour only when its plan carries the 
   - `_tests_place`'s message for a preserve task;
   - `_lock_problems` and the completion walk, which exposes the commit that ticks each task;
   - `_task_oracle_problems`, for the new warning;
-  - a test-path predicate built on `_is_test_path`.
+  - a test-path predicate built on `_is_test_path`, and `_acceptance_patterns`, the `acceptance.match` expansion `_brief_acceptance_titles` already does, moved into one helper both call.
 - `agents/test-author.md`, `agents/tdd-implementer.md`, `skills/tdd-apply/SKILL.md` and `rules/plan-lenses.md`.
 - `docs/conventions.md` `### task-oracle-tags` and `templates/rules-doc.template.md`, with `openspec/config.yaml` regenerated. `adoption/catalog.json` gains a `preserve-oracle` item.
 - `README.md`, `SETUP.md`, `AUTOMATION.md`, `docs/stability.md` (the tag syntax), `schema/gates.schema.json` (the `loop.task-oracle` description) and `docs/candidates.md` (a test-path manifest key, deferred).

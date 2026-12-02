@@ -175,6 +175,11 @@ While a preserve task is in flight, `gates tests check` SHALL fail for each test
 - **WHEN** `acceptance.match` is `features/**/*.feature` and a preserve task's staged tree changes `features/login.feature`
 - **THEN** the commit is denied, naming the path
 
+#### Scenario: A braced acceptance glob
+
+- **WHEN** `acceptance.match` is `{features,acceptance}/**/*.feature` and a preserve task's staged tree changes `acceptance/login.feature`
+- **THEN** the commit is denied, naming the path
+
 ### Requirement: A preserve task's gate is green on its own tree
 
 For a preserve task in flight, `gates tests check` SHALL fail unless a run of the task's declared gate for that task, recorded after its latest `task-start`, exited 0 on a tree equal to the staged tree with the ledger left out. A precondition failure SHALL NOT count as a run. No red run SHALL be required.
@@ -218,10 +223,6 @@ For a preserve task in flight, `gates tests check` SHALL fail unless a run of th
 - **WHEN** preserve task 2.1 is checked at the ref and the branch's walk cannot run, as in a shallow clone that lacks the merge-base
 - **THEN** `gates tests check --ref <head>` fails, naming 2.1 and the ref, instead of skipping 2.1, and with no preserve task checked at the ref it judges no preserve condition
 
-#### Scenario: A checked preserve task that no commit ticks
-
-- **WHEN** preserve task 2.1 is checked at the ref, the walk ran, 2.1 is not checked at the seed, and no walked commit after the seed ticks 2.1
-- **THEN** `gates tests check --ref <head>` fails, naming 2.1 and the ref
 
 #### Scenario: A preserve task checked before the branch
 
