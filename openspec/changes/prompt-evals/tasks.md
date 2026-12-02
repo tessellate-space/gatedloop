@@ -2,7 +2,7 @@
 
 ## 1. Spike and fixture
 
-- [ ] 1.1 Spike, recorded in `evals/README.md`: using one throwaway case, establish whether `claude plugin eval . --scaffold` runs the scaffold in the case's cwd, whether the loaded plugin's `bin/` and `openspec` are on `PATH` there, whether a dispatched subagent's tool calls appear in the graded trace, whether a `regex` grader's `match` treats its pattern as a regular expression, whether a `not_contains` on a file the run moved away passes, and the pilot cost of one implementer run, one test-author run and one review run; adjust D2's secondary graders or D5's ceiling to the findings, and say so in the PR [oracle: none]
+- [x] 1.1 Spike, recorded in `evals/README.md`: using one throwaway case, establish whether `claude plugin eval . --scaffold` runs the scaffold in the case's cwd, whether the loaded plugin's `bin/` and `openspec` are on `PATH` there, whether a dispatched subagent's tool calls appear in the graded trace, whether a `regex` grader's `match` treats its pattern as a regular expression, whether a `not_contains` on a file the run moved away passes, and the pilot cost of one implementer run, one test-author run and one review run; adjust D2's secondary graders or D5's ceiling to the findings, and say so in the PR [oracle: none]
 - [ ] 1.2 Add `evals/_fixture/scaffold.sh <variant>` per design D6. It builds the `weak-spec`, `ready`, `hook-refusal`, `authored-call-sites`, `author-red`, `review-violation` and `review-clean` variants, and exits non-zero naming a missing `openspec`, `gates` or `git`. Add the `evals` surface to `.gates.yaml` and `evals/results/` to `.gitignore` (D7) [oracle: none]
 
 ## 2. Cases

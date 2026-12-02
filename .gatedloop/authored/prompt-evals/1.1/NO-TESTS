@@ -1,1 +1,0 @@
-Writes a spike report into evals/README.md; the report is prose findings, and no test can observe its content without being a wording check.
