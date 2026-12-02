@@ -6922,6 +6922,9 @@ def _restore_no_tests(m: dict, root: Path, change: str, task: str,
         return None
     try:
         placed = _active_placements(rows, _lock_completion(root, change, rows, "HEAD"))
+    except _CompletionUnavailable as unavailable:
+        return _tests_refuse(f"refusing the handoff of task {task} for '{change}' — "
+                             f"{unavailable}.")
     except _LedgerRewritten:
         placed = _active_placements(rows)
     if task in placed:
@@ -7026,6 +7029,8 @@ def _tests_handoff(m: dict, root: Path, args) -> int:
         # declarations silently. Re-authoring part of the set is `--task`.
         try:
             placed = _active_placements(rows, _lock_completion(root, change, rows, "HEAD"))
+        except _CompletionUnavailable as unavailable:
+            return _tests_refuse(f"refusing the full handoff for '{change}' — {unavailable}.")
         except _LedgerRewritten:
             placed = _active_placements(rows)
         dropped = sorted((t for t in placed if t not in held_tests and t not in reasons),
@@ -7344,6 +7349,18 @@ class _LedgerRewritten(Exception):
     parent: rows are append-only, so no order can be read from it."""
 
 
+class _CompletionUnavailable(Exception):
+    """lock-parity D2: the completion walk cannot run -- no merge target
+    resolves, or the head shares no merge-base with it (a shallow checkout,
+    unrelated histories). Deliberately not a `_LedgerRewritten`: every
+    caller that catches that one falls back to reading every task as
+    uncompleted, the degraded read this refusal exists to forbid."""
+
+
+_COMPLETION_REMEDY = ("fetch the full history, or set origin/HEAD "
+                      "(`git remote set-head origin --auto`)")
+
+
 def _blob_at(root: Path, commit: str, path: str) -> str | None:
     """`path`'s content at `commit`, or `None` when it has none there. The
     completion walk reads every blob through here -- two per commit."""
@@ -7384,29 +7401,45 @@ def _task_completion(root: Path, change: str, ref: str) -> _Completion:
     with the merge target up to `ref`, seeded with the first one's own first
     parent (lane-unstick D1), reading two blobs per commit: the ledger's
     row count and the checked task ids. Raises `_LedgerRewritten`, naming the
-    commit, where the ledger shrinks."""
+    commit, where the ledger shrinks, and `_CompletionUnavailable` when no
+    merge target resolves or the head shares no merge-base with it
+    (lock-parity D2): walking the head alone would read every task as
+    uncompleted."""
     sha = _rev(root, ref)
     if sha is None:
         return _Completion({}, [], set())
     commits = [sha]
-    target, _reason = _resolve_merge_target(root)
-    if target:
-        base = subprocess.run(["git", "merge-base", target, sha],
-                              cwd=root, capture_output=True, text=True)
-        if base.returncode == 0 and base.stdout.strip():
-            walk = subprocess.run(
-                ["git", "rev-list", "--first-parent", "--reverse", f"{base.stdout.strip()}..{sha}"],
-                cwd=root, capture_output=True, text=True,
-            )
-            walked = walk.stdout.split() if walk.returncode == 0 else []
-            if walked:
-                # lane-unstick D1: seed with the first walked commit's own
-                # first parent, never the merge-base. After a sync merge the
-                # merge-base is a target commit, whose ledger is the target's
-                # copy; comparing the lane's rows with it reads rows the
-                # target appended since the fork as the lane losing them.
-                seed = _git(root, "rev-parse", "--verify", "--quiet", f"{walked[0]}^1").stdout.strip()
-                commits = [seed or base.stdout.strip()] + walked
+    target, reason = _resolve_merge_target(root)
+    if target is None:
+        raise _CompletionUnavailable(
+            f"the lock cannot tell where the tasks of '{change}' were completed: no "
+            f"merge target resolves ({reason}), so a halt or test defect naming a task "
+            f"cannot be judged — refusing rather than reading every task as "
+            f"uncompleted; {_COMPLETION_REMEDY}"
+        )
+    base = subprocess.run(["git", "merge-base", target, sha],
+                          cwd=root, capture_output=True, text=True)
+    if base.returncode != 0 or not base.stdout.strip():
+        raise _CompletionUnavailable(
+            f"the lock cannot tell where the tasks of '{change}' were completed: "
+            f"{sha[:12]} shares no merge-base with '{target}' (a shallow checkout, or "
+            "unrelated histories), so a halt or test defect naming a task cannot be "
+            f"judged — refusing rather than reading every task as uncompleted; "
+            f"{_COMPLETION_REMEDY}"
+        )
+    walk = subprocess.run(
+        ["git", "rev-list", "--first-parent", "--reverse", f"{base.stdout.strip()}..{sha}"],
+        cwd=root, capture_output=True, text=True,
+    )
+    walked = walk.stdout.split() if walk.returncode == 0 else []
+    if walked:
+        # lane-unstick D1: seed with the first walked commit's own
+        # first parent, never the merge-base. After a sync merge the
+        # merge-base is a target commit, whose ledger is the target's
+        # copy; comparing the lane's rows with it reads rows the
+        # target appended since the fork as the lane losing them.
+        seed = _git(root, "rev-parse", "--verify", "--quiet", f"{walked[0]}^1").stdout.strip()
+        commits = [seed or base.stdout.strip()] + walked
     ledger_rel = f"{LEDGER_PREFIXES[0]}/{change}.jsonl"
     tasks_rel = f"openspec/changes/{change}/tasks.md"
     tick_at: dict[str, int] = {}
@@ -7433,7 +7466,8 @@ def _task_completion(root: Path, change: str, ref: str) -> _Completion:
 def _lock_completion(root: Path, change: str, rows: list[dict], ref: str) -> _Completion | None:
     """D2's completion for the lock at `ref`, walked only when a row could
     use it (a `halt` or `test-defect` naming a task); `None` otherwise.
-    Raises `_LedgerRewritten` where the ledger shrinks."""
+    Raises `_LedgerRewritten` where the ledger shrinks, and
+    `_CompletionUnavailable` where the walk cannot run (lock-parity D2)."""
     if not any(r.get("task") and r.get("gate") in (HALT_EVENT, TEST_DEFECT_EVENT) for r in rows):
         return None
     return _task_completion(root, change, ref)
@@ -7643,8 +7677,8 @@ def _lock_problems(root: Path, change: str, rows: list[dict], state: dict,
     commit, and the in-flight condition does not apply (nothing is staged)."""
     try:
         completion = _lock_completion(root, change, rows, at or "HEAD")
-    except _LedgerRewritten as rewritten:
-        return [str(rewritten)]
+    except (_LedgerRewritten, _CompletionUnavailable) as unreadable:
+        return [str(unreadable)]
     active = _active_placements(rows, completion)
     reopened = _reopened_tasks(rows, completion)
     problems: list[str] = []
@@ -7973,6 +8007,10 @@ def _lock_at_commit(root: Path, change: str, ref: str) -> _LockAtCommit:
     problems = _lock_problems(root, change, rows, state, blobs, None, at=sha)
     try:
         active = _active_placements(rows, _lock_completion(root, change, rows, sha))
+    except _CompletionUnavailable:
+        # lock-parity D2: the refusal is already in `problems`, and no task
+        # was verified -- the lists appear only in a passing summary.
+        return _LockAtCommit(change, sha, True, problems, [], [])
     except _LedgerRewritten:
         active = _active_placements(rows)  # the refusal is already in `problems`
     tasks = set(state["tests"]) | set(state["no_behaviour"]) | set(active)
@@ -8264,6 +8302,9 @@ def _tests_show_doc(m: dict, root: Path, change: str) -> dict:
     state = _authoring_state(rows)
     try:
         active = _active_placements(rows, _lock_completion(root, change, rows, "HEAD"))
+    except _CompletionUnavailable as unavailable:
+        # lock-parity D2: a report whose placements are unknown would mislead.
+        sys.exit(f"gatedloop: tests show — {unavailable}")
     except _LedgerRewritten:
         active = _active_placements(rows)
     # authored-test-kinds D3: each defect with its kind, so a mislabelled
