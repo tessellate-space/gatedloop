@@ -62,7 +62,7 @@ The human report, `--digest` without `--json`, prints per change a header `=== <
 
 ### D8: Contract files
 
-The flag changes the public surface, so `tests/contract.json` and `tests/parser-structure.json` are regenerated with their `--write` by the task that adds the flag, task 1.1 (a flag with a stale snapshot fails `ci`, so the two cannot be separate commits). The default `gates stats --json` top-level keys are unchanged, and a test pins that.
+The flag changes the public surface, so `tests/contract.json` and `tests/parser-structure.json` are regenerated with their `--write` by the task that adds the flag, task 1.1 (a flag with a stale snapshot fails `ci`, so the two cannot be separate commits). The default `gates stats --json` top-level keys are unchanged, and a test pins that: task 1.3 asserts each existing view's exact top-level keys (`--json`, `--cost --json`, `--outcomes --json`, `--plans --json`). The regenerated `tests/contract.json` cannot be that oracle, since task 1.1 rewrites it in the same commit that could leak a key.
 
 ## Risks / Trade-offs
 
