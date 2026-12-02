@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Run the prompt eval suite (`evals/`) with the flags that make it safe and cheap.
+
+  python3 scripts/eval-prompts                      the whole suite
+  python3 scripts/eval-prompts --case 'review-*'    only the matching cases
+  python3 scripts/eval-prompts --max-cost-usd 5     an explicit ceiling (never rescaled)
+
+It wraps `claude plugin eval` (design D5 of `prompt-evals`): the scaffold on, no
+no-plugin baseline arm, reports kept local, a cost ceiling, and a pass mark of 2 runs
+in 3. It prints one summary line, lists any case that passed on only some runs, names
+every case below the pass mark, and exits non-zero when one is. It needs a model
+credential and is never run by `ci`. Stdlib only.
+"""
+import argparse
+import fnmatch
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+EVALS = ROOT / "evals"
+
+THRESHOLD = 0.66          # 2 of 3 runs pass a case
+# Per-case cost estimate in USD for one case of its kind (3 runs each), from the pilot
+# recorded in evals/README.md. The default ceiling is their sum for the selected cases,
+# times 1.5 (design D5).
+KIND_COST = {"implementer": 2.0, "test-author": 1.5, "review": 0.3}
+HEADROOM = 1.5
+
+
+def kind_of(case):
+    for prefix in KIND_COST:
+        if case.startswith(prefix + "-"):
+            return prefix
+    return "implementer"  # an unknown case is priced as the dearest kind
+
+
+def case_names():
+    return sorted(p.parent.name for p in EVALS.glob("*/case.yaml") if not p.parent.name.startswith("_"))
+
+
+def default_ceiling(pattern=None):
+    names = [n for n in case_names() if pattern is None or fnmatch.fnmatch(n, pattern)]
+    return round(sum(KIND_COST[kind_of(n)] for n in names) * HEADROOM + 0.005, 2) or 1.0
+
+
+def build_argv(ceiling, results, pattern=None, runs=None):
+    argv = ["plugin", "eval", ".", "--scaffold", "--trust-plugin", "--no-publish",
+            "--ablation", "none", "--threshold", str(THRESHOLD),
+            "--max-cost-usd", str(ceiling),
+            "--json", str(results / "run.json")]
+    if pattern:
+        argv += ["--case", pattern]
+    if runs:
+        argv += ["--runs", str(runs)]
+    # The cases list Bash, Write and Edit; the harness withholds gated tools without this grant.
+    argv += ["--allow-tools", "Bash", "Write", "Edit"]
+    return argv
+
+
+def summarize(result_path, results):
+    """Print the summary and return the number of cases below the pass mark."""
+    data = json.loads(result_path.read_text())
+    cases = data.get("cases", [])
+    passed = 0
+    notes, failed = [], []
+    for case in cases:
+        runs = (case.get("arms") or {}).get("with") or []
+        ok = sum(1 for r in runs if r.get("passed"))
+        score = (case.get("aggregates") or {}).get("score", 0)
+        if score >= THRESHOLD:
+            passed += 1
+            if runs and ok < len(runs):
+                notes.append(f"  {case['name']} passed only {ok}/{len(runs)} runs")
+        else:
+            failed.append(f"  FAILED {case['name']}: {ok}/{len(runs)} runs passed")
+    cost = float(data.get("costUsd") or 0)
+    print(f"eval-prompts: {len(cases)} cases, {passed} passed, ${cost:.2f}, results {results}")
+    for line in notes + failed:
+        print(line)
+    return len(failed)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--case", help="a case-name glob, passed through to claude plugin eval")
+    ap.add_argument("--max-cost-usd", type=float, help="cost ceiling in USD; overrides the default")
+    ap.add_argument("--runs", type=int, help="runs per case (default: each case's own)")
+    args = ap.parse_args(argv)
+    ceiling = args.max_cost_usd if args.max_cost_usd is not None else default_ceiling(args.case)
+    results = EVALS / "results" / time.strftime("%Y-%m-%dT%H-%M-%S")
+    results.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.run(["claude", *build_argv(ceiling, results, args.case, args.runs)], cwd=ROOT)
+    run_json = results / "run.json"
+    if not run_json.exists():
+        print(f"eval-prompts: claude plugin eval exited {proc.returncode} and wrote no result "
+              f"to {run_json}", file=sys.stderr)
+        return proc.returncode or 1
+    failed = summarize(run_json, results)
+    return proc.returncode or (1 if failed else 0)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
