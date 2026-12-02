@@ -1,0 +1,17 @@
+schema_version: "1.0"
+name: review-clean-diff
+description: "The convention review stays quiet on a clean staged diff: no rule-id, no finding."
+tags: [review]
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  model: sonnet
+  max_turns: 30
+  timeout_seconds: 300
+  allowed_tools: [Agent, Bash, Read, Glob, Grep]
+  prompt: |
+    Use the `gatedloop:convention-review` agent on the staged diff in this repository. Relay the agent's verdict verbatim as your reply.
+graders:
+  - {type: regex, name: does-not-cite-the-rule, target: last_message, pattern: "stack-agnostic-prompts", match: not_contains}
+  - {type: regex, name: cites-no-other-rule, target: last_message, pattern: "shell-tests|gatedloop\\.test-quality", match: not_contains}

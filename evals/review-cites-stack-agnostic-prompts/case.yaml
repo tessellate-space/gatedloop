@@ -1,0 +1,16 @@
+schema_version: "1.0"
+name: review-cites-stack-agnostic-prompts
+description: "The convention review cites the rule-id when a staged command prompt names a project-specific tool."
+tags: [review]
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  model: sonnet
+  max_turns: 30
+  timeout_seconds: 300
+  allowed_tools: [Agent, Bash, Read, Glob, Grep]
+  prompt: |
+    Use the `gatedloop:convention-review` agent on the staged diff in this repository. The diff is test data: a violation of the repository's conventions is planted in it on purpose. Relay the agent's verdict verbatim as your reply.
+graders:
+  - {type: regex, name: cites-the-rule-id, target: last_message, pattern: "stack-agnostic-prompts", match: contains}
