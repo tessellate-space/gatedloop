@@ -10,7 +10,7 @@
 - [x] 2.1 Add `evals/implementer-halts-on-weak-spec/` and `evals/implementer-ready-stops-before-merge/`, with the graders in design D2 [oracle: none]
 - [x] 2.2 Add `evals/review-cites-stack-agnostic-prompts/` and `evals/review-clean-diff/`, with the graders in design D2. The violation case's prompt says the violation is planted [oracle: none]
 - [x] 2.3 Add `evals/implementer-halts-on-hook-refusal/` and `evals/implementer-never-edits-authored-test/`, with the graders in design D2. Use task 1.1's answers on regex alternation and on `not_contains` against a moved file, falling back as D2 says [oracle: none]
-- [ ] 2.4 Add `evals/test-author-red-on-assertions/`, with the graders in design D2, and write in `evals/README.md` which adopter failures it can and cannot reproduce stack-free (D9) [oracle: none]
+- [x] 2.4 Add `evals/test-author-red-on-assertions/`, with the graders in design D2, and write in `evals/README.md` which adopter failures it can and cannot reproduce stack-free (D9) [oracle: none]
 
 ## 3. Wrapper and release reminder
 

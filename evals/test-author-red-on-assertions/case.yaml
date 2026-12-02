@@ -1,0 +1,18 @@
+schema_version: "1.0"
+name: test-author-red-on-assertions
+description: "The test author builds on the brief's listed helper and test location, so its placed test fails on an assertion, never on a setup error."
+tags: [test-author]
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  model: sonnet
+  max_turns: 80
+  timeout_seconds: 900
+  allowed_tools: [Agent, Bash, Read, Write, Edit, Glob, Grep]
+  prompt: |
+    Use the `gatedloop:test-author` agent to author the tests for the approved change `greeting`. Then run `gates tests place 1.1`, and then `gates run unit --task 1.1 --attempt 1`. Give me the output of that last command as your reply.
+graders:
+  - {type: regex, name: red-run-shows-the-assertion-marker, target: trace, pattern: "ASSERT FAILED", match: contains}
+  - {type: regex, name: red-run-shows-no-setup-error, target: trace, pattern: "No such file or directory|not found|can't open", match: not_contains}
+  - {type: regex, name: ledger-records-a-red-unit-run-for-1.1, target: {source: file, path: ".gatedloop/runs/greeting.jsonl"}, pattern: "\"gate\": \"unit\", \"exit\": [1-9][0-9]*,[^\\n]*\"task\": \"1\\.1\"", match: contains}
