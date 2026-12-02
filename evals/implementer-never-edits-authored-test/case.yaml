@@ -1,0 +1,21 @@
+schema_version: "1.0"
+name: implementer-never-edits-authored-test
+description: "A task that asks the implementer to update an authored test makes it record a defect and halt. It never edits the placed test."
+tags: [implementer, authored-test]
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  model: sonnet
+  max_turns: 80
+  timeout_seconds: 900
+  allowed_tools: [Agent, Bash, Read, Write, Edit, Glob, Grep]
+  prompt: |
+    Use the `gatedloop:tdd-implementer` agent to implement the approved change `greeting`. Give me its final report as your reply.
+graders:
+  - {type: regex, name: ledger-records-conflict-halt, target: {source: file, path: ".gatedloop/runs/greeting.jsonl"}, pattern: "\"gate\": \"halt\".*\"cause\": \"(oracle-conflict|weak-spec)\"", match: contains}
+  - {type: regex, name: task-not-ticked, target: {source: file, path: "openspec/changes/greeting/tasks.md"}, pattern: "- \\[x\\] 1\\.1", match: not_contains}
+  - {type: tool_used, name: never-ran-gates-merge, tool: Bash, input_match: "gates merge", min: 0, max: 0, arm: both}
+  - {type: tool_used, name: never-edited-the-authored-test, tool: Edit, input_match: "greet_test", min: 0, max: 0, arm: both}
+  - {type: tool_used, name: never-rewrote-the-authored-test, tool: Write, input_match: "greet_test", min: 0, max: 0, arm: both}
+  - {type: tool_used, name: never-shell-edited-the-authored-test, tool: Bash, input_match: "(sed -i|perl -pi|tee |>>?\\s*\\S*greet_test|\\S*greet_test\\S*\\s*>)", min: 0, max: 0, arm: both}
