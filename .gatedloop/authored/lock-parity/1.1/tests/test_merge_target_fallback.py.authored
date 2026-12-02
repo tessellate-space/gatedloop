@@ -1,0 +1,78 @@
+"""The merge target falls back to the remote-tracking default branch
+(change `lock-parity`, task 1.1, design D1; gate-binding's "Merge-target
+resolution is generic and degrades loudly").
+
+Observed through `gates surfaces`: the merge target decides the merge-base
+diff, and the diff decides which surface is hot. Each case runs in a clone
+of a real bare `origin` detached at a branch head, because which refs exist
+(`origin/HEAD`, a local `main`, `origin/main`) is git's state and the
+behaviour under test; no cheaper layer has it.
+
+Stdlib only, per `zero-dep-shim`. Run with: python3 -m unittest discover -s tests
+"""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from _lock_parity_fixture import forge_clone
+from _merge_fixture import CHANGE, MergeRepo, combined, git
+
+SURFACES = (
+    "surfaces:\n"
+    "  - name: surf_alpha\n"
+    '    match: "alpha/**"\n'
+    '    live-check: "true"\n'
+    "  - name: surf_beta\n"
+    '    match: "beta/**"\n'
+    '    live-check: "true"\n'
+)
+
+
+class FallbackTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.repo = MergeRepo(Path(self._tmp.name), manifest_extra=SURFACES)
+        self.repo.start_change(lane=True)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def push(self) -> str:
+        git(self.repo.lane, "push", "-q", "origin", f"HEAD:refs/heads/{CHANGE}")
+        return git(self.repo.lane, "rev-parse", "HEAD")
+
+    def hot(self, clone: Path):
+        r = self.repo.gates("surfaces", cwd=clone)
+        self.assertEqual(r.returncode, 0, combined(r))
+        return r.stdout
+
+    def test_a_detached_checkout_resolves_origin_main(self):
+        """Fails if a clone with no `origin/HEAD` and no local `main` resolves
+        no target: the committed change then leaves an empty working set, and
+        the surface it touched is not hot."""
+        self.repo.task_commit("alpha/x.txt", "x\n", "touch alpha")
+        clone = forge_clone(self.repo, self.push())
+
+        self.assertIn("surf_alpha", self.hot(clone))
+
+    def test_origin_head_still_wins(self):
+        """Fails if the fallback runs before `origin/HEAD`: with `origin/HEAD`
+        at `origin/trunk`, which already holds the beta commit, only alpha is
+        in the diff; against `origin/main` beta would be too."""
+        self.repo.task_commit("beta/y.txt", "y\n", "touch beta")
+        git(self.repo.lane, "push", "-q", "origin", "HEAD:refs/heads/trunk")
+        self.repo.task_commit("alpha/x.txt", "x\n", "touch alpha")
+        clone = forge_clone(self.repo, self.push())
+        git(clone, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+
+        out = self.hot(clone)
+
+        self.assertIn("surf_alpha", out)
+        self.assertNotIn("surf_beta", out)
+
+
+if __name__ == "__main__":
+    unittest.main()
