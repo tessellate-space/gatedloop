@@ -261,6 +261,10 @@ Two more cases must refuse with D2's message, each naming its own cause:
 - the #257 shape in the forge-like clone after `git update-ref -d` of
   `refs/remotes/origin/main` (no target).
 
+Task 1.2's test (`tests/test_completion_unavailable.py`) pins both refusals, with the
+clone constructions described above; they are its red oracle. This characterization
+module does not repeat them.
+
 ## Interactions
 
 - **confirm-scoping** (#94) plans changes in `_select_scoped_gate` and `_merge_confirm`.

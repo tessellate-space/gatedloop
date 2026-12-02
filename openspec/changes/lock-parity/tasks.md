@@ -18,7 +18,7 @@
 
 ## 4. Parity
 
-- [ ] 4.1 Add `tests/test_lock_parity.py` (design D7). For each lane state, run `gates tests check` in the lane, `--ref HEAD` in the lane, and `--ref <sha> --change <c>` in a full clone of `origin` detached at the head, with no `origin/HEAD` and no local `main`, and assert one exit code and the same first problem. The states: clean; halt at a completed task; defect at a completed task re-placed with no new red run; byte-identical re-handoff of a reopened task; placed test edited past the hooks. The shallow case uses the construction in 1.2. Verify: the module passes under `gates run unit` [oracle: unit characterization]
+- [ ] 4.1 Add `tests/test_lock_parity.py` (design D7). For each lane state, run `gates tests check` in the lane, `--ref HEAD` in the lane, and `--ref <sha> --change <c>` in a full clone of `origin` detached at the head, with no `origin/HEAD` and no local `main`, and assert one exit code and the same first problem. The states: clean; halt at a completed task; defect at a completed task re-placed with no new red run; byte-identical re-handoff of a reopened task; placed test edited past the hooks. The shallow-clone and no-target refusals are pinned by task 1.2's test, and this module does not repeat them. Verify: the module passes under `gates run unit` [oracle: unit characterization]
 
 ## 5. Prompts and docs
 
