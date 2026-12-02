@@ -162,6 +162,14 @@ class EvalPromptsTest(unittest.TestCase):
         self.assertIn("1 passed", proc.stdout)
         self.assertIn("broken", proc.stdout + proc.stderr)
 
+    def test_a_failing_case_fails_the_run_even_when_claude_exits_zero(self):
+        # fails if the wrapper's exit only mirrors claude's, so a case below the pass mark
+        # in the recorded result exits zero when the runner itself reported success
+        proc = self.run_wrapper(cases=[case("steady", 3), case("broken", 1)], fake_exit=0)
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("1 passed", proc.stdout)
+        self.assertIn("broken", proc.stdout + proc.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
