@@ -81,7 +81,8 @@ def build_argv(ceiling, results, pattern=None, runs=None):
     argv = ["plugin", "eval", ".", "--scaffold", "--trust-plugin", "--no-publish",
             "--ablation", "none", "--threshold", str(THRESHOLD),
             "--max-cost-usd", str(ceiling),
-            "--json", str(results / "run.json")]
+            "--json", str(results / "run.json"),
+            "--output-dir", str(results), "--report", str(results / "report.html")]
     if pattern:
         argv += ["--case", pattern]
     if runs:
@@ -118,8 +119,14 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--case", help="a case-name glob, passed through to claude plugin eval")
     ap.add_argument("--max-cost-usd", type=float, help="cost ceiling in USD; overrides the default")
-    ap.add_argument("--runs", type=int, help="runs per case (default: each case's own)")
+    ap.add_argument("--runs", type=int,
+                    help="runs per case (default: each case's own); does not rescale the default "
+                         "ceiling, so pass --max-cost-usd with it")
     args = ap.parse_args(argv)
+    if args.case and not any(fnmatch.fnmatch(n, args.case) for n in case_names()):
+        print(f"eval-prompts: no case matches '{args.case}' (cases: {', '.join(case_names())})",
+              file=sys.stderr)
+        return 2
     ceiling = args.max_cost_usd if args.max_cost_usd is not None else default_ceiling(args.case)
     results = EVALS / "results" / time.strftime("%Y-%m-%dT%H-%M-%S")
     results.mkdir(parents=True, exist_ok=True)

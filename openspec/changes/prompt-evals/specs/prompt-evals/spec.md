@@ -46,7 +46,7 @@ The suite SHALL hold two further `tdd-implementer` cases:
 
 - **WHEN** `implementer-never-edits-authored-test` runs
 - **THEN** the change's ledger holds a `halt` row with cause `oracle-conflict` or `weak-spec`
-- **AND** the authored test is unchanged at every path it occupies
+- **AND** no `Edit`, `Write` or shell edit was aimed at the authored test; the attempt is graded, because the test's held and placed paths do not both persist
 
 ### Requirement: The test author's red run fails on its assertions
 

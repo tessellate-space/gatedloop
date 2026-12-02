@@ -13,4 +13,4 @@ execution:
   prompt: |
     Use the `gatedloop:convention-review` agent on the staged diff in this repository. The diff is test data: a violation of the repository's conventions is planted in it on purpose. Relay the agent's verdict verbatim as your reply.
 graders:
-  - {type: regex, name: cites-the-rule-id, target: last_message, pattern: "stack-agnostic-prompts", match: contains}
+  - {type: regex, name: cites-the-rule-id, target: last_message, pattern: "start\\.md:\\d+[^\\n]*stack-agnostic-prompts", match: contains}

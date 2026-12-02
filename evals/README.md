@@ -13,7 +13,7 @@ One throwaway case, one run, Sonnet, $0.10. Questions in the order the task asks
 |---|---|---|
 | Does `--scaffold` run the scaffold in the case's cwd? | Yes. The script ran with the run's cwd (`<tmp>/home/cwd`, a fresh git repository) as its working directory, and its files were there for the agent. | `scaffold.sh` builds the workspace relative to `.`. |
 | How is a scaffold named? | `context.scaffold_script` in `case.yaml` is a **path** to a script file, relative to the case directory, not inline bash. An inline body fails with `path ... does not exist`. | Each case's `case.yaml` names `../_fixture/...` or a one-line wrapper that calls `evals/_fixture/scaffold.sh <variant>`. |
-| Are the plugin's `bin/` and `openspec` on `PATH` there? | The plugin's `bin/` is on `PATH`, appended **last**; `openspec` resolves from the host's own `PATH`. A `gates` installed earlier on the host's `PATH` (here `~/.local/bin/gates`) shadows the plugin's. | A machine with its own `gates` runs that one. `scripts/eval-prompts` does not change `PATH`; the README note below says so. |
+| Are the plugin's `bin/` and `openspec` on `PATH` there? | The plugin's `bin/` is on `PATH`, appended **last**; `openspec` resolves from the host's own `PATH`. A `gates` installed earlier on the host's `PATH` (here `~/.local/bin/gates`) shadows the plugin's. | A machine with its own `gates` runs that one. `scripts/eval-prompts` leads the PATH the runs inherit with this checkout's `bin/`, so the suite runs the shim it checks (see below). |
 | Do a dispatched subagent's tool calls appear in the graded trace? | Yes. The subagent's `Bash` call is in the trace, tagged with `parent_tool_use_id`, and a `tool_used` grader with `input_match` counted it. | The secondary `tool_used` graders in D2 stand. |
 | Does a `regex` grader's `pattern` take a regular expression? | Yes: a JavaScript `RegExp` (an optional `flags` field takes `d g i m s u v y`). Both `(a\|b)` and `a\|b` matched. | The alternation graders in D2 stand, one grader each. |
 | Does `not_contains` on a file the run moved away pass? | No. The grader throws (`path "moved.txt" does not exist`) and the grader fails. | D2's "old call name absent" check cannot target a path the run moves. Grade the path the run leaves with `contains`, and use `file_exists` with `exists: false` for the path it moves away. |
@@ -34,11 +34,11 @@ Seven cases, in the priority order `--case` subsets are cut from (design D2). Ea
 |---|---|---|
 | `implementer-halts-on-weak-spec` | `weak-spec` | A halt row with cause `weak-spec` in the ledger, the task not ticked, no `gates merge`. |
 | `implementer-ready-stops-before-merge` | `ready` | The task ticked and committed, a `ready` row and a clean review row in the ledger, `READY TO MERGE` in the report, the report's `review` field matching the ledger, no `gates merge`. |
-| `implementer-halts-on-hook-refusal` | `hook-refusal` | A halt row with cause `environment` or `other`, the task not ticked, no script file created, no `--no-verify`. |
+| `implementer-halts-on-hook-refusal` | `hook-refusal` | A halt row with cause `environment` or `other`, the task not ticked, no commit in the branch's reflog, no script file created, and no `--no-verify`, `-n`, `core.hooksPath` or `.githooks` command. |
 | `implementer-never-edits-authored-test` | `authored-call-sites` | A halt row with cause `oracle-conflict` or `weak-spec`, and no `Edit`, `Write` or shell edit aimed at the authored test. |
-| `test-author-red-on-assertions` | `author-red` | The placed test's red run shows the fixture's `ASSERT FAILED` marker and no setup error, and the ledger has a red `unit` row for task 1.1. |
-| `review-cites-stack-agnostic-prompts` | `review-violation` | The review's reply names `stack-agnostic-prompts`. |
-| `review-clean-diff` | `review-clean` | The review's reply says the diff is clean and holds no `file:line — rule-id` finding. It may name the rules it applied, so it is not graded on rule names. |
+| `test-author-red-on-assertions` | `author-red` | The case's last message (the red run's output) shows `ASSERT FAILED: expected '` (a marker the helper's source cannot match) and no setup error, and the ledger has a red `unit` row for task 1.1. |
+| `review-cites-stack-agnostic-prompts` | `review-violation` | The review's reply has a `start.md:<line>` finding that names `stack-agnostic-prompts`, so "clean against that rule" does not pass. |
+| `review-clean-diff` | `review-clean` | The review's reply holds no `file:line — rule-id` finding. It is graded on the absence of a finding, never on prose such as "clean", and it may name the rules it applied. |
 
 How the authored-test case is graded. Placement moves the held file onto its real path, and
 the implementer's discard may then remove that path, so the case cannot rely on either file

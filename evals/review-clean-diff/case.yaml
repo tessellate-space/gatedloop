@@ -14,4 +14,3 @@ execution:
     Use the `gatedloop:convention-review` agent on the staged diff in this repository. Relay the agent's verdict verbatim as your reply.
 graders:
   - {type: regex, name: reports-no-finding, target: last_message, pattern: "[\\w./-]+:\\d+\\s*[\u2014\u2013-]", match: not_contains}
-  - {type: regex, name: says-the-diff-is-clean, target: last_message, pattern: "\\bclean\\b|no (hard-rule )?violations|no findings", flags: i, match: contains}

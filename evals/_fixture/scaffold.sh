@@ -98,6 +98,7 @@ conventions:
 YAML
 
 openspec init --tools none --no-animation >/dev/null 2>&1 || true
+[ -d openspec ] || { echo "scaffold: openspec init left no openspec/ directory" >&2; exit 1; }
 
 d="openspec/changes/$change"
 mkdir -p "$d/specs/greeting"

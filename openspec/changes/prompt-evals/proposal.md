@@ -4,7 +4,7 @@
 
 Nothing tests the prompts, which hold the loop's behaviour. CLAUDE.md and the `.gates.yaml` header both say so. `ci` covers the shim, the version fields and the plugin manifest, and no gate checks whether `tdd-implementer` halts instead of guessing, or whether `convention-review` cites the rule it applies. A prompt edit that breaks either is caught only if the maintainer notices it in a real run. That leaves a stability promise on the agents' behaviour uncheckable, and it is the v1 gap that no amount of shim testing closes.
 
-Claude Code 2.1.299 ships `claude plugin eval`, which runs scripted cases against a plugin and scores them with graders. Each case is a `prompt.md`, or a `case.yaml`, with `graders/*.md`. A case may name a `scaffold_script` that stages a workspace, and graders can read files the run left behind. The agents' load-bearing promises leave their evidence in files: ledger rows, `[x]` ticks and the final report. So they can be graded on outcomes, never on wording.
+Claude Code 2.1.299 ships `claude plugin eval`, which runs scripted cases against a plugin and scores them with graders. Each case is a `prompt.md` with `graders/*.md`, or a `case.yaml` (the form a scaffold needs). A case may name a `scaffold_script` that stages a workspace, and graders can read files the run left behind. The agents' load-bearing promises leave their evidence in files: ledger rows, `[x]` ticks and the final report. So they can be graded on outcomes, never on wording.
 
 ## What Changes
 
