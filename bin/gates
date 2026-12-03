@@ -997,6 +997,12 @@ def _errors(m: dict, root: Path) -> list[str]:
                     f"{' or '.join(repr(x) for x in PLAN_RETURNS_MODES)} "
                     f"(got {loop.get('plan-returns')!r})"
                 )
+            if "author-reads" in loop and loop.get("author-reads") not in AUTHOR_READS_MODES:
+                errs.append(
+                    "loop.author-reads must be "
+                    f"{' or '.join(repr(x) for x in AUTHOR_READS_MODES)} "
+                    f"(got {loop.get('author-reads')!r})"
+                )
             errs.extend(_plan_preflight_errors(loop))
             # retry-budget D5: the attempt budget, integers >= 0. `bool` is an
             # `int` subclass, so `true` is refused by name.
@@ -1073,8 +1079,11 @@ REVIEW_MODES = ("recorded", "isolated")
 # plan-send-backs D8: whether the propose path's prompts record a plan's
 # send-backs. `record`/`skip`, never `on`/`off`, for plan-preflight's reason.
 PLAN_RETURNS_MODES = ("record", "skip")
+# author-read-provenance D9: whether the test author's reads are recorded and
+# classified against its brief. `record`/`skip`, for plan-preflight's reason.
+AUTHOR_READS_MODES = ("record", "skip")
 LOOP_KEYS = ("test-author", "attempts", "fresh-restarts", "token-budget", "task-oracle", "ci-at",
-             "ci-scope", "plan-preflight", "review", "plan-returns")
+             "ci-scope", "plan-preflight", "review", "plan-returns", "author-reads")
 DEFAULT_LOOP_ATTEMPTS = 2
 DEFAULT_LOOP_FRESH_RESTARTS = 1
 
@@ -10890,6 +10899,13 @@ def _plan_returns_mode(m: dict) -> str:
     loop = m.get("loop") if isinstance(m.get("loop"), dict) else {}
     v = loop.get("plan-returns")
     return v if v in PLAN_RETURNS_MODES else "skip"
+
+
+def _author_reads_mode(m: dict) -> str:
+    """The effective `loop.author-reads` (author-read-provenance D9): `record`
+    only when declared; `skip` otherwise."""
+    loop = m.get("loop") if isinstance(m.get("loop"), dict) else {}
+    return "record" if loop.get("author-reads") == "record" else "skip"
 
 
 def _plan_check_doc(m: dict, root: Path, change: str, against: str | None = None,
