@@ -28,10 +28,9 @@ from unittest import mock
 
 import _lock_fixture
 from _lock_fixture import TEST_BASE, TEST_REL, TEST_V1, TEST_V2, LockRepo
+from _lock_parity_fixture import HOLDING, TASKS_REL, THREE_TASKS, done, plan, target_commit
 from _merge_fixture import CHANGE, LEDGER_REL, combined, git, rows_from_text
 
-TASKS_REL = f"openspec/changes/{CHANGE}/tasks.md"
-HOLDING = f".gatedloop/authored/{CHANGE}"
 LEGACY_REL = "tests/test_legacy.py"
 OTHER_REL = "tests/test_other.py"
 OTHER_V1 = "def test_other():\n    assert other() == 3\n"
@@ -40,61 +39,6 @@ NOT_PLACED = "its authored tests are not placed"
 
 def tasks_md(*lines: str) -> str:
     return "## 1. Do it\n\n" + "\n".join(lines) + "\n"
-
-
-THREE_TASKS = tasks_md(
-    "- [ ] 1.1 Add the thing",
-    "- [ ] 1.2 Extend the thing",
-    "- [ ] 1.3 Document it",
-)
-
-
-def plan(repo: LockRepo, tasks: str, files: dict | None = None) -> None:
-    """Land the plan (and any pre-existing project file) on `main` and push it,
-    before the change branch is cut."""
-    p = repo.primary
-    for rel, content in {TASKS_REL: tasks, **(files or {})}.items():
-        f = p / rel
-        f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(content)
-    repo.approve_plan()
-    git(p, "add", "-A")
-    git(p, "commit", "-q", "-m", "plan: amended")
-    git(p, "push", "-q", "origin", "HEAD:main")
-
-
-def target_commit(repo: LockRepo, files: dict, subject: str = "upstream change") -> None:
-    """Another integrator lands a commit on origin's main; a `None` content
-    deletes the file. The lane then fetches it."""
-    other = repo.other
-    git(other, "pull", "-q", "--ff-only", "origin", "main")
-    for rel, content in files.items():
-        f = other / rel
-        if content is None:
-            f.unlink()
-        else:
-            f.parent.mkdir(parents=True, exist_ok=True)
-            f.write_text(content)
-    git(other, "add", "-A")
-    git(other, "commit", "-q", "-m", subject)
-    git(other, "push", "-q", "origin", "HEAD:main")
-    git(repo.lane, "fetch", "-q", "origin")
-
-
-def tick(repo: LockRepo, task: str) -> None:
-    f = repo.lane / TASKS_REL
-    f.write_text(f.read_text().replace(f"- [ ] {task} ", f"- [x] {task} "))
-
-
-def done(repo: LockRepo, task: str, extra: dict | None = None) -> str:
-    """One task the loop's way: place, red, implement, tick, gated commit."""
-    repo.place(task)
-    repo.red(task)
-    repo.write(f"src/task_{task.replace('.', '_')}.txt", f"task {task}\n")
-    for rel, content in (extra or {}).items():
-        repo.write(rel, content)
-    tick(repo, task)
-    return repo.gated_commit(f"task {task}", task)
 
 
 class SyncOfTheTargetTest(unittest.TestCase):
@@ -262,12 +206,14 @@ class SyncOfTheTargetTest(unittest.TestCase):
 
     def test_no_resolvable_merge_target(self):
         """Fails if a sync is exempt when the merge target cannot be resolved:
-        with no `origin/HEAD` and no local main or master there is nothing the
-        incoming commit can be proven reachable from."""
+        with no `origin/HEAD`, no local main or master and no remote-tracking
+        `origin/main` there is nothing the incoming commit can be proven
+        reachable from."""
         target_commit(self.repo, {"upstream.txt": "from the target\n"})
         git(self.repo.lane, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
         git(self.repo.primary, "branch", "-m", "main", "trunk")
         self.sync()
+        git(self.repo.lane, "update-ref", "-d", "refs/remotes/origin/main")
 
         self.assertEqual((self.repo.lane / "upstream.txt").read_text(), "from the target\n")
         self.assert_refused_unplaced(self.check())

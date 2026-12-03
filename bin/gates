@@ -3374,10 +3374,19 @@ def _changed_files(args) -> list[str]:
 
 def _resolve_merge_target(root: Path) -> tuple[str | None, str | None]:
     """Resolve the merge target generically (design D2), without hard-coding
-    a branch name: the remote's default branch via `origin/HEAD`, else a
-    local `main`, else a local `master`. Returns `(target, None)` on success
-    — `target` is a ref git accepts directly (e.g. `origin/main` or `main`)
-    — or `(None, reason)` when nothing resolves.
+    a branch name. Five steps, in order:
+
+    1. the remote's default branch via `origin/HEAD`;
+    2. a local `main`;
+    3. a local `master`;
+    4. the remote-tracking `origin/main`;
+    5. the remote-tracking `origin/master`.
+
+    Steps 4 and 5 (lock-parity D1) run only when nothing earlier resolves --
+    a CI checkout detached at a pull request's head, with no `origin/HEAD`
+    and no local branch. Returns `(target, None)` on success — `target` is
+    a ref git accepts directly (e.g. `origin/main` or `main`) — or
+    `(None, reason)` when nothing resolves.
     """
     def _exists(ref: str) -> bool:
         try:
@@ -3405,7 +3414,12 @@ def _resolve_merge_target(root: Path) -> tuple[str | None, str | None]:
         if _exists(f"refs/heads/{candidate}"):
             return candidate, None
 
-    return None, "no origin/HEAD, local 'main', or local 'master' found"
+    for candidate in ("main", "master"):
+        if _exists(f"refs/remotes/origin/{candidate}"):
+            return f"origin/{candidate}", None
+
+    return None, ("no origin/HEAD, local 'main' or 'master', or remote-tracking "
+                  "'origin/main' or 'origin/master' found")
 
 
 def _merge_base_diff(root: Path, target: str) -> list[str] | None:
@@ -6938,6 +6952,9 @@ def _restore_no_tests(m: dict, root: Path, change: str, task: str,
         return None
     try:
         placed = _active_placements(rows, _lock_completion(root, change, rows, "HEAD"))
+    except _CompletionUnavailable as unavailable:
+        return _tests_refuse(f"refusing the handoff of task {task} for '{change}' — "
+                             f"{unavailable}.")
     except _LedgerRewritten:
         placed = _active_placements(rows)
     if task in placed:
@@ -6981,6 +6998,34 @@ def _defence_flag_refusal(args) -> int | None:
         return _tests_refuse("refusing --defend without a --cite — a defence points "
                              f"at its evidence, of the forms {CITATION_FORMS}.")
     return None
+
+
+def _remove_kept_holding(root: Path, change: str, task: str, area: Path,
+                         files: dict[str, Path]) -> None:
+    """lock-parity D4: the re-handoff just recorded put `task`'s voided
+    placement back in force, so its holding files go, as `gates tests place`
+    would remove them; the placed paths already hold the content."""
+    removed = []
+    for _path, f in sorted(files.items()):
+        try:
+            f.unlink()
+        except OSError:
+            continue
+        removed.append(f.relative_to(root).as_posix())
+    held_dir = area / task
+    for d in sorted((p for p in held_dir.rglob("*") if p.is_dir()),
+                    key=lambda p: len(p.parts), reverse=True) + [held_dir]:
+        try:
+            d.rmdir()
+        except OSError:
+            pass
+    where = held_dir.relative_to(root).as_posix()
+    print(
+        f"gatedloop: task {task}'s placement stays in force — this re-handoff is "
+        "byte-identical to its placed tests, so nothing is re-placed and its first "
+        f"red run stays the record. Removed its holding files: {', '.join(removed) or where}. "
+        f"Stage the removal: `git add -A {where}`"
+    )
 
 
 def _tests_handoff(m: dict, root: Path, args) -> int:
@@ -7037,12 +7082,29 @@ def _tests_handoff(m: dict, root: Path, args) -> int:
         )
 
     rows = _read_ledger_rows(root, change)
+    kept_before: set[str] = set()
+    completion = None
+    if only is not None:
+        # lock-parity D4: whether this handoff keeps a reopened task's
+        # placement depends on the completion walk, so every per-task
+        # handoff, a dry run included, walks -- and refuses with D2's cause,
+        # writing and removing nothing, when the walk cannot run.
+        try:
+            completion = _lock_completion(root, change, rows, "HEAD")
+        except _CompletionUnavailable as unavailable:
+            return _tests_refuse(f"refusing the handoff of task {only} for '{change}' — "
+                                 f"{unavailable}.")
+        except _LedgerRewritten:
+            completion = None
+        kept_before = set(_active_placements(rows, completion))
     if only is None:
         # loop-hardening D10: a full handoff states the whole set, so one
         # missing a placed task would drop that task's tests and its
         # declarations silently. Re-authoring part of the set is `--task`.
         try:
             placed = _active_placements(rows, _lock_completion(root, change, rows, "HEAD"))
+        except _CompletionUnavailable as unavailable:
+            return _tests_refuse(f"refusing the full handoff for '{change}' — {unavailable}.")
         except _LedgerRewritten:
             placed = _active_placements(rows)
         dropped = sorted((t for t in placed if t not in held_tests and t not in reasons),
@@ -7123,6 +7185,9 @@ def _tests_handoff(m: dict, root: Path, args) -> int:
             (area / ADOPTED_FILE).unlink()
         except OSError:
             pass
+    if only is not None and only not in kept_before and only in _active_placements(
+            _read_ledger_rows(root, change), completion):
+        _remove_kept_holding(root, change, only, area, held_tests.get(only, {}))
     if defend is not None:
         _append_ledger_row(root, {
             "ts": _now_iso(), "gate": TEST_DEFENCE_EVENT, "exit": None, "duration_ms": 0,
@@ -7361,6 +7426,18 @@ class _LedgerRewritten(Exception):
     parent: rows are append-only, so no order can be read from it."""
 
 
+class _CompletionUnavailable(Exception):
+    """lock-parity D2: the completion walk cannot run -- no merge target
+    resolves, or the head shares no merge-base with it (a shallow checkout,
+    unrelated histories). Deliberately not a `_LedgerRewritten`: every
+    caller that catches that one falls back to reading every task as
+    uncompleted, the degraded read this refusal exists to forbid."""
+
+
+_COMPLETION_REMEDY = ("fetch the full history, or set origin/HEAD "
+                      "(`git remote set-head origin --auto`)")
+
+
 def _blob_at(root: Path, commit: str, path: str) -> str | None:
     """`path`'s content at `commit`, or `None` when it has none there. The
     completion walk reads every blob through here -- two per commit."""
@@ -7401,29 +7478,45 @@ def _task_completion(root: Path, change: str, ref: str) -> _Completion:
     with the merge target up to `ref`, seeded with the first one's own first
     parent (lane-unstick D1), reading two blobs per commit: the ledger's
     row count and the checked task ids. Raises `_LedgerRewritten`, naming the
-    commit, where the ledger shrinks."""
+    commit, where the ledger shrinks, and `_CompletionUnavailable` when no
+    merge target resolves or the head shares no merge-base with it
+    (lock-parity D2): walking the head alone would read every task as
+    uncompleted."""
     sha = _rev(root, ref)
     if sha is None:
         return _Completion({}, [], set())
     commits = [sha]
-    target, _reason = _resolve_merge_target(root)
-    if target:
-        base = subprocess.run(["git", "merge-base", target, sha],
-                              cwd=root, capture_output=True, text=True)
-        if base.returncode == 0 and base.stdout.strip():
-            walk = subprocess.run(
-                ["git", "rev-list", "--first-parent", "--reverse", f"{base.stdout.strip()}..{sha}"],
-                cwd=root, capture_output=True, text=True,
-            )
-            walked = walk.stdout.split() if walk.returncode == 0 else []
-            if walked:
-                # lane-unstick D1: seed with the first walked commit's own
-                # first parent, never the merge-base. After a sync merge the
-                # merge-base is a target commit, whose ledger is the target's
-                # copy; comparing the lane's rows with it reads rows the
-                # target appended since the fork as the lane losing them.
-                seed = _git(root, "rev-parse", "--verify", "--quiet", f"{walked[0]}^1").stdout.strip()
-                commits = [seed or base.stdout.strip()] + walked
+    target, reason = _resolve_merge_target(root)
+    if target is None:
+        raise _CompletionUnavailable(
+            f"the lock cannot tell where the tasks of '{change}' were completed: no "
+            f"merge target resolves ({reason}), so a halt or test defect naming a task "
+            f"cannot be judged — refusing rather than reading every task as "
+            f"uncompleted; {_COMPLETION_REMEDY}"
+        )
+    base = subprocess.run(["git", "merge-base", target, sha],
+                          cwd=root, capture_output=True, text=True)
+    if base.returncode != 0 or not base.stdout.strip():
+        raise _CompletionUnavailable(
+            f"the lock cannot tell where the tasks of '{change}' were completed: "
+            f"{sha[:12]} shares no merge-base with '{target}' (a shallow checkout, or "
+            "unrelated histories), so a halt or test defect naming a task cannot be "
+            f"judged — refusing rather than reading every task as uncompleted; "
+            f"{_COMPLETION_REMEDY}"
+        )
+    walk = subprocess.run(
+        ["git", "rev-list", "--first-parent", "--reverse", f"{base.stdout.strip()}..{sha}"],
+        cwd=root, capture_output=True, text=True,
+    )
+    walked = walk.stdout.split() if walk.returncode == 0 else []
+    if walked:
+        # lane-unstick D1: seed with the first walked commit's own
+        # first parent, never the merge-base. After a sync merge the
+        # merge-base is a target commit, whose ledger is the target's
+        # copy; comparing the lane's rows with it reads rows the
+        # target appended since the fork as the lane losing them.
+        seed = _git(root, "rev-parse", "--verify", "--quiet", f"{walked[0]}^1").stdout.strip()
+        commits = [seed or base.stdout.strip()] + walked
     ledger_rel = f"{LEDGER_PREFIXES[0]}/{change}.jsonl"
     tasks_rel = f"openspec/changes/{change}/tasks.md"
     tick_at: dict[str, int] = {}
@@ -7450,7 +7543,8 @@ def _task_completion(root: Path, change: str, ref: str) -> _Completion:
 def _lock_completion(root: Path, change: str, rows: list[dict], ref: str) -> _Completion | None:
     """D2's completion for the lock at `ref`, walked only when a row could
     use it (a `halt` or `test-defect` naming a task); `None` otherwise.
-    Raises `_LedgerRewritten` where the ledger shrinks."""
+    Raises `_LedgerRewritten` where the ledger shrinks, and
+    `_CompletionUnavailable` where the walk cannot run (lock-parity D2)."""
     if not any(r.get("task") and r.get("gate") in (HALT_EVENT, TEST_DEFECT_EVENT) for r in rows):
         return None
     return _task_completion(root, change, ref)
@@ -7463,18 +7557,40 @@ def _active_placements(rows: list[dict], completion: _Completion | None = None
     back to the author and are placed again before it is implemented. A later
     `halt` voids it only at a task not completed at that row (D3, with
     `completion` from D2): the restart that follows places again, while a
-    halt at a finished task means "wait" and says nothing about its tests."""
+    halt at a finished task means "wait" and says nothing about its tests.
+
+    lock-parity D4: a placement a `test-defect` voided at a completed task
+    is back in force, at its voided index, from a later per-task handoff of
+    that task whose `tests[task]` is byte-identical to it (same paths, same
+    blobs) and which declares it neither behaviour-free nor
+    characterization. A changed re-handoff leaves it void, and a defect in
+    flight never qualifies."""
     latest: dict[str, tuple[int, dict]] = {}
+    voided: dict[str, tuple[int, dict]] = {}
     for i, r in enumerate(rows):
         gate, task = r.get("gate"), r.get("task")
         if not task:
             continue
         if gate == TESTS_PLACED_EVENT:
             latest[task] = (i, dict((r.get("tests") or {}).get(task) or {}))
+            voided.pop(task, None)
         elif gate == HALT_EVENT and completion is not None and completion.completed(task, i):
             continue
         elif gate in (TEST_DEFECT_EVENT, HALT_EVENT):
-            latest.pop(task, None)
+            placed = latest.pop(task, None)
+            if (gate == TEST_DEFECT_EVENT and completion is not None
+                    and completion.completed(task, i)):
+                if placed is not None:
+                    voided[task] = placed
+            else:
+                voided.pop(task, None)
+        elif gate == TESTS_HANDOFF_EVENT and task in voided:
+            index, paths = voided[task]
+            if (dict((r.get("tests") or {}).get(task) or {}) == paths
+                    and task not in (r.get("no_behaviour") or {})
+                    and task not in (r.get("characterization") or {})):
+                latest[task] = (index, paths)
+                del voided[task]
     return latest
 
 
@@ -7589,6 +7705,38 @@ def _oracles_in_tree(root: Path, change: str, blobs: dict[str, str]) -> dict[str
     return {tid: oracle for tid, _text, oracle in _task_lines_text(text or "")}
 
 
+def _restarted_unplaced(rows: list[dict], task: str) -> dict[str, str] | None:
+    """lock-parity D6: `{path: blob}` of `task`'s last placement when its
+    latest `restart` row follows that placement (the restart came after the
+    placement was voided), else `None`. The one place a later grant row
+    would be read too."""
+    placed_at, placed, restart_at = None, None, None
+    for i, r in enumerate(rows):
+        if r.get("task") != task:
+            continue
+        if r.get("gate") == TESTS_PLACED_EVENT:
+            placed_at, placed = i, dict((r.get("tests") or {}).get(task) or {})
+        elif r.get("gate") == RESTART_EVENT:
+            restart_at = i
+    if placed_at is None or restart_at is None or restart_at < placed_at:
+        return None
+    return placed
+
+
+def _restart_leftovers(root: Path, change: str, rows: list[dict], task: str,
+                       staged: dict[str, str], staged_paths: list[str],
+                       sync_own: set[str]) -> list[str]:
+    """lock-parity D6: the staged paths, not the sync's own, that a
+    restarted `task`'s halted attempt left: a placed path at its last placed
+    blob, or the removal of one of its holding files."""
+    placed = _restarted_unplaced(rows, task)
+    if placed is None:
+        return []
+    holding = {_holding_rel(root, change, task, path) for path in placed}
+    return [p for p in staged_paths if p not in sync_own and (
+        (p in placed and staged.get(p) == placed[p]) or (p in holding and p not in staged))]
+
+
 def _current_task_after_handoff(rows: list[dict]) -> str | None:
     """The task the loop is in: the latest `task-start` recorded after the
     latest full handoff. `None` during the authoring phase itself."""
@@ -7660,8 +7808,8 @@ def _lock_problems(root: Path, change: str, rows: list[dict], state: dict,
     commit, and the in-flight condition does not apply (nothing is staged)."""
     try:
         completion = _lock_completion(root, change, rows, at or "HEAD")
-    except _LedgerRewritten as rewritten:
-        return [str(rewritten)]
+    except (_LedgerRewritten, _CompletionUnavailable) as unreadable:
+        return [str(unreadable)]
     active = _active_placements(rows, completion)
     reopened = _reopened_tasks(rows, completion)
     problems: list[str] = []
@@ -7701,6 +7849,7 @@ def _lock_problems(root: Path, change: str, rows: list[dict], state: dict,
             del expected[path]
         else:
             pinned[path] = f"it stays pinned: {blocker} — {_RELEASE_ROUTE}"
+    sync_head = _qualifying_merge_head(root) if short is None else None
     for path, (blob, task) in sorted(expected.items()):
         if only is not None and task not in (only, None):
             continue
@@ -7734,6 +7883,18 @@ def _lock_problems(root: Path, change: str, rows: list[dict], state: dict,
         elif have is None or _file_blob(root, path) == blob:
             problems.append(
                 f"{path}: task {task}'s placed test is not staged — `git add {path}`"
+            )
+        elif sync_head is not None and _sync_changed(root, sync_head, path):
+            # lock-parity D5: the sync's result differs from the placed copy
+            # because the target changed it too -- name the sync's route.
+            problems.append(
+                f"{path}: the merge target changed task {task}'s placed test, and the "
+                "sync's result differs from the placed copy — a sync never rewrites a "
+                "locked test. Commit any uncommitted ledger rows on their own (an abort "
+                "discards them), then `git merge --abort`, record `gates tests defect "
+                f"{task} --kind setup --cite {path} --detail \"the target changed it\"`, "
+                f"have the author re-hand off task {task} against the target's content, "
+                f"`gates tests place {task}`, and sync again"
             )
         else:
             problems.append(
@@ -7856,9 +8017,11 @@ def _lock_problems(root: Path, change: str, rows: list[dict], state: dict,
     #    it was. The oracle gate is the plan's tag, read from the evaluated
     #    tree, or `unit` for an untagged task (task-oracle D4).
     problems.extend(_oracle_drift_problems(root, change, oracles, only))
+    # lock-parity D3: every task in force, whatever `only` names -- `--ref`
+    # and the commit hooks check them all, so a scoped run must not pass a
+    # gap they refuse. `--task` still scopes conditions 1, the tag drift and
+    # the in-flight half.
     for task, (index, paths) in sorted(active.items()):
-        if only is not None and task != only:
-            continue
         if not paths:
             continue
         oracle = oracles.get(task)
@@ -7906,7 +8069,17 @@ def _lock_problems(root: Path, change: str, rows: list[dict], state: dict,
         not p.startswith(STATE_PREFIXES) and p not in sync_own for p in staged_paths
     )
     if current and implementing and current not in active:
-        if current in state["tests"]:
+        leftovers = (_restart_leftovers(root, change, rows, current, staged, staged_paths,
+                                        sync_own)
+                     if sync_head is not None and staged_paths else [])
+        if leftovers:
+            problems.append(
+                f"task {current}: {', '.join(leftovers)} — the restarted attempt's "
+                f"leftovers: task {current} was restarted after its placement was "
+                "voided, and a sync carries only the merge's result. Unstage them: "
+                f"`git restore --staged {' '.join(leftovers)}`"
+            )
+        elif current in state["tests"]:
             gate = (oracles.get(current) or {}).get("gate") or "unit"
             problems.append(
                 f"task {current}: its authored tests are not placed — run "
@@ -7990,6 +8163,10 @@ def _lock_at_commit(root: Path, change: str, ref: str) -> _LockAtCommit:
     problems = _lock_problems(root, change, rows, state, blobs, None, at=sha)
     try:
         active = _active_placements(rows, _lock_completion(root, change, rows, sha))
+    except _CompletionUnavailable:
+        # lock-parity D2: the refusal is already in `problems`, and no task
+        # was verified -- the lists appear only in a passing summary.
+        return _LockAtCommit(change, sha, True, problems, [], [])
     except _LedgerRewritten:
         active = _active_placements(rows)  # the refusal is already in `problems`
     tasks = set(state["tests"]) | set(state["no_behaviour"]) | set(active)
@@ -8281,6 +8458,9 @@ def _tests_show_doc(m: dict, root: Path, change: str) -> dict:
     state = _authoring_state(rows)
     try:
         active = _active_placements(rows, _lock_completion(root, change, rows, "HEAD"))
+    except _CompletionUnavailable as unavailable:
+        # lock-parity D2: a report whose placements are unknown would mislead.
+        sys.exit(f"gatedloop: tests show — {unavailable}")
     except _LedgerRewritten:
         active = _active_placements(rows)
     # authored-test-kinds D3: each defect with its kind, so a mislabelled
@@ -14162,6 +14342,46 @@ def _staged_diff_paths(root: Path) -> list[str] | None:
     return [p for p in out.stdout.splitlines() if p.strip()]
 
 
+def _qualifying_merge_head(root: Path) -> str | None:
+    """The incoming commit of a qualifying sync in progress (design D1 of
+    `sync-merge-lock`, shared by lock-parity D5): a merge with exactly one
+    `MERGE_HEAD`, which the merge target already contains. `None` when no
+    merge is in progress, it is an octopus, no target resolves, or the
+    incoming commit is not on the target."""
+    def git(*args, **kw):
+        return subprocess.run(["git", *args], cwd=root, capture_output=True, **kw)
+
+    mh_file = git("rev-parse", "--git-path", "MERGE_HEAD", text=True)
+    if mh_file.returncode != 0:
+        return None
+    mh_path = Path(mh_file.stdout.strip())
+    if not mh_path.is_absolute():
+        mh_path = root / mh_path
+    try:
+        heads = mh_path.read_text().split()
+    except OSError:
+        return None
+    if len(heads) != 1:
+        return None
+    merge_head = heads[0]
+    target, _why = _resolve_merge_target(root)
+    if target is None:
+        return None
+    if git("merge-base", "--is-ancestor", merge_head, target).returncode != 0:
+        return None
+    return merge_head
+
+
+def _sync_changed(root: Path, merge_head: str, path: str) -> bool:
+    """lock-parity D5: whether the incoming commit of a sync changed `path`
+    since its merge-base with `HEAD`."""
+    base = _git(root, "merge-base", "HEAD", merge_head).stdout.strip()
+    if not base:
+        return False
+    return subprocess.run(["git", "diff", "--quiet", base, merge_head, "--", path],
+                          cwd=root, capture_output=True).returncode == 1
+
+
 def _sync_own_paths(root: Path, change: str, staged_paths: list[str]) -> set[str]:
     """The staged paths that are a qualifying sync's own result (design D1-D4
     of `sync-merge-lock`): empty unless a one-parent merge in progress brings
@@ -14174,23 +14394,8 @@ def _sync_own_paths(root: Path, change: str, staged_paths: list[str]) -> set[str
     def git(*args, **kw):
         return subprocess.run(["git", *args], cwd=root, capture_output=True, **kw)
 
-    mh_file = git("rev-parse", "--git-path", "MERGE_HEAD", text=True)
-    if mh_file.returncode != 0:
-        return set()
-    mh_path = Path(mh_file.stdout.strip())
-    if not mh_path.is_absolute():
-        mh_path = root / mh_path
-    try:
-        heads = mh_path.read_text().split()
-    except OSError:
-        return set()
-    if len(heads) != 1:
-        return set()
-    merge_head = heads[0]
-    target, _why = _resolve_merge_target(root)
-    if target is None:
-        return set()
-    if git("merge-base", "--is-ancestor", merge_head, target).returncode != 0:
+    merge_head = _qualifying_merge_head(root)
+    if merge_head is None:
         return set()
 
     staged: dict[str, str] = {}
