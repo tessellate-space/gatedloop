@@ -7786,6 +7786,7 @@ def _lock_problems(root: Path, change: str, rows: list[dict], state: dict,
             del expected[path]
         else:
             pinned[path] = f"it stays pinned: {blocker} — {_RELEASE_ROUTE}"
+    sync_head = _qualifying_merge_head(root) if short is None else None
     for path, (blob, task) in sorted(expected.items()):
         if only is not None and task not in (only, None):
             continue
@@ -7819,6 +7820,18 @@ def _lock_problems(root: Path, change: str, rows: list[dict], state: dict,
         elif have is None or _file_blob(root, path) == blob:
             problems.append(
                 f"{path}: task {task}'s placed test is not staged — `git add {path}`"
+            )
+        elif sync_head is not None and _sync_changed(root, sync_head, path):
+            # lock-parity D5: the sync's result differs from the placed copy
+            # because the target changed it too -- name the sync's route.
+            problems.append(
+                f"{path}: the merge target changed task {task}'s placed test, and the "
+                "sync's result differs from the placed copy — a sync never rewrites a "
+                "locked test. Commit any uncommitted ledger rows on their own (an abort "
+                "discards them), then `git merge --abort`, record `gates tests defect "
+                f"{task} --kind setup --cite {path} --detail \"the target changed it\"`, "
+                f"have the author re-hand off task {task} against the target's content, "
+                f"`gates tests place {task}`, and sync again"
             )
         else:
             problems.append(
@@ -14116,6 +14129,46 @@ def _staged_diff_paths(root: Path) -> list[str] | None:
     return [p for p in out.stdout.splitlines() if p.strip()]
 
 
+def _qualifying_merge_head(root: Path) -> str | None:
+    """The incoming commit of a qualifying sync in progress (design D1 of
+    `sync-merge-lock`, shared by lock-parity D5): a merge with exactly one
+    `MERGE_HEAD`, which the merge target already contains. `None` when no
+    merge is in progress, it is an octopus, no target resolves, or the
+    incoming commit is not on the target."""
+    def git(*args, **kw):
+        return subprocess.run(["git", *args], cwd=root, capture_output=True, **kw)
+
+    mh_file = git("rev-parse", "--git-path", "MERGE_HEAD", text=True)
+    if mh_file.returncode != 0:
+        return None
+    mh_path = Path(mh_file.stdout.strip())
+    if not mh_path.is_absolute():
+        mh_path = root / mh_path
+    try:
+        heads = mh_path.read_text().split()
+    except OSError:
+        return None
+    if len(heads) != 1:
+        return None
+    merge_head = heads[0]
+    target, _why = _resolve_merge_target(root)
+    if target is None:
+        return None
+    if git("merge-base", "--is-ancestor", merge_head, target).returncode != 0:
+        return None
+    return merge_head
+
+
+def _sync_changed(root: Path, merge_head: str, path: str) -> bool:
+    """lock-parity D5: whether the incoming commit of a sync changed `path`
+    since its merge-base with `HEAD`."""
+    base = _git(root, "merge-base", "HEAD", merge_head).stdout.strip()
+    if not base:
+        return False
+    return subprocess.run(["git", "diff", "--quiet", base, merge_head, "--", path],
+                          cwd=root, capture_output=True).returncode == 1
+
+
 def _sync_own_paths(root: Path, change: str, staged_paths: list[str]) -> set[str]:
     """The staged paths that are a qualifying sync's own result (design D1-D4
     of `sync-merge-lock`): empty unless a one-parent merge in progress brings
@@ -14128,23 +14181,8 @@ def _sync_own_paths(root: Path, change: str, staged_paths: list[str]) -> set[str
     def git(*args, **kw):
         return subprocess.run(["git", *args], cwd=root, capture_output=True, **kw)
 
-    mh_file = git("rev-parse", "--git-path", "MERGE_HEAD", text=True)
-    if mh_file.returncode != 0:
-        return set()
-    mh_path = Path(mh_file.stdout.strip())
-    if not mh_path.is_absolute():
-        mh_path = root / mh_path
-    try:
-        heads = mh_path.read_text().split()
-    except OSError:
-        return set()
-    if len(heads) != 1:
-        return set()
-    merge_head = heads[0]
-    target, _why = _resolve_merge_target(root)
-    if target is None:
-        return set()
-    if git("merge-base", "--is-ancestor", merge_head, target).returncode != 0:
+    merge_head = _qualifying_merge_head(root)
+    if merge_head is None:
         return set()
 
     staged: dict[str, str] = {}
