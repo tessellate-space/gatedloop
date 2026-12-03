@@ -214,6 +214,19 @@
       "action": {"kind": "confirm", "detail": "In your own `openspec/config.yaml` `rules.tasks` (or the `Applies to: tasks` rule in your rules-doc, then `gates conventions sync`), replace the oracle-tag line with: \"End each task line with its oracle tag: `[oracle: <gate>]` (red first on that gate), `[oracle: <gate> characterization]` (green first) or `[oracle: none]` (no tests), where <gate> is a gate in .gates.yaml other than ci, live-check, eval and confirm. When a task changes behaviour an existing test pins, end its gate tag with `rewrites: <path>` for each such existing test file, comma-separated, as in `[oracle: unit rewrites: <path>]`.\" This is the adopter's own edit; gatedloop never makes it. A plan without the clause hashes and behaves exactly as before."}
     },
     {
+      "id": "preserve-oracle",
+      "since": "0.14.0",
+      "what": "From 0.14.0 a plan can tag a refactor task `[oracle: <gate> preserve]`: the task gets no tests, the lock refuses any change to an existing test path while it runs (the name heuristic, the change's own handed-off paths and `acceptance.match`), and the task commits only once its gate has run green on the staged tree. `preserve` is a second-word modifier like `characterization`, but where `characterization` places tests that pass first and a plain gate tag is red-first, `preserve` places none. For `/opsx:propose` to write it, add the clause to the oracle-tag line in your own `openspec/config.yaml` under `rules.tasks` (or, where `gates conventions sync` generates that block, the `Applies to: tasks` rule in your rules-doc). gatedloop never edits that file.",
+      "question": "Have the planner tag refactor tasks `[oracle: <gate> preserve]`?",
+      "options": [
+        {"answer": "adopted", "label": "Yes: add the preserve clause to the oracle-tag line in `rules.tasks` (or its rules-doc rule) (Recommended)"},
+        {"answer": "declined", "label": "Not yet: refactors keep a `characterization` or plain gate tag, and nothing stops a refactor editing a test"}
+      ],
+      "detector": {"kind": "decision-only"},
+      "applies_when": {"kind": "manifest-key", "key": "loop.task-oracle"},
+      "action": {"kind": "confirm", "detail": "In your own `openspec/config.yaml` `rules.tasks` (or the `Applies to: tasks` rule in your rules-doc, then `gates conventions sync`), add this clause to the oracle-tag line, beside the `characterization` form: \"`[oracle: <gate> preserve]` (a refactor: no tests, every existing test unchanged, green on that gate)\". If your own tooling parses `[oracle: …]` tags, `preserve` is a second-word modifier like `characterization`: update any rule that classes a tag as red-first or relaxed. Don't tag a task `preserve` until every session that runs this project's loop has restarted on 0.14.0 after `/plugin update`: a 0.13.0 session reads the tag as malformed and halts at `gates validate`. This is the adopter's own edit; gatedloop never makes it."}
+    },
+    {
       "id": "ci-at",
       "since": "0.12.0",
       "what": "`loop.ci-at` chooses when the full, unscoped `ci` runs. `task` (the default) keeps a full `ci` before every task commit. `ready` gates a task commit on a change branch on a green `unit` for its staged tree plus the convention review, and moves the full `ci` to READY: `gates ledger record-ready` refuses until an unscoped `ci` passes on the head, and the merge still runs its full `ci`. `ready` needs a declared global `unit` gate. In the field report behind it, per-task full `ci` runs were about 70 % of `ci` time.",

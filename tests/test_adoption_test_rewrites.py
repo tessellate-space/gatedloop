@@ -2,11 +2,16 @@
 status` (openspec change `test-rewrites`, design D7).
 
 From 0.11.1 a project that declares `loop.task-oracle` is asked whether its
-planner should declare the existing tests a task rewrites. "Yes" prints the
-amended `rules.tasks` line (or the rules-doc rule where `gates conventions sync`
-generates the block); "Not yet" is an answer. The shim edits no adopter file.
-A project that never tags is not asked. The same amended line is the one this
-repo's rules-doc and the shipped rules-doc template carry.
+planner should declare the existing tests a task rewrites. "Yes" points at
+the `rules.tasks` line (or the rules-doc rule where `gates conventions sync`
+generates the block) and names the clause; "Not yet" is an answer. The shim
+edits no adopter file. A project that never tags is not asked. This repo's
+rules-doc and the shipped rules-doc template carry the same line.
+
+Change `preserve-oracle` amends that line for the `preserve` modifier, which
+an adopter on 0.11.1 to 0.13.x cannot read; the amended line is offered by
+the `preserve-oracle` item instead, so this item's detail names the clause
+it introduced and no longer quotes the whole line.
 
 Stdlib only, per `zero-dep-shim`. A copy of the shim runs from a scratch
 plugin directory beside the shipped catalogue, reading exactly what an
@@ -104,17 +109,19 @@ class TestTheDetector(unittest.TestCase):
 
 
 class TestTheAnswers(unittest.TestCase):
-    """Regressions guarded: a "yes" that gives the adopter nothing to paste, the
-    shim editing the adopter's OpenSpec config, and no way to say "not yet"."""
+    """Regressions guarded: a "yes" that gives the adopter nothing to act on,
+    a "yes" on 0.11.1 offering the `preserve` modifier that shim reads as
+    malformed, the shim editing the adopter's OpenSpec config, and no way to
+    say "not yet"."""
 
-    def test_yes_prints_the_amended_rules_tasks_line(self):
+    def test_yes_points_at_the_rules_tasks_line_and_names_its_clause(self):
         item = _item()
         self.assertEqual(item["action"]["kind"], "confirm")
         text = item["what"] + "\n" + item["action"]["detail"]
         self.assertIn("rules.tasks", text)
         self.assertIn("openspec/config.yaml", text)
-        self.assertIn(_rule_line(REPO / "templates" / "rules-doc.template.md"),
-                      item["action"]["detail"])
+        self.assertIn("rewrites: <path>", item["action"]["detail"])
+        self.assertNotIn("preserve", item["action"]["detail"])
         self.assertEqual(item["options"][0]["answer"], "adopted")
 
     def test_the_line_names_the_clause(self):

@@ -533,6 +533,26 @@ shows a READY `ci` retried past the rule.
 
 **Why not now.** It means reading remote branches the checkout may not hold, with their own fetch and retention questions, and the stats say plainly what they cannot see. Promote when abandoned plans turn out to be a large share of the send-backs.
 
+## A `tests.match` manifest key for what counts as a test path
+
+**What.** A `.gates.yaml` glob (`tests.match`) naming the project's test paths, which
+the preserve lock would count alongside the name heuristic, the change's handed-off
+paths and `acceptance.match`.
+
+**Why it is a good fit.** A `[oracle: <gate> preserve]` task is guarded only on the
+paths the shim recognizes as tests. A test the heuristic misses (a CamelCase
+`FooTest.java` outside any `test` directory, say) could change during a refactor without
+a word, and a glob would close that gap for the project's own layout.
+
+**Against the rejection test.** Names no stack command; a test glob is a binding of the
+adopter's layout, which is legitimate, and it makes the preserve guarantee enforceable
+for a layout the heuristic misses.
+
+**Why not now.** The tag is already the opt-in, and the heuristic errs the safe way: a
+false positive is refused loudly at the commit, and the `gates validate` warning shows
+it at plan time (`preserve-oracle` D3, D6). No miss has been reported. Promote on the
+first reported heuristic miss.
+
 ## Adopt one amended task's preflight entry in the lane
 
 **What.** After a change's `tests-handoff` row exists, let `gates tests adopt` place the preflight entry an approved amendment carries for a single added or retagged task, instead of the lane re-dispatching the test author for it.
