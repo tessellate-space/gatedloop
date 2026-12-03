@@ -209,7 +209,7 @@
           "minimum": 1
         },
         "task-oracle": {
-          "description": "Whether every task in a change's tasks.md must end with its oracle tag (task-oracle design D7): `[oracle: <gate>]`, `[oracle: <gate> characterization]` or `[oracle: none]`. optional (default): an untagged task is the test author's to decide, as before. required: `gates tests handoff` refuses a change with any untagged task, naming each. Checked at handoff, so a change handed off before the key was set is unaffected.",
+          "description": "Whether every task in a change's tasks.md must end with its oracle tag (task-oracle design D7): `[oracle: <gate>]`, `[oracle: <gate> characterization]`, `[oracle: <gate> preserve]` or `[oracle: none]`. optional (default): an untagged task is the test author's to decide, as before. required: `gates tests handoff` refuses a change with any untagged task, naming each. Checked at handoff, so a change handed off before the key was set is unaffected.",
           "type": "string",
           "enum": ["optional", "required"],
           "default": "optional"

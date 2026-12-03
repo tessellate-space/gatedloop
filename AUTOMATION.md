@@ -516,6 +516,13 @@ enforcement:
   whose tag in the checked tree differs from its tag in the merge target's `tasks.md`, so
   the branch cannot choose its own oracle; the tag changes only by amending the plan on
   the target and re-attesting it, since the approval sha covers the tags (`task-oracle` D9).
+- **A preserve task keeps every test.** For a task tagged `[oracle: <gate> preserve]`
+  (`preserve-oracle` D4, D5), the same check refuses any change to a test path (the name
+  heuristic, the change's handed-off and placed paths, and `acceptance.match`) in the
+  task's commits or the staged tree, leaving out what a sync of the merge target brings,
+  and refuses the commit without a passing `gates run <gate> --task <N.M>` on the staged
+  tree since the task started. Under `--ref` both apply at the commit that ticks the task,
+  from commits alone; a walk that cannot run refuses, naming the task and the ref.
 
 Both run where the `ci` marker check runs: `hooks/gate-commit.sh` (layer 1) and the git
 `pre-commit` hook (layer 2) call `gates tests check` right after it, so every
