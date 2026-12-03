@@ -247,7 +247,7 @@
               "additionalProperties": false,
               "properties": {
                 "mode": { "type": "string", "enum": ["run", "skip"], "default": "skip" },
-                "rounds": { "description": "The full tier's round budget per loop.", "type": "integer", "minimum": 1, "default": 3 },
+                "rounds": { "description": "The full tier's round budget per loop.", "type": "integer", "minimum": 1, "default": 5 },
                 "full-at": {
                   "description": "The floor's thresholds (design D3): the floor is full when any signal reaches its threshold.",
                   "type": "object",

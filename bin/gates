@@ -1059,7 +1059,7 @@ PLAN_PREFLIGHT_KEYS = ("mode", "rounds", "full-at", "classifier", "classifier-ti
                        "classifier-input-limit", "dimensions")
 PLAN_FULL_AT_KEYS = ("tasks", "files", "surfaces", "oracles")
 PLAN_FULL_AT_DEFAULTS = {"tasks": 20, "files": 12, "surfaces": 2}
-PLAN_PREFLIGHT_DEFAULTS = {"rounds": 3, "classifier-timeout": 60,
+PLAN_PREFLIGHT_DEFAULTS = {"rounds": 5, "classifier-timeout": 60,
                            "classifier-input-limit": 48000}
 PLAN_TIER_DIMENSIONS_FILE = Path(__file__).resolve().parent.parent / "rules" / "plan-tier-dimensions.json"
 PLAN_TIER_DIMENSION_KINDS = ("probability", "choice", "score")
