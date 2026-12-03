@@ -1,0 +1,1 @@
+Documentation only (SETUP.md, README.md, docs/status.md): no behaviour changes; stale docs are refused by `scripts/release docs`, not a test.
