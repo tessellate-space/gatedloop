@@ -9342,11 +9342,77 @@ def _tracked_files(root: Path) -> list[str]:
             if p.strip() and not p.startswith(STATE_PREFIXES)]
 
 
+def _brief_paths(m: dict, root: Path, change: str) -> dict | None:
+    """The paths the test author's brief lists (author-read-provenance D5),
+    shared by `_render_tests_brief` and the read classifier so the two cannot
+    drift. No `preflight` argument: the brief's flag picks only the ref a
+    declared rewrite's content is read at, never which paths it lists.
+
+    Returns `None` when the change has no directory, else
+    `{"tasks": {tid: {"paths": [...], "source": "task line"|"design.md"}},
+      "rewrites": {tid: [...]}, "shared": [...], "shared_source": str,
+      "siblings": {tid: [...]}}` -- `siblings` are the "Where tests live"
+    paths, which the brief lists by name only and are never readable."""
+    change_dir = root / "openspec" / "changes" / change
+    if not change_dir.is_dir():
+        return None
+    tasks = _task_lines(change_dir / "tasks.md")
+    design_md = change_dir / "design.md"
+    design_paths = _named_paths(design_md.read_text(), root) if design_md.is_file() else []
+    tracked = _tracked_files(root)
+    test_files = [p for p in tracked if _is_test_path(p)]
+
+    task_paths: dict[str, dict] = {}
+    for tid, text, _oracle in tasks:
+        paths = _named_paths(text, root)
+        source = "task line"
+        if not paths:
+            paths, source = design_paths, "design.md"
+        task_paths[tid] = {"paths": paths, "source": source}
+
+    rewrites = {tid: _oracle_rewrites(oracle) for tid, _text, oracle in tasks
+                if _oracle_rewrites(oracle)}
+
+    siblings: dict[str, list[str]] = {}
+    sibling_dirs: list[str] = []
+    for tid, _text, _oracle in tasks:
+        near = _sibling_tests(task_paths[tid]["paths"], test_files)
+        siblings[tid] = near
+        for t in near:
+            d = t.rsplit("/", 1)[0] if "/" in t else ""
+            if d not in sibling_dirs:
+                sibling_dirs.append(d)
+
+    rules_doc = (m.get("conventions") or {}).get("rules-doc")
+    test_rule_ids = _project_test_rule_ids(m, root)
+    shared: list[str] = []
+    if rules_doc and test_rule_ids:
+        try:
+            sections = _rule_sections_text((root / rules_doc).read_text())
+        except OSError:
+            sections = {}
+        for rid in test_rule_ids:
+            for p in _named_paths(sections.get(rid, ""), root):
+                if (root / p).exists() and p not in shared:
+                    shared.append(p)
+    shared_source = "named by the project's test rules"
+    if not shared:
+        shared_source = "found by name beside the tests above"
+        for p in tracked:
+            d = p.rsplit("/", 1)[0] if "/" in p else ""
+            in_sibling = any(d == s or d.startswith(s + "/") for s in sibling_dirs if s)
+            if in_sibling and _SHARED_NAME_RE.search(p[len(d):] if d else p) and p not in shared:
+                shared.append(p)
+    return {"tasks": task_paths, "rewrites": rewrites, "shared": shared,
+            "shared_source": shared_source, "siblings": siblings}
+
+
 def _render_tests_brief(m: dict, root: Path, change: str,
                         preflight: bool = False) -> str | None:
     change_dir = root / "openspec" / "changes" / change
     if not change_dir.is_dir():
         return None
+    bp = _brief_paths(m, root, change)
 
     def rel(p: Path) -> str:
         return p.relative_to(root).as_posix()
@@ -9354,9 +9420,6 @@ def _render_tests_brief(m: dict, root: Path, change: str,
     tasks_md = change_dir / "tasks.md"
     design_md = change_dir / "design.md"
     tasks = _task_lines(tasks_md)
-    design_paths = _named_paths(design_md.read_text(), root) if design_md.is_file() else []
-    tracked = _tracked_files(root)
-    test_files = [p for p in tracked if _is_test_path(p)]
     lines: list[str] = [f"# Test author brief: {change}", ""]
 
     lines.append("## Artifacts")
@@ -9383,8 +9446,7 @@ def _render_tests_brief(m: dict, root: Path, change: str,
     # test-rewrites D2: the one exception to "read no existing test" -- the
     # files the approved plan declares, as HEAD holds them.
     lines.append("## Declared rewrites")
-    declaring = [(tid, _oracle_rewrites(oracle)) for tid, _text, oracle in tasks
-                 if _oracle_rewrites(oracle)]
+    declaring = list(bp["rewrites"].items())
     for tid, paths in declaring:
         lines.append(f"{tid}:")
         for p in paths:
@@ -9430,13 +9492,8 @@ def _render_tests_brief(m: dict, root: Path, change: str,
     lines.append("")
 
     lines.append("## Surface rules per task")
-    task_paths: dict[str, list[str]] = {}
-    for tid, text, _oracle in tasks:
-        paths = _named_paths(text, root)
-        source = "task line"
-        if not paths:
-            paths, source = design_paths, "design.md"
-        task_paths[tid] = paths
+    for tid, _text, _oracle in tasks:
+        paths, source = bp["tasks"][tid]["paths"], bp["tasks"][tid]["source"]
         ids: list[str] = []
         for s in hot_surfaces(m, paths) if paths else []:
             for r in s.get("rules") or []:
@@ -9468,38 +9525,16 @@ def _render_tests_brief(m: dict, root: Path, change: str,
     lines.append("")
 
     lines.append("## Where tests live")
-    sibling_dirs: list[str] = []
     for tid, _text, _oracle in tasks:
-        near = _sibling_tests(task_paths.get(tid) or [], test_files)
+        near = bp["siblings"].get(tid) or []
         lines.append(f"{tid}: {', '.join(near) if near else 'none found near its paths'}")
-        for t in near:
-            d = t.rsplit("/", 1)[0] if "/" in t else ""
-            if d not in sibling_dirs:
-                sibling_dirs.append(d)
     if not tasks:
         lines.append("none — no tasks")
     lines.append("Paths only: follow their location and naming; do not read their contents.")
     lines.append("")
 
     lines.append("## Shared fixtures and helpers")
-    shared: list[str] = []
-    if rules_doc and test_rule_ids:
-        try:
-            sections = _rule_sections_text((root / rules_doc).read_text())
-        except OSError:
-            sections = {}
-        for rid in test_rule_ids:
-            for p in _named_paths(sections.get(rid, ""), root):
-                if (root / p).exists() and p not in shared:
-                    shared.append(p)
-    source = "named by the project's test rules"
-    if not shared:
-        source = "found by name beside the tests above"
-        for p in tracked:
-            d = p.rsplit("/", 1)[0] if "/" in p else ""
-            in_sibling = any(d == s or d.startswith(s + "/") for s in sibling_dirs if s)
-            if in_sibling and _SHARED_NAME_RE.search(p[len(d):] if d else p) and p not in shared:
-                shared.append(p)
+    shared, source = bp["shared"], bp["shared_source"]
     if shared:
         lines.append(f"({source}; you may read these)")
         for p in shared:
