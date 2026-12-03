@@ -31,7 +31,7 @@
 
 ## 2. The docs
 
-- [ ] 2.1 Per D7, update the docs and schema as listed below (docs and JSON schema only; the behaviour they describe is tested by 1.1–1.3). [oracle: none]
+- [x] 2.1 Per D7, update the docs and schema as listed below (docs and JSON schema only; the behaviour they describe is tested by 1.1–1.3). [oracle: none]
   - In `schema/gates.schema.json`, add `"confirm": {"$ref": "#/$defs/gateSpec"}` to `surfaces[].gates.properties`, and extend that object's description to name `confirm`, its merged-diff selection, and the catch-all refusal.
   - In `SETUP.md`:
     - add a `confirm` paragraph and a `docs`-surface example to the "Scoped `ci`/`unit`" section, and retitle it to name `confirm`;

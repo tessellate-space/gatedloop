@@ -542,3 +542,23 @@ shows a READY `ci` retried past the rule.
 **Against the rejection test.** Authors nothing, names no stack command, and makes a stated guarantee (the approved tests are the tests the lane runs) enforceable for amendments too.
 
 **Why not now.** `gates tests adopt` refuses after a handoff on purpose: a per-task adoption into a locked set needs its own voiding and lock rules, which `lock-parity` is changing now. The lane's sync rule already re-authors an amended task, so nothing is unguarded meanwhile. Promote once amendments with preflight entries are seen being re-authored in lanes.
+
+## Refuse a `ci`/`unit` override on a catch-all surface
+
+**What.** Extend `gates validate`'s catch-all refusal from `confirm` to `ci` and `unit`: a surface whose pattern matches every path (`match: "**"`) that declares a `ci` or `unit` override fails validation, naming the surface.
+
+**Why it is a good fit.** Selection ignores catch-all surfaces, so such an override never runs, and the manifest says otherwise. `confirm-scoping` D1 refuses it for `confirm` for exactly that reason, under `fail-loud-gates`.
+
+**Against the rejection test.** Authors nothing, names no stack command, and makes a stated guarantee (a declared gate is a gate that can run) enforceable.
+
+**Why not now.** It can fail a manifest that validates today, and `ci`/`unit` scoping was outside `confirm-scoping`'s scope. Promote with an upgrade note and a `/gatedloop:upgrade` item, once an adopter is seen relying on a catch-all override that never ran.
+
+## Run a union of `confirm` overrides
+
+**What.** For a merge spanning several surfaces that each declare a `confirm` override, run each hot surface's `confirm` instead of the global one, as a multi-surface `unit` run does.
+
+**Why it is a good fit.** A frontend-plus-docs merge would run two cheap smokes instead of the full one, and each surface's verdict would be on the record.
+
+**Against the rejection test.** Authors nothing and names no stack command; it gets a team through the merge faster.
+
+**Why not now.** `confirm` bodies bring an environment up, so running two under one lock is a different cost and isolation question from `unit`'s, and nothing in #94 asks for it (`confirm-scoping` D3). Promote when an adopter's multi-surface merges are seen paying for a full `confirm` that several scoped ones would cover.
