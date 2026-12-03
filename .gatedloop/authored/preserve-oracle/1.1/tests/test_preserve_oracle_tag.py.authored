@@ -24,7 +24,7 @@ from _merge_fixture import CHANGE, combined  # noqa: E402
 from _preserve_fixture import (  # noqa: E402
     HELD, TASKS_NO_PRESERVE, TASKS_REL, PreserveRepo, manifest, reference_shim,
 )
-from _usage_fixture import CHANGE as PLAN, change_repo, env, run_gates  # noqa: E402
+from _usage_fixture import CHANGE as PLAN, change_repo, env, git, run_gates  # noqa: E402
 
 # Design D1: what `gates validate` prints for every malformed or missing tag.
 ORACLE_TAG_SYNTAX = (
@@ -115,6 +115,14 @@ class TestTheApproval(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "repo").mkdir()
             root = change_repo(Path(tmp) / "repo", manifest=manifest(), tasks=tasks)
+            # The approval hashes the plan artifacts (proposal and design), so
+            # the change holds both; the design quotes every tag form the plan
+            # uses, none of them preserve.
+            plan_dir = root / "openspec" / "changes" / PLAN
+            (plan_dir / "proposal.md").write_text("# Proposal: Work\n\n## Why\n\nBecause.\n")
+            (plan_dir / "design.md").write_text("# Design\n\n## Tasks\n\n" + tasks)
+            git(root, "add", "-A")
+            git(root, "commit", "-m", "plan artifacts")
             now = run_gates(root, "approval", "sha", PLAN)
             old = subprocess.run([sys.executable, str(reference_shim(Path(tmp))), "approval", "sha", PLAN],
                                  cwd=root, capture_output=True, text=True, env=env(), timeout=120)
