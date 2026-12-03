@@ -14,7 +14,7 @@
   - `author-reads` is in `NON_GATE_EVENTS`.
 
   Check that the previous release's shim (`git show v0.13.0:bin/gates`) runs `gates stats` and `gates tests show` on a ledger holding an `author-reads` row without error, and record the result in the commit message; if it errors, HALT `weak-spec` quoting the error.
-- [ ] 1.4 In `bin/gates`, fill each `author-reads` row's `reads` by classifying each logged call at close (design D5) into `brief`, `interface`, `test`, `other` or `list` from `_brief_paths` and the change's paths, by the rules below [oracle: unit]
+- [x] 1.4 In `bin/gates`, fill each `author-reads` row's `reads` by classifying each logged call at close (design D5) into `brief`, `interface`, `test`, `other` or `list` from `_brief_paths` and the change's paths, by the rules below [oracle: unit]
   - `Read` takes `file_path`; `lines` is `"<offset>-<offset+limit-1>"`, `"<offset>-"` with no `limit`, `"1-<limit>"` with no `offset`, and `null` with neither.
   - Every relative path resolves against the logged call's `cwd`, and existence is tested at close.
   - `Grep` in `content` mode takes its `path`, or the repository root when absent; any other mode is `list`. `Glob` is `list`.

@@ -9602,10 +9602,145 @@ def _author_reads_gates_calls(command: str) -> tuple[dict | None, dict | None]:
     return brief, handoff
 
 
+def _author_reads_lines(tool_input: dict) -> str | None:
+    """A `Read`'s line range from `offset`/`limit` (D5)."""
+    def num(v):
+        return v if isinstance(v, int) and not isinstance(v, bool) else None
+    offset, limit = num(tool_input.get("offset")), num(tool_input.get("limit"))
+    if offset is not None and limit is not None:
+        return f"{offset}-{offset + limit - 1}"
+    if offset is not None:
+        return f"{offset}-"
+    if limit is not None:
+        return f"1-{limit}"
+    return None
+
+
+def _author_reads_allowed(m: dict, root: Path, change: str) -> tuple[set, set, list]:
+    """`(brief, interface, brief_prefixes)` for the change (D5): the paths
+    inside the brief and the non-test paths it names for a task, both
+    repository-relative except the built-in rules file (absolute), and the
+    directory prefixes whose every path is `brief`."""
+    brief: set[str] = {str(BUILTIN_RULES_FILE.resolve())}
+    rules_doc = (m.get("conventions") or {}).get("rules-doc")
+    if rules_doc:
+        brief.add(Path(os.path.normpath(rules_doc)).as_posix())
+    interface: set[str] = set()
+    bp = _brief_paths(m, root, change) or {}
+    for paths in (bp.get("rewrites") or {}).values():
+        brief.update(paths)
+    brief.update(bp.get("shared") or [])
+    for entry in (bp.get("tasks") or {}).values():
+        interface.update(p for p in entry.get("paths") or [] if not _is_test_path(p))
+    for row in _read_ledger_rows(root, change):
+        if row.get("gate") == TESTS_HANDOFF_EVENT and isinstance(row.get("tests"), dict):
+            for task_tests in row["tests"].values():
+                if isinstance(task_tests, dict):
+                    brief.update(task_tests)
+    prefixes = [f"openspec/changes/{change}/", f".gatedloop/authored/{change}/"]
+    try:
+        prefixes.append(_preflight_store(root, change).relative_to(root).as_posix() + "/")
+    except ValueError:
+        pass
+    return brief, interface, prefixes
+
+
+def _author_reads_path(root: Path, cwd, raw: str) -> tuple[str, bool]:
+    """`(path, under_root)`: `raw` resolved against the call's `cwd`, made
+    repository-relative when it lies under the root, else absolute."""
+    base = Path(cwd) if isinstance(cwd, str) and cwd else root
+    p = Path(raw)
+    ap = Path(os.path.normpath(p if p.is_absolute() else base / p))
+    for a, r in ((ap, root), (ap.resolve(), root.resolve())):
+        try:
+            rel = a.relative_to(r).as_posix()
+        except ValueError:
+            continue
+        return (rel or "."), True
+    return str(ap), False
+
+
 def _author_reads_classify(m: dict, root: Path, change: str, log: list[dict]) -> list[dict]:
-    """The classified reads of one closed log (D5). Task 1.3 writes the row
-    with no entries; task 1.4 fills them."""
-    return []
+    """The classified reads of one closed log (D5): each call's paths, classed
+    `list`, `brief`, `interface`, `test` or `other` (first match wins), as
+    `{tool, path, class, lines, count}` deduplicated on the first four."""
+    brief, interface, prefixes = _author_reads_allowed(m, root, change)
+    rules_abs = str(BUILTIN_RULES_FILE.resolve())
+
+    def classify(path: str, under: bool) -> str:
+        if not under:
+            try:
+                resolved = str(Path(path).resolve())
+            except OSError:
+                resolved = path
+            return "brief" if path == rules_abs or resolved == rules_abs else "other"
+        if path in brief or any(path.startswith(pre) for pre in prefixes):
+            return "brief"
+        full = root / path
+        try:
+            if str(full.resolve()) == rules_abs:
+                return "brief"
+        except OSError:
+            pass
+        if path in interface:
+            return "interface"
+        if _is_test_path(path) and full.exists():
+            return "test"
+        return "other"
+
+    out: list[dict] = []
+    seen: dict[tuple, dict] = {}
+
+    def add(tool: str, path: str, cls: str, lines=None) -> None:
+        key = (tool, path, cls, lines)
+        if key in seen:
+            seen[key]["count"] += 1
+            return
+        seen[key] = {"tool": tool, "path": path, "class": cls, "lines": lines, "count": 1}
+        out.append(seen[key])
+
+    gm = None
+    for call in log:
+        tool = call.get("tool")
+        tin = call.get("input") if isinstance(call.get("input"), dict) else {}
+        cwd = call.get("cwd")
+        if tool == "Glob":
+            add(tool, str(tin.get("path") or tin.get("pattern") or ""), "list")
+        elif tool == "Grep":
+            path, under = _author_reads_path(root, cwd, str(tin.get("path") or root))
+            if tin.get("output_mode") != "content":
+                add(tool, path, "list")
+            else:
+                add(tool, path, classify(path, under))
+        elif tool == "Read":
+            raw = tin.get("file_path")
+            if not isinstance(raw, str) or not raw:
+                continue
+            path, under = _author_reads_path(root, cwd, raw)
+            add(tool, path, classify(path, under), _author_reads_lines(tin))
+        elif tool == "Bash":
+            command = str(tin.get("command") or "")
+            gm = gm or _load_gate_match()
+            split = gm._split_simple_commands(command)
+            if split is None:
+                words = command.split()
+                add(tool, words[0] if words else "", "other")
+                continue
+            for argv in split:
+                if not argv or Path(argv[0]).name == "gates":
+                    continue
+                named = False
+                for arg in argv[1:]:
+                    if arg.startswith("-"):
+                        continue
+                    path, under = _author_reads_path(root, cwd, arg)
+                    if not under or not (root / path).exists():
+                        continue
+                    named = True
+                    add(tool, path, classify(path, under))
+                if not named:
+                    add(tool, argv[0], "other")
+    return out
 
 
 def _author_reads_close(m: dict, root: Path, agent_id: str, task: str | None = None,
