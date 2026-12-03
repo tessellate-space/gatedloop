@@ -1,0 +1,1 @@
+Docs and JSON schema text only (SETUP, README, AUTOMATION, candidates, gates.schema.json); the behaviour they describe is tested by 1.1-1.3, and the release-docs and contract checks the task names are existing gates.
