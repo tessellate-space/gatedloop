@@ -57,7 +57,7 @@ The refusal case SHALL NOT rely on a git hook, because the harness disables git 
 
 ### Requirement: The suite runs on demand and never in `ci`
 
-`scripts/eval-prompts` SHALL run the suite with the scaffold enabled, no ablation arm, reports kept local, and a cost ceiling that `--max-cost-usd` overrides. It SHALL exit non-zero when any case falls below the pass mark, when a case has no runs, when the result holds no case, and when the harness marks the result partial. It SHALL print one summary line.
+`scripts/eval-prompts` SHALL run the suite with the scaffold enabled, no ablation arm, reports kept local, and a cost ceiling that `--max-cost-usd` overrides. It SHALL exit non-zero when any case falls below the pass mark, when a case has no runs, when the result holds no case, and when the harness marks the result partial. It SHALL print one summary line, except when the result holds no case, when it SHALL print the no-case message in its place.
 
 `ci` SHALL NOT run the suite, and this repository SHALL NOT declare the `eval` gate for it.
 

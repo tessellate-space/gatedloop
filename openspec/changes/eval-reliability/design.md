@@ -49,7 +49,7 @@ The other outcomes:
 - A result with no `cases`, or an empty list, prints `eval-prompts: the result holds no case` alone, with no summary line, and exits 1. This check runs first: when such a result is also `partial: true` (a cost ceiling hit before any case finished), the partial line follows the no-case message and the partial rule's exit applies.
 - A result with `partial: true` prints the summary as usual, then `eval-prompts: the result is partial (<partialReason>)` (`unknown` when the key is absent), and exits with `claude`'s own code when that is non-zero, else 1.
 
-**Output:** every line goes to stdout, as today's do. The summary line comes first, always with its harness count, `0` included: `eval-prompts: <n> cases, <p> passed, <x> harness, $<cost>, results <dir>`. Then the "passed only" lines, then the `HARNESS` lines, then the `FAILED` lines, each group in `run.json`'s case order; the partial line, when there is one, is last.
+**Output:** every line goes to stdout, as today's do. Except for a result with no case (above), which prints no summary line, the summary line comes first, always with its harness count, `0` included: `eval-prompts: <n> cases, <p> passed, <x> harness, $<cost>, results <dir>`. Then the "passed only" lines, then the `HARNESS` lines, then the `FAILED` lines, each group in `run.json`'s case order; the partial line, when there is one, is last.
 
 **The exit:**
 - When the result is complete, the wrapper's verdict decides: 1 if any case failed, else 3 if any case is `HARNESS`, else 0. `claude`'s exit code is then ignored, because the harness exits 1 on its own mean-score threshold, which is the rule this replaces.
@@ -68,7 +68,7 @@ Every `case.yaml` gains one grader:
 {type: regex, name: harness-git-works, target: trace, pattern: "couldn't create cache file|xcrun_db-|xcode-select: Failed to locate", match: not_contains}
 ```
 
-A run is a harness run when any entry of its `graders` list (`cases[].arms.with[].graders[]`, each `{name, passed, weight, explanation, …}`, as captured in the diagnosis's `run.json`) has a `name` starting with `harness-` and `passed: false`, or when its `error` is non-null. The harness sets `error` for a timeout or an API error.
+A run with no `graders` key has no harness grader (an absent key reads as an empty list). A run is a harness run when any entry of its `graders` list (`cases[].arms.with[].graders[]`, each `{name, passed, weight, explanation, …}`, as captured in the diagnosis's `run.json`) has a `name` starting with `harness-` and `passed: false`, or when its `error` is non-null. The harness sets `error` for a timeout or an API error.
 
 The summary's lines, exactly:
 - a `HARNESS` case: `  HARNESS <case>: <ok>/<n> runs passed, <h> broke the environment (<cause>)`, where `<cause>` comes from the case's first harness run in `arms.with[]` order: the name of its first failing `harness-*` grader in its `graders` order, else its `error`;
