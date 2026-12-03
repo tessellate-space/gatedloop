@@ -30,4 +30,4 @@ None. `test-discipline` keeps its requirements. The author's boundary is unchang
 - `bin/gates`: a new `tests reads` subcommand, an `author-reads` ledger event (in `NON_GATE_EVENTS`), two new `LEDGER_ROW_FIELDS` (`reads`, `preflight`) appended after `adopted` and before `v`, a new `loop.author-reads` key, an advisory in `_tests_show`/`_preflight_show`, and one advisory line in `_merge_prove_head`.
 - `hooks/record-author-reads.sh` (new) and `hooks/hooks.json` (two new entries). `hooks/_gate_match.py` is imported for its tokenizer, never edited.
 - `schema/gates.schema.json`, `adoption/catalog.json`, `agents/test-author.md`, README.md, SETUP.md and AUTOMATION.md.
-- `tests/contract.json` and `tests/parser-structure.json` are regenerated. The ledger field-set pins in four test modules are rewritten.
+- `tests/contract.json` and `tests/parser-structure.json` are regenerated. The canonical ledger field set, `tests/_ledger_fields.py`, is rewritten.
