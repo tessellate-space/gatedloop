@@ -111,8 +111,8 @@ Under `refuse`, `gates merge` step 1 SHALL scan the change's added lines against
 - **THEN** `gates merge` stops at step 1 naming `commit <sha12>` and `slack-token`, and nothing is pushed
 
 #### Scenario: The acceptance brief carries a credential
-- **WHEN** in pull-request mode the rendered acceptance brief holds an AWS access key id under `refuse`
-- **THEN** `gates merge` stops at step 1 naming `acceptance brief`, prints no scenario title, the branch is not pushed, and no pull request is opened or edited
+- **WHEN** in either integration mode the rendered acceptance brief holds an AWS access key id under `refuse`
+- **THEN** `gates merge` stops at step 1 naming `acceptance brief`, prints no scenario title, nothing is pushed or integrated, and in pull-request mode no pull request is opened or edited
 
 #### Scenario: The pull-request body carries a credential
 - **WHEN** in pull-request mode the body rendered for the pull request holds a credential under `refuse`

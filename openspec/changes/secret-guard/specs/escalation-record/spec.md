@@ -34,3 +34,8 @@ capability, never a prompt-only edit.
 
 - **WHEN** a halt is recorded with cause `secret-exposure` after the commit gate refused on the secret scan
 - **THEN** the halt row is written with cause `secret-exposure`, and `gates stats --outcomes` counts it under that cause
+
+#### Scenario: A read of a live credential is a secret-exposure halt
+
+- **WHEN** under `loop.secret-scan: refuse` a halt is recorded with cause `secret-exposure` and detail `read DB_PASSWORD via Bash`, with no secret scan having refused
+- **THEN** the halt row is written with that cause and detail, and no `secret-scan` row accompanies it

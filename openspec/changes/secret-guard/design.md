@@ -130,11 +130,15 @@ So `DB_PASSWORD=value`, `"value"`, `key: value`, `Bearer value` and `scheme://us
 - `line` is 1-based;
 - `allowed` is true for a pattern hit that an `allow` glob covers (D3), else false.
 
-An unusable input (the pattern file, or a declared fingerprint file, per D3 and D4) raises a new `_SecretScanInputError(message)`, whose message names the file and the first problem and never holds the file's content. Every caller prints it after the fixed prefix `gatedloop: secret scan cannot run — `. Every caller turns it into a refusal: `gates secrets check` prints the message and exits 1; the commit check prints it and returns `(1, None)`; the merge raises `_MergeHalt(1, <message>)`; `gates secrets record` prints it and exits 1. An input refusal writes no `secret-scan` row, because it has no hits.
+An unusable input (the pattern file, or a declared fingerprint file, per D3 and D4) raises a new `_SecretScanInputError(message)`, whose message names the file and the first problem and never holds the file's content. Every caller turns it into a refusal whose text is exactly `gatedloop: secret scan cannot run — <message>`: `gates secrets check` prints that on stderr and exits 1; the commit check prints it on stderr and returns `(1, None)`; the merge raises `_MergeHalt(1, "gatedloop: secret scan cannot run — <message>")`, so the merge's printed halt contains the prefix; `gates secrets record` prints it on stderr and exits 1. An input refusal writes no `secret-scan` row, because it has no hits.
 
 Nothing in a hit, a message or a row carries matched text. A refusal on hits starts with the fixed header `gatedloop: secret scan refused (<commit|merge|check|record>):` and then prints one line per hit, `  <where>:<line> <detector>[ (<name>)]`, then the remedy:
 
 > remove the value from the artifact, rotate the credential (it reached the agent's context), then commit again; a pattern hit in a fixture can be allowed with loop.secret-scan.allow
+
+A refusal lists only the hits that refuse. Allowed hits are printed separately, on every path (commit, merge, check), under the header `gatedloop: secret scan allowed (<commit|merge|check>):` and one line each in the same format with ` allowed` appended: `  <where>:<line> <detector> allowed`. When a refusal is also printed, the allowed block follows the remedy: at commit both go to stderr in that order; at merge the allowed block is appended to the `_MergeHalt` message after the remedy, so the merge's halt handler prints it after the refusal. When nothing refuses, the allowed block is printed alone on stderr and the commit or merge goes on. `gates secrets check` prints both blocks on stdout instead, refusing hits first.
+
+`gates secrets record` has its own refusal for a flagged `--name`, a single line on stderr with no hit lines and no remedy: `gatedloop: secret scan refused (record): --name looks like a credential (<detector>); pass the variable's name, never its value`.
 
 The sources are:
 - **Commit** (`--staged`): the added lines of `git diff --cached --no-color --no-ext-diff --unified=0` against `HEAD`, or against the empty tree on an unborn branch. A line is a hit candidate when it starts with `+` and is not a `+++` header. The path comes from the `+++ b/<path>` header and the line number from the hunk header. Git reports binary files as `Binary files … differ` with no lines, so they are not scanned. `gates secrets check` prints how many were skipped, and the commit path prints nothing about them on a pass.
@@ -180,22 +184,35 @@ That is never a problem.
 
 **D9. The halt cause `secret-exposure`.** It is added to `HALT_CAUSES` after `budget` and before `other`, and the `escalation-record` spec's closed set grows to eight. The implementer halts with it in two cases:
 - the commit gate refused on the secret scan;
-- it has read a live credential value (it saw one in a tool's output, as opposed to a `[REDACTED:…]` placeholder).
+- under `loop.secret-scan: refuse` only, it has read a live credential value (it saw one in a tool's output, as opposed to a `[REDACTED:…]` placeholder). A pattern-shaped value read from a path that an `allow` glob covers is a fixture and does not count. Under `skip`, the default, a read changes nothing, as the proposal says: the key is opt-in.
+
+For a read with no refusal, the `--detail` is `read <NAME, else the detector, else "a credential"> via <tool>`, never the value; the hit-based form below applies only to a refusal. A read runs every step below too: step 1 is harmless with nothing staged, step 3 commits only the halt row (there is no `secret-scan` row), and step 4 still discards the task's uncommitted work, because the tool output may have been written to a file.
 
 For those two, the procedure is an exact sequence, because the refused value is staged and §3's `git checkout -- .` alone would leave it in the index and drop the uncommitted refusal row:
 1. `git reset -q`: unstage everything, so the index is `HEAD` again.
-2. `gates halt record secret-exposure --task <N.M> --detail "<detector or NAME> at <where>"`, never with the value.
+2. `gates halt record secret-exposure --task <N.M> --detail "<detector or NAME> at <where>:<line>"`, never with the value. For a refusal, the detail names the first refusing hit as `<detector or NAME> at <where>:<line>`, followed by ` (+N more)` when more hits refused, here and in every `secret-exposure` halt.
 3. `git add .gatedloop/runs/<change>.jsonl` and commit it alone. That ledger-grade commit carries the refusal row and the halt row. If the scan refuses it (the ledger itself carried the value), skip step 4: discard nothing, because §3's `git checkout -- .` would revert the ledger and lose both rows. Report the refusal verbatim with the tree as it stands; cleaning it is a human's.
 4. Discard the rest of the task's uncommitted work as §3 says (`gates task changed`, then `git checkout -- .`), then remove the files this task created and never committed. `gates task changed` prints `<status>\t<path>` lines, and an untracked path's status is `?`. Only when it exits 0, take the paths of its `?` lines (`gates task changed | awk -F'\t' '$1=="?"{print $2}'`) and, when there is at least one, run `git clean -fq -- <those paths>`. When it exits non-zero or lists no `?` line, remove nothing more and say so in the report. The tree then holds no value the task wrote.
 5. Report.
 
-An input refusal (`gatedloop: secret scan cannot run — …`) is not `secret-exposure`: no value was found. Its cause is `environment`, with the message verbatim as `--detail`. Because every commit is refused while the input is unusable, the implementer runs `git reset -q`, discards as in step 4, records `gates halt record environment --task <N.M> --detail "<message>"`, leaves that row uncommitted, and reports. A merge runner, or the `tdd-apply` merge step, that sees it at step 1 records the same cause with no `--task`, leaves the row uncommitted for the same reason, reports the message verbatim and stops. `agents/merge-runner.md`'s halt-cause sentence and its final report's `cause` enum gain `secret-exposure` alongside `other` and `environment`.
+An input refusal (`gatedloop: secret scan cannot run — …`) is not `secret-exposure`: no value was found. Its cause is `environment`, with the message verbatim as `--detail`. Every commit is refused while the input is unusable, so the implementer's sequence is:
+1. `git reset -q`.
+2. Discard as in step 4 above.
+3. `gates halt record environment --task <N.M> --detail "<message>"`.
+4. Commit nothing; report, saying the halt row is uncommitted because every commit is refused.
 
-A refusal at `gates merge` is different: the value is in the branch's committed history, nothing is staged and no task is in flight. The implementer never sees one, because it stops before the merge. Whoever ran `gates merge` (the `tdd-apply` merge step, or the `merge-runner` agent on exit 1 at step 1 when the output holds `gatedloop: secret scan refused (merge):`) records `gates halt record secret-exposure --detail "<detector or NAME> at <where>"` with no `--task`, reports the refusal verbatim and stops. The merge's own `secret-scan` row already records the hits. Rewriting the branch history and rotating the value are a human's.
+This is the one exception to `tdd-implementer`'s "Record the halt before you report it" step 2, which otherwise commits the row.
+
+A refusal at `gates merge` is different: the value is in the branch's committed history, nothing is staged and no task is in flight. The implementer never sees one, because it stops before the merge. The merge's own `secret-scan` row already records the hits. Rewriting the branch history and rotating the value are a human's. The two runners of `gates merge` act as follows:
+- **`merge-runner`**, on exit 1 at step 1, always passing `--change <change>` as its §4 does:
+  - output holding `gatedloop: secret scan refused (merge):` → `gates halt record secret-exposure --change <change> --detail "<detector or NAME> at <where>:<line>"`, the detail naming the first refusing hit plus ` (+N more)` as above, committed alone as §4 says (the ledger row holds no value, so the commit scan accepts it);
+  - output holding `gatedloop: secret scan cannot run — ` → `gates halt record environment --change <change> --detail "<message>"`, left uncommitted, because every commit is refused. §4 gains this as its one exception.
+  - Its halt-cause sentence and its final report's `cause` enum gain `secret-exposure` alongside `other` and `environment`.
+- **The `tdd-apply` merge step** runs with a human present and records no halt today; it keeps that. On either line it reports the output as-is, as it already does, and adds that the value must not be retried around and that history and rotation are the human's. It records no halt row: the human decides.
 
 It must never retry around the scan: no splitting, encoding or rewording of a value, and no `allow` edit. The value has already reached the model, so only a human can decide on rotation. `gates stats --outcomes` counts the new cause with no other change, because it iterates over `HALT_CAUSES`.
 
-**D10. Deny rules, offered at onboarding.** `/gatedloop:gates-init` step 9 gains a second question, asked whatever the first answer was: "Deny the agent reads of `.env` files, environment dumps and remote shells?"
+**D10. Deny rules, offered at onboarding.** `/gatedloop:gates-init` step 9 gains a second question, asked whatever the first answer was: "Deny the agent reads of `.env` files, environment dumps and remote shells?" This is the one exception to the command's guardrail that permission rules go only to `.claude/settings.local.json` (its design D4): allow and ask rules still go there only.
 
 On yes, it merges this `permissions.deny` list into **`.claude/settings.json`**, the shared file:
 
@@ -228,8 +245,9 @@ Both have `since` `0.14.0`.
 - `docs/status.md` gains a sharp-edge entry, "Secrets — *shipped limitation*", saying what gatedloop does and does not protect. Its exercised table gets a "not yet" row.
 
 **D12. Prompt changes.**
-- `agents/tdd-implementer.md`: a halt-table row and the D9 rule.
-- `skills/tdd-apply/SKILL.md`: the same rule where it lists halts.
+- `agents/tdd-implementer.md`: halt-table rows and the D9 sequences, with the exceptions in "Record the halt before you report it".
+- `agents/merge-runner.md`: the D9 merge-refusal notes on §2's exit-1 row, the §4 exception, and `secret-exposure` in its cause sentence and report enum.
+- `skills/tdd-apply/SKILL.md`: one sentence in its Guardrails list and one in its merge step (D9).
 - `agents/test-author.md`: one sentence. Under `loop.secret-scan: refuse`, never write a literal that a credential pattern matches; build a fake credential from parts, or use a path the project allows. `gates secrets check --file <path>` tells it whether a held file would be refused.
 
 None of these names a stack command.

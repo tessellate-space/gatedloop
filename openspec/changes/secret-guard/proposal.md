@@ -43,6 +43,6 @@ Rejection test: the scan makes a stated guarantee enforceable ("no secret leaves
   - the pull-request body rendered before the push in `_merge_pr_steps`;
   - `secret-exposure` in `HALT_CAUSES`.
 - `rules/secret-patterns.json` (new), `schema/gates.schema.json`, `adoption/catalog.json`, `tests/contract.json`, `tests/parser-structure.json` and `tests/_ledger_fields.py`.
-- `agents/tdd-implementer.md`, `skills/tdd-apply/SKILL.md`, `agents/test-author.md` and `commands/gates-init.md`.
+- `agents/tdd-implementer.md`, `agents/merge-runner.md`, `skills/tdd-apply/SKILL.md`, `agents/test-author.md` and `commands/gates-init.md`.
 - README.md, SETUP.md, AUTOMATION.md, `docs/status.md` and `docs/candidates.md`.
 - No hook script changes. Both commit hooks already call `gates discipline check-commit`.
