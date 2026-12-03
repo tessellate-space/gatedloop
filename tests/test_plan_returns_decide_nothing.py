@@ -48,7 +48,7 @@ def loop_script(with_rows):
         out.append(("record", r.returncode, normalise(r.stdout)))
         if with_rows:
             send_backs(root)
-        for n in (2, 3, 4):
+        for n in (2, 3, 4, 5, 6):
             r = run(root, "plan", "round", CHANGE, "--tier", "full")
             out.append((f"round{n}", r.returncode, normalise(r.stdout + r.stderr)))
         s = run(root, "plan", "status", CHANGE, "--json")
@@ -76,11 +76,13 @@ class TestPlanLoopIgnoresSendBacks(unittest.TestCase):
         # Fails if a send-back is counted as a round, an open or a resume.
         self.assertEqual(loop_script(False), loop_script(True))
 
-    def test_the_budget_still_stalls_after_three_rounds(self):
+    def test_the_budget_still_stalls_after_five_rounds(self):
         script = {x[0]: x for x in loop_script(True)}
         self.assertEqual(script["round2"][1], 0)
         self.assertEqual(script["round3"][1], 0)
-        self.assertEqual(script["round4"][1], 1)
+        self.assertEqual(script["round4"][1], 0)
+        self.assertEqual(script["round5"][1], 0)
+        self.assertEqual(script["round6"][1], 1)
         self.assertEqual(script["status-end"][1], "stalled")
 
 

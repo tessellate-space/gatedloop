@@ -1,0 +1,1 @@
+Regenerates the generated contract fixtures (tests/contract.json, tests/parser-structure.json) through their own generators; the existing contract tests under ci already check them, so it adds no behaviour of its own.

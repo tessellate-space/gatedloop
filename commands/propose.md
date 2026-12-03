@@ -97,7 +97,11 @@ somewhere a human can grant it — this command is that somewhere.
       be had, run `gates plan classify <name> --unavailable <cause>`; the tier is then
       the floor.
    b. **Open a round.** `gates plan round <name>`. A static finding opens no round and
-      costs none: amend and run it again. Exit 1 on a spent budget is the **stalled**
+      costs none: amend and run it again. An `amendment-untested` finding (an amendment
+      added or retagged a task, and the preflight store holds no current entry for it)
+      is not remedied by amending the plan or by editing the store by hand: dispatch the
+      `test-author` agent in **preflight mode** for `<name>`, naming only the tasks the
+      findings list, then run `gates plan round <name>` again. Exit 1 on a spent budget is the **stalled**
       exit, and on a recorded question it is the **question** exit: go to (g). On
       success it prints the round, the tier and the checkers the round runs.
    c. **The lenses.** `gates plan brief <name>` lists the lenses this round runs.

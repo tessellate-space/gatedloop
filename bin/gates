@@ -722,6 +722,10 @@ def _errors(m: dict, root: Path) -> list[str]:
     heading_ids = _heading_ids(doc_text) if doc_text is not None else set()
     for surf in m.get("surfaces") or []:
         nm = surf.get("name", "<unnamed>")
+        # confirm-scoping D1: the catch-all test below reads these, never
+        # `_is_catchall_surface`, which exits on a bad brace pattern.
+        expanded_globs: list[str] = []
+        brace_failed = False
         if not surf.get("match"):
             errs.append(f"surface '{nm}' has no match glob")
         else:
@@ -732,8 +736,9 @@ def _errors(m: dict, root: Path) -> list[str]:
             # the first.
             for raw in _globs(surf.get("match")):
                 try:
-                    _expand_braces(raw)
+                    expanded_globs.extend(_expand_braces(raw))
                 except BraceExpansionError as e:
+                    brace_failed = True
                     errs.append(f"surface '{nm}': {e}")
         if "live-check" in surf:
             _validate_gate_spec(errs, f"surface '{nm}' live-check", surf["live-check"])
@@ -744,7 +749,8 @@ def _errors(m: dict, root: Path) -> list[str]:
                         f"{' or '.join(repr(x) for x in BLAST_RADII)} "
                         f"(got {surf['blast-radius']!r})")
         # scale-gate-cost D1: a surface MAY override `ci`/`unit` with a
-        # scoped command. Restricted to those two scopable gates, and the
+        # scoped command (and `confirm`, confirm-scoping D1). Restricted to
+        # those scopable gates, and the
         # overridden gate must itself be globally declared -- otherwise the
         # override has no full-gate fallback to narrow from, which is the
         # one direction scoping is allowed to move. The override value takes
@@ -755,15 +761,26 @@ def _errors(m: dict, root: Path) -> list[str]:
             errs.append(f"surface '{nm}': gates must be a mapping")
         else:
             for gname, gcmd in overrides.items():
-                if gname not in ("ci", "unit"):
+                if gname not in ("ci", "unit", "confirm"):
                     errs.append(
                         f"surface '{nm}': gate override '{gname}' is not scopable "
-                        "(only 'ci'/'unit' may be overridden per-surface)"
+                        "(only 'ci'/'unit'/'confirm' may be overridden per-surface)"
                     )
                 elif not gates.get(gname):
                     errs.append(
                         f"surface '{nm}': declares a scoped '{gname}' override but "
                         f"no global gate '{gname}' is declared"
+                    )
+                # confirm-scoping D1: selection ignores catch-all surfaces,
+                # so a `confirm` override on one could never run. Skipped
+                # where a pattern failed to expand (its own error above).
+                if (gname == "confirm" and not brace_failed
+                        and "**" in expanded_globs):
+                    errs.append(
+                        f"surface '{nm}': a 'confirm' override on a catch-all "
+                        "surface is never selected (selection ignores catch-all "
+                        "surfaces); declare it on a surface that matches the "
+                        "paths it should cover"
                     )
                 _validate_gate_spec(errs, f"surface '{nm}': gate override '{gname}'", gcmd)
         for rule in surf.get("rules") or []:
@@ -1069,7 +1086,7 @@ PLAN_PREFLIGHT_KEYS = ("mode", "rounds", "full-at", "classifier", "classifier-ti
                        "classifier-input-limit", "dimensions")
 PLAN_FULL_AT_KEYS = ("tasks", "files", "surfaces", "oracles")
 PLAN_FULL_AT_DEFAULTS = {"tasks": 20, "files": 12, "surfaces": 2}
-PLAN_PREFLIGHT_DEFAULTS = {"rounds": 3, "classifier-timeout": 60,
+PLAN_PREFLIGHT_DEFAULTS = {"rounds": 5, "classifier-timeout": 60,
                            "classifier-input-limit": 48000}
 PLAN_TIER_DIMENSIONS_FILE = Path(__file__).resolve().parent.parent / "rules" / "plan-tier-dimensions.json"
 PLAN_TIER_DIMENSION_KINDS = ("probability", "choice", "score")
@@ -2388,7 +2405,10 @@ def _task_oracle_problems(m: dict, root: Path) -> tuple[list[str], list[str]]:
             # test-rewrites D1: warnings only -- whether a path exists is
             # refused at handoff, against HEAD, when it matters.
             for path in _oracle_rewrites(oracle):
-                if not (root / path).is_file():
+                # plan-amendment-staleness D3: a path the change branch (or
+                # HEAD) holds is not missing.
+                if (not (root / path).is_file()
+                        and _rewrite_ref(root, d.name, path) is None):
                     warns.append(
                         f"{where} declares rewrites: {path}, which does not exist in "
                         "the working tree — the handoff refuses it unless it exists at HEAD"
@@ -3392,10 +3412,19 @@ def _changed_files(args) -> list[str]:
 
 def _resolve_merge_target(root: Path) -> tuple[str | None, str | None]:
     """Resolve the merge target generically (design D2), without hard-coding
-    a branch name: the remote's default branch via `origin/HEAD`, else a
-    local `main`, else a local `master`. Returns `(target, None)` on success
-    — `target` is a ref git accepts directly (e.g. `origin/main` or `main`)
-    — or `(None, reason)` when nothing resolves.
+    a branch name. Five steps, in order:
+
+    1. the remote's default branch via `origin/HEAD`;
+    2. a local `main`;
+    3. a local `master`;
+    4. the remote-tracking `origin/main`;
+    5. the remote-tracking `origin/master`.
+
+    Steps 4 and 5 (lock-parity D1) run only when nothing earlier resolves --
+    a CI checkout detached at a pull request's head, with no `origin/HEAD`
+    and no local branch. Returns `(target, None)` on success — `target` is
+    a ref git accepts directly (e.g. `origin/main` or `main`) — or
+    `(None, reason)` when nothing resolves.
     """
     def _exists(ref: str) -> bool:
         try:
@@ -3423,7 +3452,12 @@ def _resolve_merge_target(root: Path) -> tuple[str | None, str | None]:
         if _exists(f"refs/heads/{candidate}"):
             return candidate, None
 
-    return None, "no origin/HEAD, local 'main', or local 'master' found"
+    for candidate in ("main", "master"):
+        if _exists(f"refs/remotes/origin/{candidate}"):
+            return f"origin/{candidate}", None
+
+    return None, ("no origin/HEAD, local 'main' or 'master', or remote-tracking "
+                  "'origin/main' or 'origin/master' found")
 
 
 def _merge_base_diff(root: Path, target: str) -> list[str] | None:
@@ -3692,7 +3726,7 @@ def _scope_paths(root: Path, changed: list[str] | None) -> list[str] | None:
 
 
 def _select_scoped_gate(m: dict, gate: str, changed: list[str] | None) -> tuple[str | dict | None, str]:
-    """Select the manifest spec to run for a scopable gate (`ci`/`unit`) and
+    """Select the manifest spec to run for a scopable gate (`ci`/`unit`/`confirm`) and
     the scope it ran under -- a surface name, or `"full"` for the globally
     declared gate (design D1, scale-gate-cost). The returned spec is the raw
     manifest value (a command string or a `{run, requires}` mapping) and the
@@ -6828,6 +6862,28 @@ def _exists_at(root: Path, commit: str, path: str) -> bool:
                           capture_output=True).returncode == 0
 
 
+def _change_branch_ref(root: Path, change: str) -> str | None:
+    """The change's own branch (plan-amendment-staleness D3):
+    `refs/heads/<change>` when it resolves, else
+    `refs/remotes/origin/<change>`, else None."""
+    for ref in (f"refs/heads/{change}", f"refs/remotes/origin/{change}"):
+        if _ref_commit(root, ref):
+            return ref
+    return None
+
+
+def _rewrite_ref(root: Path, change: str, path: str, at: str = "HEAD") -> str | None:
+    """The ref a declared rewrite is read at (plan-amendment-staleness D3):
+    the change branch when it holds `path`, else `at` when it does, else
+    None."""
+    branch = _change_branch_ref(root, change)
+    if branch is not None and _exists_at(root, branch, path):
+        return branch
+    if _exists_at(root, at, path):
+        return at
+    return None
+
+
 def _undeclared_overwrites(root: Path, change: str, tests: dict[str, dict[str, str]],
                            base: dict[str, str | None],
                            known_base: dict[str, str | None]) -> list[tuple[str, str]]:
@@ -6850,12 +6906,15 @@ def _undeclared_overwrites(root: Path, change: str, tests: dict[str, dict[str, s
 
 def _oracle_handoff_problems(m: dict, root: Path, change: str, held_tests: dict,
                              reasons: dict, characterization: dict,
-                             only: str | None, drift: bool = True) -> list[str]:
+                             only: str | None, drift: bool = True,
+                             rewrite_fallback: bool = False) -> list[str]:
     """task-oracle D3: each way the holding area contradicts a task's tag,
     and, under `loop.task-oracle: required`, the untagged tasks. Only
     contradictions: whether the tests exercise the declared gate is for the
     red run on that gate to show. `drift=False` (a dry run, plan-preflight
-    D9) skips only the tag comparison with the merge target."""
+    D9) skips only the tag comparison with the merge target.
+    `rewrite_fallback=True` (a dry run, plan-amendment-staleness D3) accepts
+    a declared rewrite the change branch holds as well as one `HEAD` holds."""
     oracles = _change_task_oracles(root, change)
     problems: list[str] = _oracle_drift_problems(root, change, oracles, only) if drift else []
     untagged: list[str] = []
@@ -6905,7 +6964,9 @@ def _oracle_handoff_problems(m: dict, root: Path, change: str, held_tests: dict,
         # test-rewrites D3: a declared rewrite is handed off as a full file at
         # its path, and is of a file HEAD has.
         for path in _oracle_rewrites(oracle):
-            if not _exists_at(root, "HEAD", path):
+            present = (_rewrite_ref(root, change, path) is not None if rewrite_fallback
+                       else _exists_at(root, "HEAD", path))
+            if not present:
                 problems.append(
                     f"task {task} declares rewrites: {path}, which does not exist at "
                     "HEAD — amend the plan (on its merge target) and re-attest"
@@ -6941,6 +7002,9 @@ def _restore_no_tests(m: dict, root: Path, change: str, task: str,
         return None
     try:
         placed = _active_placements(rows, _lock_completion(root, change, rows, "HEAD"))
+    except _CompletionUnavailable as unavailable:
+        return _tests_refuse(f"refusing the handoff of task {task} for '{change}' — "
+                             f"{unavailable}.")
     except _LedgerRewritten:
         placed = _active_placements(rows)
     if task in placed:
@@ -6984,6 +7048,34 @@ def _defence_flag_refusal(args) -> int | None:
         return _tests_refuse("refusing --defend without a --cite — a defence points "
                              f"at its evidence, of the forms {CITATION_FORMS}.")
     return None
+
+
+def _remove_kept_holding(root: Path, change: str, task: str, area: Path,
+                         files: dict[str, Path]) -> None:
+    """lock-parity D4: the re-handoff just recorded put `task`'s voided
+    placement back in force, so its holding files go, as `gates tests place`
+    would remove them; the placed paths already hold the content."""
+    removed = []
+    for _path, f in sorted(files.items()):
+        try:
+            f.unlink()
+        except OSError:
+            continue
+        removed.append(f.relative_to(root).as_posix())
+    held_dir = area / task
+    for d in sorted((p for p in held_dir.rglob("*") if p.is_dir()),
+                    key=lambda p: len(p.parts), reverse=True) + [held_dir]:
+        try:
+            d.rmdir()
+        except OSError:
+            pass
+    where = held_dir.relative_to(root).as_posix()
+    print(
+        f"gatedloop: task {task}'s placement stays in force — this re-handoff is "
+        "byte-identical to its placed tests, so nothing is re-placed and its first "
+        f"red run stays the record. Removed its holding files: {', '.join(removed) or where}. "
+        f"Stage the removal: `git add -A {where}`"
+    )
 
 
 def _tests_handoff(m: dict, root: Path, args) -> int:
@@ -7030,7 +7122,8 @@ def _tests_handoff(m: dict, root: Path, args) -> int:
         )
 
     contradictions = _oracle_handoff_problems(m, root, change, held_tests, reasons,
-                                              characterization, only, drift=not dry)
+                                              characterization, only, drift=not dry,
+                                              rewrite_fallback=dry)
     if contradictions:
         return _tests_refuse(
             f"refusing the handoff for '{change}' — it contradicts the plan's oracle "
@@ -7039,12 +7132,29 @@ def _tests_handoff(m: dict, root: Path, args) -> int:
         )
 
     rows = _read_ledger_rows(root, change)
+    kept_before: set[str] = set()
+    completion = None
+    if only is not None:
+        # lock-parity D4: whether this handoff keeps a reopened task's
+        # placement depends on the completion walk, so every per-task
+        # handoff, a dry run included, walks -- and refuses with D2's cause,
+        # writing and removing nothing, when the walk cannot run.
+        try:
+            completion = _lock_completion(root, change, rows, "HEAD")
+        except _CompletionUnavailable as unavailable:
+            return _tests_refuse(f"refusing the handoff of task {only} for '{change}' — "
+                                 f"{unavailable}.")
+        except _LedgerRewritten:
+            completion = None
+        kept_before = set(_active_placements(rows, completion))
     if only is None:
         # loop-hardening D10: a full handoff states the whole set, so one
         # missing a placed task would drop that task's tests and its
         # declarations silently. Re-authoring part of the set is `--task`.
         try:
             placed = _active_placements(rows, _lock_completion(root, change, rows, "HEAD"))
+        except _CompletionUnavailable as unavailable:
+            return _tests_refuse(f"refusing the full handoff for '{change}' — {unavailable}.")
         except _LedgerRewritten:
             placed = _active_placements(rows)
         dropped = sorted((t for t in placed if t not in held_tests and t not in reasons),
@@ -7125,6 +7235,9 @@ def _tests_handoff(m: dict, root: Path, args) -> int:
             (area / ADOPTED_FILE).unlink()
         except OSError:
             pass
+    if only is not None and only not in kept_before and only in _active_placements(
+            _read_ledger_rows(root, change), completion):
+        _remove_kept_holding(root, change, only, area, held_tests.get(only, {}))
     if defend is not None:
         _append_ledger_row(root, {
             "ts": _now_iso(), "gate": TEST_DEFENCE_EVENT, "exit": None, "duration_ms": 0,
@@ -7372,6 +7485,18 @@ class _LedgerRewritten(Exception):
     parent: rows are append-only, so no order can be read from it."""
 
 
+class _CompletionUnavailable(Exception):
+    """lock-parity D2: the completion walk cannot run -- no merge target
+    resolves, or the head shares no merge-base with it (a shallow checkout,
+    unrelated histories). Deliberately not a `_LedgerRewritten`: every
+    caller that catches that one falls back to reading every task as
+    uncompleted, the degraded read this refusal exists to forbid."""
+
+
+_COMPLETION_REMEDY = ("fetch the full history, or set origin/HEAD "
+                      "(`git remote set-head origin --auto`)")
+
+
 def _blob_at(root: Path, commit: str, path: str) -> str | None:
     """`path`'s content at `commit`, or `None` when it has none there. The
     completion walk reads every blob through here -- two per commit."""
@@ -7411,22 +7536,42 @@ class _Completion:
         return task in self.checked_at_ref
 
 
-def _task_completion(root: Path, change: str, ref: str) -> _Completion:
+def _task_completion(root: Path, change: str, ref: str, strict: bool = True) -> _Completion:
     """Walk the change branch's first-parent commits after its merge-base
     with the merge target up to `ref`, seeded with the first one's own first
     parent (lane-unstick D1), reading two blobs per commit: the ledger's
     row count and the checked task ids. Raises `_LedgerRewritten`, naming the
-    commit, where the ledger shrinks."""
+    commit, where the ledger shrinks, and `_CompletionUnavailable` when no
+    merge target resolves or the head shares no merge-base with it
+    (lock-parity D2): walking the head alone would read every task as
+    uncompleted. With `strict` false it falls back to `ref` alone instead,
+    with `walked` false (preserve-oracle D5)."""
     sha = _rev(root, ref)
     if sha is None:
         return _Completion({}, [], set())
     commits = [sha]
     ran = False
-    target, _reason = _resolve_merge_target(root)
-    if target:
+    unavailable: str | None = None
+    target, reason = _resolve_merge_target(root)
+    if target is None:
+        unavailable = (
+            f"the lock cannot tell where the tasks of '{change}' were completed: no "
+            f"merge target resolves ({reason}), so a halt or test defect naming a task "
+            f"cannot be judged — refusing rather than reading every task as "
+            f"uncompleted; {_COMPLETION_REMEDY}"
+        )
+    else:
         base = subprocess.run(["git", "merge-base", target, sha],
                               cwd=root, capture_output=True, text=True)
-        if base.returncode == 0 and base.stdout.strip():
+        if base.returncode != 0 or not base.stdout.strip():
+            unavailable = (
+                f"the lock cannot tell where the tasks of '{change}' were completed: "
+                f"{sha[:12]} shares no merge-base with '{target}' (a shallow checkout, or "
+                "unrelated histories), so a halt or test defect naming a task cannot be "
+                f"judged — refusing rather than reading every task as uncompleted; "
+                f"{_COMPLETION_REMEDY}"
+            )
+        else:
             walk = subprocess.run(
                 ["git", "rev-list", "--first-parent", "--reverse", f"{base.stdout.strip()}..{sha}"],
                 cwd=root, capture_output=True, text=True,
@@ -7441,6 +7586,8 @@ def _task_completion(root: Path, change: str, ref: str) -> _Completion:
                 # target appended since the fork as the lane losing them.
                 seed = _git(root, "rev-parse", "--verify", "--quiet", f"{walked[0]}^1").stdout.strip()
                 commits = [seed or base.stdout.strip()] + walked
+    if unavailable is not None and strict:
+        raise _CompletionUnavailable(unavailable)
     ledger_rel = f"{LEDGER_PREFIXES[0]}/{change}.jsonl"
     tasks_rel = f"openspec/changes/{change}/tasks.md"
     tick_at: dict[str, int] = {}
@@ -7469,11 +7616,16 @@ def _lock_completion(root: Path, change: str, rows: list[dict], ref: str,
     """D2's completion for the lock at `ref`, walked only when a row could
     use it (a `halt` or `test-defect` naming a task) or the evaluated plan
     has a preserve task (`preserve`, preserve-oracle D5); `None` otherwise.
-    Raises `_LedgerRewritten` where the ledger shrinks."""
-    if not preserve and not any(r.get("task") and r.get("gate") in (HALT_EVENT, TEST_DEFECT_EVENT)
-                                for r in rows):
+    Raises `_LedgerRewritten` where the ledger shrinks. Where the walk cannot
+    run, a halt or defect row raises `_CompletionUnavailable` (lock-parity
+    D2), which covers a preserve task too; a walk only a preserve task needs
+    falls back with `walked` false, and `_preserve_ref_problems` refuses
+    only a preserve task checked at the ref (preserve-oracle D5)."""
+    rows_need = any(r.get("task") and r.get("gate") in (HALT_EVENT, TEST_DEFECT_EVENT)
+                    for r in rows)
+    if not preserve and not rows_need:
         return None
-    return _task_completion(root, change, ref)
+    return _task_completion(root, change, ref, strict=rows_need)
 
 
 def _active_placements(rows: list[dict], completion: _Completion | None = None
@@ -7483,18 +7635,40 @@ def _active_placements(rows: list[dict], completion: _Completion | None = None
     back to the author and are placed again before it is implemented. A later
     `halt` voids it only at a task not completed at that row (D3, with
     `completion` from D2): the restart that follows places again, while a
-    halt at a finished task means "wait" and says nothing about its tests."""
+    halt at a finished task means "wait" and says nothing about its tests.
+
+    lock-parity D4: a placement a `test-defect` voided at a completed task
+    is back in force, at its voided index, from a later per-task handoff of
+    that task whose `tests[task]` is byte-identical to it (same paths, same
+    blobs) and which declares it neither behaviour-free nor
+    characterization. A changed re-handoff leaves it void, and a defect in
+    flight never qualifies."""
     latest: dict[str, tuple[int, dict]] = {}
+    voided: dict[str, tuple[int, dict]] = {}
     for i, r in enumerate(rows):
         gate, task = r.get("gate"), r.get("task")
         if not task:
             continue
         if gate == TESTS_PLACED_EVENT:
             latest[task] = (i, dict((r.get("tests") or {}).get(task) or {}))
+            voided.pop(task, None)
         elif gate == HALT_EVENT and completion is not None and completion.completed(task, i):
             continue
         elif gate in (TEST_DEFECT_EVENT, HALT_EVENT):
-            latest.pop(task, None)
+            placed = latest.pop(task, None)
+            if (gate == TEST_DEFECT_EVENT and completion is not None
+                    and completion.completed(task, i)):
+                if placed is not None:
+                    voided[task] = placed
+            else:
+                voided.pop(task, None)
+        elif gate == TESTS_HANDOFF_EVENT and task in voided:
+            index, paths = voided[task]
+            if (dict((r.get("tests") or {}).get(task) or {}) == paths
+                    and task not in (r.get("no_behaviour") or {})
+                    and task not in (r.get("characterization") or {})):
+                latest[task] = (index, paths)
+                del voided[task]
     return latest
 
 
@@ -7609,6 +7783,38 @@ def _oracles_in_tree(root: Path, change: str, blobs: dict[str, str]) -> dict[str
     return {tid: oracle for tid, _text, oracle in _task_lines_text(text or "")}
 
 
+def _restarted_unplaced(rows: list[dict], task: str) -> dict[str, str] | None:
+    """lock-parity D6: `{path: blob}` of `task`'s last placement when its
+    latest `restart` row follows that placement (the restart came after the
+    placement was voided), else `None`. The one place a later grant row
+    would be read too."""
+    placed_at, placed, restart_at = None, None, None
+    for i, r in enumerate(rows):
+        if r.get("task") != task:
+            continue
+        if r.get("gate") == TESTS_PLACED_EVENT:
+            placed_at, placed = i, dict((r.get("tests") or {}).get(task) or {})
+        elif r.get("gate") == RESTART_EVENT:
+            restart_at = i
+    if placed_at is None or restart_at is None or restart_at < placed_at:
+        return None
+    return placed
+
+
+def _restart_leftovers(root: Path, change: str, rows: list[dict], task: str,
+                       staged: dict[str, str], staged_paths: list[str],
+                       sync_own: set[str]) -> list[str]:
+    """lock-parity D6: the staged paths, not the sync's own, that a
+    restarted `task`'s halted attempt left: a placed path at its last placed
+    blob, or the removal of one of its holding files."""
+    placed = _restarted_unplaced(rows, task)
+    if placed is None:
+        return []
+    holding = {_holding_rel(root, change, task, path) for path in placed}
+    return [p for p in staged_paths if p not in sync_own and (
+        (p in placed and staged.get(p) == placed[p]) or (p in holding and p not in staged))]
+
+
 def _current_task_after_handoff(rows: list[dict]) -> str | None:
     """The task the loop is in: the latest `task-start` recorded after the
     latest full handoff. `None` during the authoring phase itself."""
@@ -7684,8 +7890,8 @@ def _lock_problems(root: Path, change: str, rows: list[dict], state: dict,
     has_preserve = any((o or {}).get("preserve") for o in oracles.values())
     try:
         completion = _lock_completion(root, change, rows, at or "HEAD", preserve=has_preserve)
-    except _LedgerRewritten as rewritten:
-        return [str(rewritten)]
+    except (_LedgerRewritten, _CompletionUnavailable) as unreadable:
+        return [str(unreadable)]
     active = _active_placements(rows, completion)
     reopened = _reopened_tasks(rows, completion)
     problems: list[str] = []
@@ -7724,6 +7930,7 @@ def _lock_problems(root: Path, change: str, rows: list[dict], state: dict,
             del expected[path]
         else:
             pinned[path] = f"it stays pinned: {blocker} — {_RELEASE_ROUTE}"
+    sync_head = _qualifying_merge_head(root) if short is None else None
     for path, (blob, task) in sorted(expected.items()):
         if only is not None and task not in (only, None):
             continue
@@ -7757,6 +7964,18 @@ def _lock_problems(root: Path, change: str, rows: list[dict], state: dict,
         elif have is None or _file_blob(root, path) == blob:
             problems.append(
                 f"{path}: task {task}'s placed test is not staged — `git add {path}`"
+            )
+        elif sync_head is not None and _sync_changed(root, sync_head, path):
+            # lock-parity D5: the sync's result differs from the placed copy
+            # because the target changed it too -- name the sync's route.
+            problems.append(
+                f"{path}: the merge target changed task {task}'s placed test, and the "
+                "sync's result differs from the placed copy — a sync never rewrites a "
+                "locked test. Commit any uncommitted ledger rows on their own (an abort "
+                "discards them), then `git merge --abort`, record `gates tests defect "
+                f"{task} --kind setup --cite {path} --detail \"the target changed it\"`, "
+                f"have the author re-hand off task {task} against the target's content, "
+                f"`gates tests place {task}`, and sync again"
             )
         else:
             problems.append(
@@ -7879,9 +8098,11 @@ def _lock_problems(root: Path, change: str, rows: list[dict], state: dict,
     #    it was. The oracle gate is the plan's tag, read from the evaluated
     #    tree, or `unit` for an untagged task (task-oracle D4).
     problems.extend(_oracle_drift_problems(root, change, oracles, only))
+    # lock-parity D3: every task in force, whatever `only` names -- `--ref`
+    # and the commit hooks check them all, so a scoped run must not pass a
+    # gap they refuse. `--task` still scopes conditions 1, the tag drift and
+    # the in-flight half.
     for task, (index, paths) in sorted(active.items()):
-        if only is not None and task != only:
-            continue
         if not paths:
             continue
         oracle = oracles.get(task)
@@ -7929,7 +8150,17 @@ def _lock_problems(root: Path, change: str, rows: list[dict], state: dict,
         not p.startswith(STATE_PREFIXES) and p not in sync_own for p in staged_paths
     )
     if current and implementing and current not in active:
-        if current in state["tests"]:
+        leftovers = (_restart_leftovers(root, change, rows, current, staged, staged_paths,
+                                        sync_own)
+                     if sync_head is not None and staged_paths else [])
+        if leftovers:
+            problems.append(
+                f"task {current}: {', '.join(leftovers)} — the restarted attempt's "
+                f"leftovers: task {current} was restarted after its placement was "
+                "voided, and a sync carries only the merge's result. Unstage them: "
+                f"`git restore --staged {' '.join(leftovers)}`"
+            )
+        elif current in state["tests"]:
             gate = (oracles.get(current) or {}).get("gate") or "unit"
             problems.append(
                 f"task {current}: its authored tests are not placed — run "
@@ -8250,6 +8481,10 @@ def _lock_at_commit(root: Path, change: str, ref: str, m: dict | None = None) ->
     try:
         completion = _lock_completion(root, change, rows, sha, preserve=bool(preserve))
         active = _active_placements(rows, completion)
+    except _CompletionUnavailable:
+        # lock-parity D2: the refusal is already in `problems`, and no task
+        # was verified -- the lists appear only in a passing summary.
+        return _LockAtCommit(change, sha, True, problems, [], [])
     except _LedgerRewritten:
         completion = None
         active = _active_placements(rows)  # the refusal is already in `problems`
@@ -8544,6 +8779,9 @@ def _tests_show_doc(m: dict, root: Path, change: str) -> dict:
     state = _authoring_state(rows)
     try:
         active = _active_placements(rows, _lock_completion(root, change, rows, "HEAD"))
+    except _CompletionUnavailable as unavailable:
+        # lock-parity D2: a report whose placements are unknown would mislead.
+        sys.exit(f"gatedloop: tests show — {unavailable}")
     except _LedgerRewritten:
         active = _active_placements(rows)
     # authored-test-kinds D3: each defect with its kind, so a mislabelled
@@ -8617,35 +8855,41 @@ def _tests_show_diff(root: Path, change: str) -> int:
     return 0
 
 
-def _preflight_rewrite_pairs(root: Path, store_tests: dict, task: str,
-                            oracle: dict | None) -> list[tuple[str, str | None, str]]:
-    """`(path, content at HEAD or None, held content)` for each rewrite the
-    task declares and the store holds (plan-preflight D7)."""
+def _preflight_rewrite_pairs(root: Path, change: str, store_tests: dict, task: str,
+                            oracle: dict | None
+                            ) -> list[tuple[str, str | None, str, str | None]]:
+    """`(path, content or None, held content, ref or None)` for each rewrite
+    the task declares and the store holds (plan-preflight D7), its content
+    read at `_rewrite_ref` (plan-amendment-staleness D3)."""
     out = []
     for path in _oracle_rewrites(oracle):
         held = store_tests.get(task, {}).get(path)
         if held is not None:
-            out.append((path, _blob_at(root, "HEAD", path), held.read_text()))
+            ref = _rewrite_ref(root, change, path)
+            before = _blob_at(root, ref, path) if ref is not None else None
+            out.append((path, before, held.read_text(), ref))
     return out
 
 
 def _preflight_show_doc(m: dict, root: Path, change: str) -> dict:
     """`gates tests show`'s document built from the preflight store, with
-    no ledger read: each rewrite counted against the path at `HEAD`."""
+    no ledger read: each rewrite counted against the path where
+    `_rewrite_ref` reads it."""
     held, reasons, characterization, _problems = _read_holding_area(
         _preflight_store(root, change) / "authored")
     oracles = _change_task_oracles(root, change)
     tasks: dict[str, dict] = {}
     for task in sorted(set(held) | set(reasons) | set(characterization), key=_task_sort_key):
         rewrites = {}
-        for path, before, after in _preflight_rewrite_pairs(root, held, task, oracles.get(task)):
+        for path, before, after, ref in _preflight_rewrite_pairs(root, change, held, task,
+                                                                 oracles.get(task)):
             added = removed = None
             if before is not None:
                 diff = list(difflib.unified_diff(before.splitlines(), after.splitlines(),
                                                  lineterm="", n=0))
                 added = sum(1 for ln in diff if ln.startswith("+") and not ln.startswith("+++"))
                 removed = sum(1 for ln in diff if ln.startswith("-") and not ln.startswith("---"))
-            rewrites[path] = {"base": "HEAD" if before is not None else None,
+            rewrites[path] = {"base": ref if before is not None else None,
                               "added": added, "removed": removed}
         tasks[task] = {
             "oracle": _oracle_label(oracles.get(task)),
@@ -8673,17 +8917,17 @@ def _preflight_show(m: dict, root: Path, change: str, args) -> int:
         oracles = _change_task_oracles(root, change)
         shown = 0
         for task in sorted(held, key=_task_sort_key):
-            for path, before, after in _preflight_rewrite_pairs(root, held, task,
-                                                                oracles.get(task)):
+            for path, before, after, ref in _preflight_rewrite_pairs(root, change, held, task,
+                                                                     oracles.get(task)):
                 shown += 1
                 print(f"## task {task}: rewrites {path}")
                 if before is None:
-                    print("(absent at HEAD — nothing to diff against)")
+                    print(f"(absent at {ref or 'HEAD'} — nothing to diff against)")
                     continue
                 body = list(difflib.unified_diff(
                     before.splitlines(), after.splitlines(),
-                    fromfile=f"a/{path}", tofile=f"b/{path}", lineterm=""))
-                print("\n".join(body) if body else "(identical to HEAD)")
+                    fromfile=f"a/{path} ({ref})", tofile=f"b/{path}", lineterm=""))
+                print("\n".join(body) if body else f"(identical to {ref})")
         if not shown:
             print(f"change: {change}\nno task in the preflight store holds a declared rewrite")
         return 0
@@ -8707,8 +8951,8 @@ def _preflight_show(m: dict, root: Path, change: str, args) -> int:
         for path in t["tests"]:
             print(f"        {path}")
         for path, rw in t["rewrites"].items():
-            counts = (f"+{rw['added']} -{rw['removed']} vs HEAD" if rw["added"] is not None
-                      else "absent at HEAD")
+            counts = (f"+{rw['added']} -{rw['removed']} vs {rw['base']}"
+                      if rw["added"] is not None else "absent at HEAD")
             print(f"        rewrites {path} ({counts})")
     return 0
 
@@ -8902,6 +9146,64 @@ def _task_lines(tasks_md: Path) -> list[tuple[str, str, dict | None]]:
     return _task_lines_text(tasks_md.read_text())
 
 
+_BLOCK_CHECKBOX_RE = re.compile(r"^([-*+]|\d+[.)])\s+\[[ xX]\]")
+
+
+def _task_blocks_text(text: str) -> dict[str, list[str]]:
+    """`{task id: [block lines]}` in file order (plan-amendment-staleness D1):
+    a task's block is the non-blank lines after its task line indented deeper
+    than it, ending at the next task line, a `#` heading or a non-blank line
+    indented no deeper. Each line is stripped and a ticked checkbox after a
+    list marker normalised, so neither ticking nor re-indenting moves it.
+    Pure."""
+    out: dict[str, list[str]] = {}
+    current: str | None = None
+    indent = 0
+    for line in text.splitlines():
+        mt = _TASK_LINE_RE.match(line)
+        if mt:
+            current = mt.group(1)
+            indent = len(line) - len(line.lstrip())
+            out.setdefault(current, [])
+            continue
+        if current is None or not line.strip():
+            continue
+        if line.startswith("#") or len(line) - len(line.lstrip()) <= indent:
+            current = None
+            continue
+        out[current].append(_BLOCK_CHECKBOX_RE.sub(r"\1 [ ]", line.strip()))
+    return out
+
+
+def _change_supporting_files(root: Path, change: str) -> list[Path]:
+    """The change's supporting files (plan-amendment-staleness D1): what git's
+    index lists under `openspec/changes/<change>/` that is a regular file in
+    the working tree, except `proposal.md`, `design.md`, `tasks.md`,
+    `specs/**/*.md` and any path with a dot-named component; sorted by POSIX
+    path relative to the change directory."""
+    change_dir = root / "openspec" / "changes" / change
+    prefix = f"openspec/changes/{change}/"
+    r = _git(root, "ls-files", "-z", "--", prefix)
+    if r.returncode != 0:
+        return []
+    rels = set()
+    for entry in r.stdout.split("\0"):
+        if not entry.startswith(prefix):
+            continue
+        rel = entry[len(prefix):]
+        parts = rel.split("/")
+        if not rel or any(p.startswith(".") for p in parts):
+            continue
+        if rel in ("proposal.md", "design.md", "tasks.md"):
+            continue
+        if parts[0] == "specs" and len(parts) > 1 and rel.endswith(".md"):
+            continue
+        f = change_dir / rel
+        if f.is_file() and not f.is_symlink():
+            rels.add(rel)
+    return [change_dir / rel for rel in sorted(rels)]
+
+
 def _oracle_label(oracle: dict | None) -> str | None:
     """A declared oracle as one word or two: `<gate>`, `<gate>
     characterization`, `<gate> preserve` (preserve-oracle D1) or `none`, then ` rewrites: <p1>, <p2>` when the tag
@@ -9031,7 +9333,8 @@ def _tracked_files(root: Path) -> list[str]:
             if p.strip() and not p.startswith(STATE_PREFIXES)]
 
 
-def _render_tests_brief(m: dict, root: Path, change: str) -> str | None:
+def _render_tests_brief(m: dict, root: Path, change: str,
+                        preflight: bool = False) -> str | None:
     change_dir = root / "openspec" / "changes" / change
     if not change_dir.is_dir():
         return None
@@ -9076,7 +9379,10 @@ def _render_tests_brief(m: dict, root: Path, change: str) -> str | None:
     for tid, paths in declaring:
         lines.append(f"{tid}:")
         for p in paths:
-            content = _blob_at(root, "HEAD", p)
+            # plan-amendment-staleness D3: a preflight reads the change
+            # branch first, the copy the lane will rewrite.
+            ref = _rewrite_ref(root, change, p) if preflight else "HEAD"
+            content = _blob_at(root, ref, p) if ref is not None else None
             if content is None:
                 lines.append(f"- {p}: absent at HEAD — the handoff refuses {tid} until "
                              "the plan is amended")
@@ -9084,7 +9390,7 @@ def _render_tests_brief(m: dict, root: Path, change: str) -> str | None:
             fence = "```"
             while fence in content:
                 fence += "`"
-            lines.append(f"- {p} (content at HEAD):")
+            lines.append(f"- {p} (content at {ref}):")
             lines.append(fence)
             lines.append(content.rstrip("\n"))
             lines.append(fence)
@@ -9222,17 +9528,17 @@ def _preflight_ensure_store(root: Path, change: str) -> Path:
 
 def _preflight_change_wide(m: dict, root: Path, change: str) -> str:
     """The digest of the brief's change-wide content: the design, every spec
-    delta, the project's test rules (ids and text), the built-in rule ids
+    delta, the change's supporting files, the project's test rules (ids and text), the built-in rule ids
     and the runner. A change here re-authors every task (D7)."""
     change_dir = root / "openspec" / "changes" / change
     h = hashlib.sha256()
     files = [change_dir / "design.md"]
     if (change_dir / "specs").is_dir():
         files += sorted((change_dir / "specs").rglob("*.md"))
+    files = [f for f in files if f.is_file()] + _change_supporting_files(root, change)
     for f in files:
-        if f.is_file():
-            h.update(f.relative_to(change_dir).as_posix().encode() + b"\n")
-            h.update(f.read_bytes() + b"\n")
+        h.update(f.relative_to(change_dir).as_posix().encode() + b"\n")
+        h.update(f.read_bytes() + b"\n")
     rules_doc = (m.get("conventions") or {}).get("rules-doc")
     sections: dict[str, str] = {}
     if rules_doc and (root / rules_doc).is_file():
@@ -9248,16 +9554,25 @@ def _preflight_change_wide(m: dict, root: Path, change: str) -> str:
 
 def _preflight_task_digests(m: dict, root: Path, change: str) -> dict[str, str]:
     """`{task: digest}` of the brief content each task is authored from: its
-    task line with its tag, its declared rewrites' copies at `HEAD`, and the
+    task line with its tag, its block (plan-amendment-staleness D1), its
+    declared rewrites' copies where `_rewrite_ref` reads them (D3), and the
     change-wide sections (D7)."""
     wide = _preflight_change_wide(m, root, change)
     tasks_md = root / "openspec" / "changes" / change / "tasks.md"
+    tasks_text = tasks_md.read_text() if tasks_md.is_file() else ""
+    blocks = _task_blocks_text(tasks_text)
     out: dict[str, str] = {}
-    for tid, text, oracle in _task_lines(tasks_md):
+    for tid, text, oracle in _task_lines_text(tasks_text):
         h = hashlib.sha256()
         h.update(f"{wide}\n{tid} {text} [oracle: {_oracle_label(oracle)}]\n".encode())
+        block = blocks.get(tid)
+        if block:
+            h.update(f"block {tid}\n".encode())
+            for b in block:
+                h.update(f"{b}\n".encode())
         for path in _oracle_rewrites(oracle):
-            content = _blob_at(root, "HEAD", path)
+            ref = _rewrite_ref(root, change, path)
+            content = _blob_at(root, ref, path) if ref is not None else None
             h.update(f"rewrites {path}\n".encode())
             h.update(b"<absent>" if content is None else content.encode())
         out[tid] = h.hexdigest()
@@ -9332,7 +9647,8 @@ def _preflight_brief_sections(m: dict, root: Path, change: str) -> str:
 
 
 def _tests_brief(m: dict, root: Path, args) -> int:
-    text = _render_tests_brief(m, root, args.change)
+    text = _render_tests_brief(m, root, args.change,
+                               preflight=getattr(args, "preflight", False))
     if text is not None and getattr(args, "preflight", False):
         head, _sep, rest = text.partition("\n\n")
         text = head + "\n\n" + _preflight_brief_sections(m, root, args.change) + rest
@@ -9581,15 +9897,28 @@ def _preflight_branch(change: str) -> str:
 
 def _plan_tasks_sha(root: Path, change: str) -> str | None:
     """`tasks_sha` (D5): the task lines, tags included, without their
-    checkbox state, so ticking a box never moves it."""
+    checkbox state, so ticking a box never moves it; then each task's block
+    and the change's supporting files (plan-amendment-staleness D1), each
+    skipped when empty so a plan without them hashes as before."""
     tasks_md = root / "openspec" / "changes" / change / "tasks.md"
     if not tasks_md.is_file():
         return None
     h = hashlib.sha256()
-    for line in tasks_md.read_text().splitlines():
+    text = tasks_md.read_text()
+    blocks = _task_blocks_text(text)
+    for line in text.splitlines():
         mt = _TASK_LINE_RE.match(line)
         if mt:
             h.update(f"{mt.group(1)} {mt.group(2).rstrip()}\n".encode())
+            block = blocks.get(mt.group(1))
+            if block:
+                h.update(f"block {mt.group(1)}\n".encode())
+                for b in block:
+                    h.update(f"{b}\n".encode())
+    change_dir = tasks_md.parent
+    for f in _change_supporting_files(root, change):
+        h.update(f"file {f.relative_to(change_dir).as_posix()}\n".encode())
+        h.update(f.read_bytes() + b"\n")
     return h.hexdigest()
 
 
@@ -9819,10 +10148,14 @@ _PLAN_ADVISORY_SUFFIX = "does not look like a test path — the test author will
 
 
 def _plan_check_findings(m: dict, root: Path, change: str,
-                         at: str = "HEAD") -> tuple[list[dict], list[dict]]:
+                         at: str = "HEAD", *, against: str | None = None
+                         ) -> tuple[list[dict], list[dict]]:
     """Every static finding for one change's plan (D10): its oracle-tag errors
-    and warnings, its untagged tasks under `loop.task-oracle: required`, and
-    each `rewrites:` path absent at `at` -- and, apart, its advisories: a
+    and warnings, its untagged tasks under `loop.task-oracle: required`, each
+    `rewrites:` path absent on the change branch and at `at`, and, under
+    `loop.plan-preflight: run`, each task an amendment adds or retags with no
+    current preflight entry (plan-amendment-staleness D2; the baseline is
+    `against`, else the merge target) -- and, apart, its advisories: a
     `rewrites:` path that does not look like a test path, which the handoff
     does not refuse (advisory-rewrite-paths D1)."""
     findings: list[dict] = []
@@ -9861,7 +10194,8 @@ def _plan_check_findings(m: dict, root: Path, change: str,
                 "tier needs one: `Plan tier: light — <reason>`, which the approver reads"))
     for i, (tid, _raw, _text, oracle, _tag) in enumerate(lines):
         for path in _oracle_rewrites(oracle):
-            if _blob_at(root, at, path) is not None:
+            # plan-amendment-staleness D3: the change branch, then `at`.
+            if _rewrite_ref(root, change, path, at) is not None:
                 continue
             creator = next((e[0] for e in lines[:i] if path in _named_paths(e[1])), None)
             detail = f"task {tid} declares rewrites: {path}, which does not exist at {at}"
@@ -9872,7 +10206,50 @@ def _plan_check_findings(m: dict, root: Path, change: str,
             else:
                 detail += " — the handoff refuses a rewrite of a file absent at the base"
             findings.append(_plan_finding("rewrite-absent", tid, path, detail))
+    if _plan_preflight_mode(m) == "run":
+        findings += _plan_amendment_findings(
+            m, root, change, [(tid, oracle) for tid, _raw, _text, oracle, _tag in lines],
+            against)
     return findings, advisories
+
+
+def _plan_amendment_findings(m: dict, root: Path, change: str,
+                             current: list[tuple[str, dict | None]],
+                             against: str | None) -> list[dict]:
+    """`amendment-untested` (plan-amendment-staleness D2): each task added or
+    retagged since the plan on the baseline (`against`, else the merge
+    target) that the preflight store holds no kept entry for. None for a
+    fresh plan (the baseline lacks the change's `tasks.md`) or when no
+    baseline resolves."""
+    baseline = against if against else _resolve_merge_target(root)[0]
+    if not baseline:
+        return []
+    base_text = _blob_at(root, baseline, f"openspec/changes/{change}/tasks.md")
+    if base_text is None:
+        return []
+    base = {tid: oracle for tid, _text, oracle in _task_lines_text(base_text)}
+    store = _preflight_store(root, change)
+    held, reasons, characterization, _problems = _read_holding_area(store / "authored")
+    _stale, kept = _preflight_stale(_preflight_task_digests(m, root, change),
+                                    _preflight_read_digests(store), held)
+    out = []
+    for tid, oracle in current:
+        if tid in base:
+            old, new = _oracle_label(base[tid]), _oracle_label(oracle)
+            if old == new:
+                continue
+            what = f"retagged ({old or 'untagged'} → {new or 'untagged'})"
+        else:
+            what = "added"
+        if (tid in held or tid in reasons or tid in characterization) and tid in kept:
+            continue
+        out.append(_plan_finding(
+            "amendment-untested", tid, None,
+            f"task {tid} is {what} since the plan on {baseline}, and the preflight store "
+            "holds no current entry for it — dispatch the test author in preflight mode "
+            f"for it, ending with `gates tests handoff {change} --dry-run --task {tid}`, "
+            "so the amendment carries its tests or its NO-TESTS reason"))
+    return out
 
 
 def _plan_print_advisories(advisories: list[dict]) -> None:
@@ -10517,7 +10894,8 @@ def _plan_returns_mode(m: dict) -> str:
 
 def _plan_check_doc(m: dict, root: Path, change: str, against: str | None = None,
                     base: str | None = None) -> dict:
-    findings, advisories = _plan_check_findings(m, root, change, against or "HEAD")
+    findings, advisories = _plan_check_findings(m, root, change, against or "HEAD",
+                                                against=against)
     if against and base:
         findings += _plan_drift_findings(root, change, against, base)
     return {
@@ -11857,6 +12235,127 @@ def plans_aggregate(per_change: list[dict]) -> dict:
             "trend": dict(sorted(trend.items()))}
 
 
+DIGEST_SCHEMA = 1
+DIGEST_DETAIL_MAX = 200
+DIGEST_NO_TASK = "(none)"
+
+
+def _digest_detail(value):
+    """ledger-digest D4: free text cut to its first 200 characters, with `…`
+    appended when it was longer; null stays null."""
+    if isinstance(value, str) and len(value) > DIGEST_DETAIL_MAX:
+        return value[:DIGEST_DETAIL_MAX] + "…"
+    return value
+
+
+def _digest_cites(value) -> list:
+    return list(value) if isinstance(value, list) else []
+
+
+def _digest_task_entry() -> dict:
+    return {"defects": [], "defences": [], "halts": [], "red_green": [], "restarts": 0}
+
+
+def digest_from_rows(rows: list[dict]) -> dict:
+    """Pure (ledger-digest D2-D6): one change's parsed ledger rows in, its
+    digest out, in file order and never by `ts`. No I/O, no clock. A field a
+    row lacks reads as null. `change` and `data_quality.skipped_lines` are the
+    reader's to fill in; they are returned as null and 0."""
+    tasks: dict[str, dict] = {}
+    reviews: list[dict] = []
+    dq = {"gate_rows_without_task": 0, "precondition_refusals": 0, "skipped_lines": 0}
+    open_streaks: dict[tuple, dict] = {}
+    pending_halts: list[dict] = []
+    plan = {"loops": 0, "rounds": 0, "stalls": 0, "resumes": 0, "returns": [],
+            "checker_returns": {}}
+    plan_rounds = 0
+
+    def task_of(r: dict, none_key: bool) -> str | None:
+        t = r.get("task")
+        if isinstance(t, str) and t.strip():
+            return t
+        return DIGEST_NO_TASK if none_key else None
+
+    def entry(task: str) -> dict:
+        return tasks.setdefault(task, _digest_task_entry())
+
+    for r in rows:
+        gate = r.get("gate")
+        if _stats_is_gate_row(gate):
+            code = r.get("exit")
+            if not isinstance(code, int) or isinstance(code, bool):
+                continue
+            if r.get("outcome") == "precondition-failed":
+                # D3: a gate that never ran joins no streak.
+                dq["precondition_refusals"] += 1
+                continue
+            task = task_of(r, none_key=False)
+            if task is None:
+                dq["gate_rows_without_task"] += 1
+                continue
+            red_green = entry(task)["red_green"]
+            streak = open_streaks.get((task, gate))
+            if code != 0:
+                if streak is None:
+                    streak = {"gate": gate, "attempts": 0, "resolved": False}
+                    red_green.append(streak)
+                    open_streaks[(task, gate)] = streak
+                streak["attempts"] += 1
+            elif streak is not None:
+                streak["attempts"] += 1
+                streak["resolved"] = True
+                del open_streaks[(task, gate)]
+        elif gate == TASK_BASELINE_EVENT:
+            # D4: a later task-start lifts every earlier halt, as
+            # `_outstanding_halt` reads it.
+            for h in pending_halts:
+                h["resolved"] = True
+            pending_halts = []
+            task = task_of(r, none_key=False)
+            if task is not None:
+                entry(task)
+        elif gate == HALT_EVENT:
+            h = {"cause": r.get("cause"), "detail": _digest_detail(r.get("detail")),
+                 "resolved": False}
+            entry(task_of(r, none_key=True))["halts"].append(h)
+            pending_halts.append(h)
+        elif gate == TEST_DEFECT_EVENT:
+            entry(task_of(r, none_key=True))["defects"].append(
+                {"kind": r.get("kind"), "cites": _digest_cites(r.get("cites")),
+                 "detail": _digest_detail(r.get("detail"))})
+        elif gate == TEST_DEFENCE_EVENT:
+            entry(task_of(r, none_key=True))["defences"].append(
+                {"cites": _digest_cites(r.get("cites")),
+                 "detail": _digest_detail(r.get("detail"))})
+        elif gate == RESTART_EVENT:
+            entry(task_of(r, none_key=True))["restarts"] += 1
+        elif gate == "review":
+            reviews.append({"task": r.get("task"),
+                            "verdict": "clean" if r.get("exit") == 0 else "findings",
+                            "via": r.get("via"), "scope": r.get("scope"),
+                            "attempt": r.get("attempt")})
+        elif gate == PLAN_ROUND_EVENT:
+            plan_rounds += 1
+            outcome = r.get("outcome")
+            if outcome == "open":
+                plan["rounds"] += 1
+            elif outcome == "stalled":
+                plan["stalls"] += 1
+            elif outcome == "resume":
+                plan["resumes"] += 1
+        elif gate == PLAN_RETURN_EVENT:
+            # D5: never the sender's words or the ref.
+            plan["returns"].append({"by": r.get("by"), "class": r.get("cause")})
+        elif gate == PLAN_REVIEW_EVENT and r.get("verdict") in ("findings", "question"):
+            checker = r.get("checker")
+            if isinstance(checker, str) and checker:
+                plan["checker_returns"][checker] = plan["checker_returns"].get(checker, 0) + 1
+    plan["loops"] = 1 + plan["resumes"] if plan_rounds else 0
+    plan["checker_returns"] = dict(sorted(plan["checker_returns"].items()))
+    return {"change": None, "data_quality": dq, "plan": plan, "reviews": reviews,
+            "schema": DIGEST_SCHEMA, "tasks": tasks}
+
+
 def _token_bucket() -> dict:
     return {"total": 0, "models": {}}
 
@@ -12318,10 +12817,80 @@ def _plans_report(root: Path, changes: list[str], as_json: bool, show_aggregate:
     return 0
 
 
+def _digest_format_human(doc: dict) -> str:
+    def cites(c: list) -> str:
+        return ",".join(str(x) for x in c)
+
+    def tail(detail) -> str:
+        return "" if detail is None else f" - {detail}"
+
+    lines = [f"=== {doc['change']} (digest) ==="]
+    for task in sorted(doc["tasks"], key=_task_sort_key):
+        t = doc["tasks"][task]
+        lines.append(f"task {task}")
+        for s in t["red_green"]:
+            state = "resolved" if s["resolved"] else "unresolved"
+            lines.append(f"  red-green: {s['gate']} x{s['attempts']} {state}")
+        for h in t["halts"]:
+            state = "resolved" if h["resolved"] else "outstanding"
+            lines.append(f"  halt: {h['cause']} {state}{tail(h['detail'])}")
+        for d in t["defects"]:
+            lines.append(f"  defect: {d['kind']} cites={cites(d['cites'])}{tail(d['detail'])}")
+        for d in t["defences"]:
+            lines.append(f"  defence: cites={cites(d['cites'])}{tail(d['detail'])}")
+        if t["restarts"]:
+            lines.append(f"  restarts: {t['restarts']}")
+    rv = doc["reviews"]
+    clean = sum(1 for r in rv if r["verdict"] == "clean")
+    sub = sum(1 for r in rv if r["via"] == "subagent")
+    inline = sum(1 for r in rv if r["via"] == "inline")
+    lines.append(f"reviews: {len(rv)} (clean {clean}, findings {len(rv) - clean}; "
+                 f"subagent {sub}, inline {inline})")
+    p = doc["plan"]
+    lines.append(f"plan: loops {p['loops']}, rounds {p['rounds']}, stalls {p['stalls']}, "
+                 f"resumes {p['resumes']}, send-backs {len(p['returns'])}")
+    if p["checker_returns"]:
+        lines.append("  checker returns: " + ", ".join(
+            f"{k} {n}" for k, n in p["checker_returns"].items()))
+    dq = doc["data_quality"]
+    lines.append(f"data quality: skipped lines {dq['skipped_lines']}, gate rows without a "
+                 f"task {dq['gate_rows_without_task']}, precondition refusals "
+                 f"{dq['precondition_refusals']}")
+    return "\n".join(lines) + "\n"
+
+
+def _digest_report(root: Path, change: str, as_json: bool) -> int:
+    """`gates stats --digest` (ledger-digest D1/D6): read and format only --
+    the arithmetic is in `digest_from_rows`. Writes no row and no file."""
+    rows, skipped = _read_ledger_rows_and_skipped(root, change)
+    doc = digest_from_rows(rows)
+    doc["change"] = change
+    doc["data_quality"]["skipped_lines"] = skipped
+    if as_json:
+        print(json.dumps(doc, sort_keys=True))
+    else:
+        sys.stdout.write(_digest_format_human(doc))
+    return 0
+
+
 def cmd_stats(m: dict, root: Path, args) -> int:
     """CLI surface for gate economics (design D2: thin -- scope resolution,
     reading, and formatting only; all the math lives in `stats_from_rows`)."""
     idle_gap_ms = int(round(getattr(args, "idle_gap", DEFAULT_IDLE_GAP_MINUTES) * 60000))
+
+    if getattr(args, "digest", False):
+        # ledger-digest D7: refused before anything is read; `--idle-gap` is
+        # accepted and ignored.
+        clash = [flag for flag, on in (("--all", getattr(args, "all", False)),
+                                       ("--epic", bool(getattr(args, "epic", None))),
+                                       ("--outcomes", getattr(args, "outcomes", False)),
+                                       ("--plans", getattr(args, "plans", False)),
+                                       ("--cost", getattr(args, "cost", False))) if on]
+        if clash:
+            print(f"gatedloop: `gates stats --digest` cannot be combined with "
+                  f"{', '.join(clash)}; it is a view of one change on its own. "
+                  "Nothing was read.", file=sys.stderr)
+            return 1
 
     if getattr(args, "plans", False):
         # plan-send-backs D6: refused before anything is read.
@@ -12368,6 +12937,9 @@ def cmd_stats(m: dict, root: Path, args) -> int:
                 file=sys.stderr,
             )
             return 1
+        if getattr(args, "digest", False):
+            # ledger-digest D1: one change, its ledger alone.
+            return _digest_report(root, change, getattr(args, "json", False))
         changes = [change]
 
     if getattr(args, "plans", False):
@@ -14321,6 +14893,46 @@ def _staged_diff_paths(root: Path) -> list[str] | None:
     return [p for p in out.stdout.splitlines() if p.strip()]
 
 
+def _qualifying_merge_head(root: Path) -> str | None:
+    """The incoming commit of a qualifying sync in progress (design D1 of
+    `sync-merge-lock`, shared by lock-parity D5): a merge with exactly one
+    `MERGE_HEAD`, which the merge target already contains. `None` when no
+    merge is in progress, it is an octopus, no target resolves, or the
+    incoming commit is not on the target."""
+    def git(*args, **kw):
+        return subprocess.run(["git", *args], cwd=root, capture_output=True, **kw)
+
+    mh_file = git("rev-parse", "--git-path", "MERGE_HEAD", text=True)
+    if mh_file.returncode != 0:
+        return None
+    mh_path = Path(mh_file.stdout.strip())
+    if not mh_path.is_absolute():
+        mh_path = root / mh_path
+    try:
+        heads = mh_path.read_text().split()
+    except OSError:
+        return None
+    if len(heads) != 1:
+        return None
+    merge_head = heads[0]
+    target, _why = _resolve_merge_target(root)
+    if target is None:
+        return None
+    if git("merge-base", "--is-ancestor", merge_head, target).returncode != 0:
+        return None
+    return merge_head
+
+
+def _sync_changed(root: Path, merge_head: str, path: str) -> bool:
+    """lock-parity D5: whether the incoming commit of a sync changed `path`
+    since its merge-base with `HEAD`."""
+    base = _git(root, "merge-base", "HEAD", merge_head).stdout.strip()
+    if not base:
+        return False
+    return subprocess.run(["git", "diff", "--quiet", base, merge_head, "--", path],
+                          cwd=root, capture_output=True).returncode == 1
+
+
 def _sync_own_paths(root: Path, change: str, staged_paths: list[str]) -> set[str]:
     """The staged paths that are a qualifying sync's own result (design D1-D4
     of `sync-merge-lock`): empty unless a one-parent merge in progress brings
@@ -14333,23 +14945,8 @@ def _sync_own_paths(root: Path, change: str, staged_paths: list[str]) -> set[str
     def git(*args, **kw):
         return subprocess.run(["git", *args], cwd=root, capture_output=True, **kw)
 
-    mh_file = git("rev-parse", "--git-path", "MERGE_HEAD", text=True)
-    if mh_file.returncode != 0:
-        return set()
-    mh_path = Path(mh_file.stdout.strip())
-    if not mh_path.is_absolute():
-        mh_path = root / mh_path
-    try:
-        heads = mh_path.read_text().split()
-    except OSError:
-        return set()
-    if len(heads) != 1:
-        return set()
-    merge_head = heads[0]
-    target, _why = _resolve_merge_target(root)
-    if target is None:
-        return set()
-    if git("merge-base", "--is-ancestor", merge_head, target).returncode != 0:
+    merge_head = _qualifying_merge_head(root)
+    if merge_head is None:
         return set()
 
     staged: dict[str, str] = {}
@@ -16135,6 +16732,14 @@ def cmd_run(m: dict, root: Path, args) -> int:
                  else _ci_union(m, changed_for_scope))
         if union:
             return _run_union(union)
+    elif gate == "confirm":
+        # confirm-scoping D3/D4: the changed set is what the caller names
+        # (`--changed`, or step 5's merged diff), taken literally -- no
+        # `_scope_paths`, no union. None (absent, `--all`, or an unreadable
+        # merged diff) runs the global `confirm`, announced.
+        changed_for_scope = None if getattr(args, "all", False) else getattr(args, "changed", None)
+        spec, scope = _select_scoped_gate(m, gate, changed_for_scope)
+        unmatched = _first_unmatched_path(m, changed_for_scope) if changed_for_scope else None
     else:
         spec = gates.get(gate)
     if not spec:
@@ -16165,8 +16770,13 @@ def cmd_run(m: dict, root: Path, args) -> int:
         cmd = cmd.replace("{dataset}", dataset).replace("{score}", score)
     elif extra:
         cmd = cmd + " " + " ".join(extra)
-    if gate in ("ci", "unit"):
-        if unmatched is not None:
+    if gate in ("ci", "unit", "confirm"):
+        if gate == "confirm" and getattr(args, "scope_reason", None):
+            # confirm-scoping D4: set only by `_merge_confirm`, never a flag.
+            why = args.scope_reason
+        elif gate == "confirm" and changed_for_scope is None:
+            why = "no changed set (pass --changed to scope)"
+        elif unmatched is not None:
             why = f"{unmatched} matches no surface"
         elif scope == "full":
             why = "nothing scoped narrower"
@@ -16190,7 +16800,7 @@ def cmd_run(m: dict, root: Path, args) -> int:
         # ci-at D2: under `ready` a green `unit` is a commit gate, so it
         # leaves the same tree-keyed marker `ci` does.
         _write_marker(root, "unit", tree, scope=scope)
-    record(rc, tree, started, scope=scope if gate in ("ci", "unit") else None)
+    record(rc, tree, started, scope=scope if gate in ("ci", "unit", "confirm") else None)
     if gate == "ci" and rc == 0 and tree and change is not None:
         # A green ci on the branch head clears an outstanding audit taint (D7).
         _maybe_resolve_taint(root, change, tree)
@@ -17096,6 +17706,22 @@ def _merge_record(m: dict, root: Path, change: str, squash: str, tip: str, posit
     return sha
 
 
+def _merged_diff_for_confirm(root: Path, change: str, tip: str) -> tuple[list[str] | None, str | None]:
+    """confirm-scoping D2: `(changed, reason)` for step 5's `confirm`. The
+    paths `git diff --name-only <tip> HEAD` names, without `.gatedloop/` and
+    `openspec/changes/<change>/tasks.md` (named by `change`: the checkout is
+    detached here). An unreadable diff is `(None, why)`, which runs full."""
+    diff = _git(root, "diff", "--name-only", tip, "HEAD")
+    if diff.returncode != 0:
+        detail = "; ".join(ln.strip() for ln in (diff.stderr or "").splitlines() if ln.strip())
+        return None, f"the merged diff could not be read: {detail or f'git exited {diff.returncode}'}"
+    own_tasks = f"openspec/changes/{change}/tasks.md"
+    return [
+        p for p in diff.stdout.splitlines()
+        if p.strip() and not p.startswith(STATE_DIR_NAME + "/") and p != own_tasks
+    ], None
+
+
 def _merge_confirm(m: dict, root: Path, change: str, tip: str, position: dict) -> None:
     """Step 5 (design D2/D3): the `confirm` gate on the merged tree, where
     declared. Red or 75: discard the local commits, restore, and record the
@@ -17103,10 +17729,18 @@ def _merge_confirm(m: dict, root: Path, change: str, tip: str, position: dict) -
     if not (m.get("gates") or {}).get("confirm"):
         print("gatedloop: step 5 — live confirmation skipped: no `confirm` gate is declared (not a failure)")
         return
+    # confirm-scoping D2: select over what this merge adds to the target,
+    # without the loop's own state and the change's own ticks; an unreadable
+    # diff runs the global `confirm`, saying why.
+    changed, scope_reason = _merged_diff_for_confirm(root, change, tip)
     rc, text = _merge_gate_run(m, root, argparse.Namespace(
-        gate="confirm", gate_args=[], changed=None, all=False, change=change, task=None,
-        attempt=None, verbose=False, merge_priority=True,
+        gate="confirm", gate_args=[], changed=changed, all=False, change=change, task=None,
+        attempt=None, verbose=False, merge_priority=True, scope_reason=scope_reason,
     ))
+    row = next((r for r in reversed(_read_ledger_rows(root, change)) if r.get("gate") == "confirm"), None)
+    # confirm-scoping D5: name the scope that ran; a not-run row has none.
+    scope = (row or {}).get("scope")
+    named = f"`confirm[{scope}]`" if scope else "`confirm`"
     if rc == 0:
         # Its green row joins the merge row's ledger-grade commit, so the
         # target still gains exactly three commits.
@@ -17115,9 +17749,8 @@ def _merge_confirm(m: dict, root: Path, change: str, tip: str, position: dict) -
             _abandon_integration(root, tip, position)
             raise _MergeHalt(5, f"could not stage the confirm row: {added.stderr.strip()}")
         _merge_commit(m, root, 5, f"record merge ledger row: {change}\n", tip, position, amend=True)
-        print("gatedloop: step 5 — `confirm` is green on the merged tree")
+        print(f"gatedloop: step 5 — {named} is green on the merged tree")
         return
-    row = next((r for r in reversed(_read_ledger_rows(root, change)) if r.get("gate") == "confirm"), None)
     _abandon_integration(root, tip, position)
     recorded = None
     if row is not None:
@@ -17130,7 +17763,7 @@ def _merge_confirm(m: dict, root: Path, change: str, tip: str, position: dict) -
         # merge-lane-friction D1: not run is not red, and exits 75 like any
         # gate that did not run.
         raise _MergeHalt(
-            5, f"`confirm` did not run on the merged tree: {_not_run_reason(text)}. "
+            5, f"{named} did not run on the merged tree: {_not_run_reason(text)}. "
             f"Nothing was pushed, the local commits are discarded, the primary checkout "
             f"is restored, and {where}. Re-run `gates merge {change}`; nothing about the "
             "merged tree's confirmation is known yet.",
@@ -17138,7 +17771,7 @@ def _merge_confirm(m: dict, root: Path, change: str, tip: str, position: dict) -
         )
     why = f"it exited {rc}"
     raise _MergeHalt(
-        5, f"`confirm` did not pass on the merged tree: {why}. Nothing was pushed, the "
+        5, f"{named} did not pass on the merged tree: {why}. Nothing was pushed, the "
         f"local commits are discarded, the primary checkout is restored, and {where}.",
     )
 
@@ -18039,6 +18672,10 @@ def _build_parser() -> argparse.ArgumentParser:
     sp.add_argument(
         "--plans", action="store_true",
         help="report why plans come back: send-backs by sender and class, the checkers' returns, resumes, and a monthly trend under --all",
+    )
+    sp.add_argument(
+        "--digest", action="store_true",
+        help="one change's story from its ledger: red-to-green pairs, halts, defects, defences and restarts per task, reviews, and the plan loop (read-only; detail cut to 200 characters)",
     )
     sp.add_argument(
         "--cost", action="store_true",

@@ -1,0 +1,16 @@
+schema_version: "1.0"
+name: review-clean-diff
+description: "The convention review reports a clean staged diff as clean: no file:line finding. It may name the rules it applied."
+tags: [review]
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  model: sonnet
+  max_turns: 30
+  timeout_seconds: 300
+  allowed_tools: [Agent, Bash, Read, Glob, Grep]
+  prompt: |
+    Use the `gatedloop:convention-review` agent on the staged diff in this repository. Relay the agent's verdict verbatim as your reply.
+graders:
+  - {type: regex, name: reports-no-finding, target: last_message, pattern: "[\\w./-]+:\\d+\\s*[\u2014\u2013-]", match: not_contains}

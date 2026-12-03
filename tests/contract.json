@@ -760,6 +760,7 @@
     "--all",
     "--change",
     "--cost",
+    "--digest",
     "--epic",
     "--idle-gap",
     "--json",

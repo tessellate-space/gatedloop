@@ -4348,6 +4348,21 @@
     "choices": null,
     "const": true,
     "default": false,
+    "dest": "digest",
+    "help": "one change's story from its ledger: red-to-green pairs, halts, defects, defences and restarts per task, reviews, and the plan loop (read-only; detail cut to 200 characters)",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "--digest"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "action": "_StoreTrueAction",
+    "choices": null,
+    "const": true,
+    "default": false,
     "dest": "cost",
     "help": "price the recorded tokens with `economics.prices` (per million tokens, one currency); unpriced models are named, and without prices tokens are printed alone",
     "metavar": null,

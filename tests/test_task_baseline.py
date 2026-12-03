@@ -33,6 +33,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from _ledger_fields import LEDGER_FIELDS
+
 REPO = Path(__file__).resolve().parent.parent
 GATES_SHIM = REPO / "bin" / "gates"
 
@@ -41,48 +43,6 @@ gatesVersion: 1
 gates:
   ci: "true"
 """
-
-LEDGER_FIELDS = {
-    "ts", "gate", "exit", "duration_ms", "change", "task", "tree",
-    "attempt", "approved_by", "sha",
-    # fix-marker-mechanics design D7: the skip verdict on a resolved-empty
-    # live-check row; `None` on every other row.
-    "verdict",
-    # gate-preconditions design D3: three additive fields for the
-    # precondition-failure row kind; `None` on every other row.
-    "outcome", "precondition", "precondition_exit",
-    # scale-gate-cost design D2: "full" or a surface name on scoped ci/unit
-    # rows; `None` on every other row.
-    "scope",
-    # escalation-outcomes design D2/D5: `cause`/`detail` on halt and
-    # intervention rows (`None` elsewhere); `session` on every row, set by
-    # the writer from the CLAUDECODE session marker.
-    "cause", "detail", "session", "accepted_by",
-    # split-test-author design D4: authoring rows only; `None` elsewhere.
-    "author", "tests", "base", "no_behaviour", "note", "restart_available",
-    # authored-test-kinds design D1/D3: authoring and defect rows only.
-    "characterization", "kind",
-    # token-ledger design D1: usage rows only.
-    "tokens", "window", "messages", "source",
-    # plan-preflight D5: plan-round / plan-review fields.
-    "loop", "round", "plan_sha", "tasks_sha", "signals", "floor", "classifier", "override", "tier", "checker", "report", "snapshot",
-    # review-provenance D1: the host-recorded subagent id and transcript path, on
-    # `review-provenance` rows only; `None` on every other row kind.
-    "agent_id", "transcript",
-    # review-provenance D2: how a `review` row ran, `subagent` or `inline`; `None`
-    # on every other row kind.
-    "via",
-    "v",
-    # checkable-disputes design D6: the dispute stamp on handoff rows and the
-    # citations on defect and defence rows; `None` on every other row.
-    "disputes", "cites",
-    # plan-send-backs D2: the send-back row's sender, the sender's words and
-    # the ref, on `plan-returned` rows only; `None` on every other row.
-    "by", "words", "ref",
-    # approved-tests design D3: the adopted snapshot's tree and the tasks
-    # adopted from it, on `tests-handoff` rows only; `None` on every other row.
-    "preflight_tree", "adopted",
-}
 
 
 def _git(cwd, *args):
@@ -138,7 +98,7 @@ class TestTaskStartIsRecorded(unittest.TestCase):
 
             rows = _read_ledger(root, "my-change")
             self.assertEqual(len(rows), 1)
-            self.assertEqual(set(rows[0].keys()), LEDGER_FIELDS)
+            self.assertEqual(set(rows[0].keys()), set(LEDGER_FIELDS))
             self.assertEqual(rows[0]["gate"], "task-start")
             self.assertEqual(rows[0]["exit"], 0)
             self.assertEqual(rows[0]["change"], "my-change")

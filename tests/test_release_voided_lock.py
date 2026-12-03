@@ -27,6 +27,7 @@ import unittest
 from pathlib import Path
 
 from _lock_fixture import LockRepo
+from _lock_parity_fixture import NO_TARGET, REMEDY
 from _merge_fixture import CHANGE, combined, git
 
 SCRIPT = "scripts/check.sh"
@@ -190,12 +191,21 @@ class StillPinnedTest(unittest.TestCase):
         self.assert_pinned(change.check(), "task 2.1 is not tagged [oracle: none] in this tree")
 
     def test_no_merge_target_resolves(self):
+        """Fails if the lock reads a voided placement's release with no merge
+        target instead of refusing first: the defect row needs the completion
+        walk, which has nothing to walk from (lock-parity D2)."""
         change = VoidedScript(Path(self._tmp.name))
         git(change.lane, "remote", "set-head", "origin", "-d")
         git(change.repo.primary, "branch", "-m", "main", "trunk")
+        git(change.lane, "update-ref", "-d", "refs/remotes/origin/main")
         change.edit_script()
 
-        self.assert_pinned(change.check(), "could not be read")
+        r = change.check()
+
+        out = combined(r)
+        self.assertEqual(r.returncode, 1, out)
+        self.assertIn(NO_TARGET, out)
+        self.assertIn(REMEDY, out)
 
     def test_the_target_does_not_hold_the_change(self):
         change = VoidedScript(Path(self._tmp.name))

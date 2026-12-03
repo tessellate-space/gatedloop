@@ -16,6 +16,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from _ledger_fields import LEDGER_FIELDS
+
 REPO = Path(__file__).resolve().parent.parent
 GATES_SHIM = REPO / "bin" / "gates"
 
@@ -106,18 +108,7 @@ class TestAuditDetectsUngatedCommit(unittest.TestCase):
             self.assertIsNotNone(taints[0]["tree"])
             # Every row still carries the full fixed shape (gate-preconditions
             # design D3 widened it by three additive fields, None here).
-            self.assertEqual(
-                set(taints[0].keys()),
-                {"ts", "gate", "exit", "duration_ms", "change", "task",
-                 "tree", "attempt", "approved_by", "sha", "verdict",
-                 "outcome", "precondition", "precondition_exit", "scope",
-                 "cause", "detail", "session", "accepted_by",
-                 "author", "tests", "base", "no_behaviour", "note", "restart_available", "characterization", "kind",
-         "tokens", "window", "messages", "source",
-         "loop", "round", "plan_sha", "tasks_sha", "signals", "floor", "classifier", "override", "tier", "checker", "report", "snapshot", "agent_id", "transcript", "via", "v",
-         "disputes", "cites", "by", "words", "ref",
-         "preflight_tree", "adopted"},
-            )
+            self.assertEqual(set(taints[0].keys()), set(LEDGER_FIELDS))
 
     def test_second_pass_does_not_re_report(self):
         with tempfile.TemporaryDirectory() as tmp:
