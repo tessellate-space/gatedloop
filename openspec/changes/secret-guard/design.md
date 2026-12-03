@@ -81,23 +81,23 @@ The values are `refuse` and `skip`, never `on` and `off`, for the PyYAML reason 
 
 **D3. Detector one: shipped patterns, `rules/secret-patterns.json`.**
 
-The file is `{"version": 1, "patterns": [{"id", "regex", "description"}]}`, loaded relative to the shim the way `PLAN_TIER_DIMENSIONS_FILE` is. A missing or unparseable file refuses every scan under `refuse`, naming the file (`fail-loud-gates`).
+The file is `{"version": 1, "patterns": [{"id", "regex", "description"}]}`. Each `description` names the pattern's literal prefixes exactly as the table's third column gives them; `url-credentials` has none, so it never triggers the read rule (D9). The file is loaded relative to the shim the way `PLAN_TIER_DIMENSIONS_FILE` is. A missing or unparseable file refuses every scan under `refuse`, naming the file (`fail-loud-gates`).
 
 The set is narrow on purpose. Each pattern is a vendor prefix or a structural marker, and there is no entropy heuristic and no generic `password=` rule, because those are the false positives that would stall a commit path:
 
-| id | regex |
-|---|---|
-| `aws-access-key-id` | `\b(?:AKIA\|ASIA)[0-9A-Z]{16}\b` |
-| `github-token` | `\bgh[pousr]_[A-Za-z0-9]{36,255}\b` |
-| `github-fine-grained-pat` | `\bgithub_pat_[A-Za-z0-9_]{82}\b` |
-| `gitlab-pat` | `\bglpat-[A-Za-z0-9_-]{20,}\b` |
-| `slack-token` | `\bxox[abposr]-[A-Za-z0-9-]{10,}\b` |
-| `anthropic-api-key` | `\bsk-ant-[A-Za-z0-9_-]{32,}\b` |
-| `openai-api-key` | `\bsk-(?:proj\|svcacct\|admin)-[A-Za-z0-9_-]{20,}\b` |
-| `google-api-key` | `\bAIza[0-9A-Za-z_-]{35}\b` |
-| `stripe-live-key` | `\b[rs]k_live_[0-9A-Za-z]{24,}\b` |
-| `private-key-block` | `-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----` |
-| `url-credentials` | `\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s/:@]+:(?![$<{%])[^\s/@]+@` |
+| id | regex | literal prefixes |
+|---|---|---|
+| `aws-access-key-id` | `\b(?:AKIA\|ASIA)[0-9A-Z]{16}\b` | `AKIA`, `ASIA` |
+| `github-token` | `\bgh[pousr]_[A-Za-z0-9]{36,255}\b` | `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_` |
+| `github-fine-grained-pat` | `\bgithub_pat_[A-Za-z0-9_]{82}\b` | `github_pat_` |
+| `gitlab-pat` | `\bglpat-[A-Za-z0-9_-]{20,}\b` | `glpat-` |
+| `slack-token` | `\bxox[abposr]-[A-Za-z0-9-]{10,}\b` | `xoxa-`, `xoxb-`, `xoxp-`, `xoxo-`, `xoxs-`, `xoxr-` |
+| `anthropic-api-key` | `\bsk-ant-[A-Za-z0-9_-]{32,}\b` | `sk-ant-` |
+| `openai-api-key` | `\bsk-(?:proj\|svcacct\|admin)-[A-Za-z0-9_-]{20,}\b` | `sk-proj-`, `sk-svcacct-`, `sk-admin-` |
+| `google-api-key` | `\bAIza[0-9A-Za-z_-]{35}\b` | `AIza` |
+| `stripe-live-key` | `\b[rs]k_live_[0-9A-Za-z]{24,}\b` | `sk_live_`, `rk_live_` |
+| `private-key-block` | `-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----` | `PRIVATE KEY-----` |
+| `url-credentials` | `\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s/:@]+:(?![$<{%])[^\s/@]+@` | none |
 
 (The `\|` in the table is markdown escaping. The file holds a plain `|`.)
 
@@ -123,7 +123,7 @@ Each candidate of 8 characters or more is hashed and compared against the digest
 
 So `DB_PASSWORD=value`, `"value"`, `key: value`, `Bearer value` and `scheme://user:value@host` are all found. A value shorter than 8 characters, or one containing a delimiter, is not. SETUP says so, and says that a writer may add digests of other forms (base64, URL-encoded) as extra entries under the same name.
 
-**D5. What the scan reads, and what it prints.** `_secret_scan(m, root, sources)` takes a list of `(where, text)` sources and returns hits `{detector, name, where, line, allowed}`:
+**D5. What the scan reads, and what it prints.** `_secret_scan(m, root, sources)` takes a list of `(where, lines)` sources, where `lines` is a list of `(line_no, text)` pairs, so a diff's scattered added lines keep their file line numbers. For a diff, `line_no` is the new-side number from the hunk header (`+c,d`); for a file, a commit message, the acceptance brief or the pull-request body it counts from 1; a secret name is the single line 1. The scan and returns hits `{detector, name, where, line, allowed}`:
 - `detector` is a pattern id, or `known-value`;
 - `name` is the entry's name, or null;
 - `where` is a path, `commit <sha12>`, `acceptance brief`, `pull-request body` or `secret name`;
@@ -143,7 +143,7 @@ A refusal lists only the hits that refuse. Allowed hits are printed separately, 
 The sources are:
 - **Commit** (`--staged`): the added lines of `git diff --cached --no-color --no-ext-diff --unified=0` against `HEAD`, or against the empty tree on an unborn branch. A line is a hit candidate when it starts with `+` and is not a `+++` header. The path comes from the `+++ b/<path>` header and the line number from the hunk header. Git reports binary files as `Binary files … differ` with no lines, so they are not scanned. `gates secrets check` prints how many were skipped, and the commit path prints nothing about them on a pass.
 - **Change** (`--change <name>`, and the merge): the added lines of `git diff <merge-base>..refs/heads/<change>` on the same rules. The merge base is that of the change branch and the resolved integration target (`_resolve_merge_target`). The sources also include each commit message in `git log <merge-base>..refs/heads/<change>`, with `where` set to `commit <sha12>`.
-- **File** (`--file <path>`): every line of the file. `allow` applies to it by its path.
+- **File** (`--file <path>`): every line of the file. The path is resolved first. For a file inside the repository, the hit's `where` and the `allow` match both use the repository-relative path, so an absolute path (as the Read tool gives) under `tests/fixtures/` is covered by `tests/fixtures/**`; for a file outside the repository, both use the path as given.
 
 **D6. Where the scan refuses.** All of these apply only under `refuse`.
 
@@ -165,7 +165,7 @@ The command is `gates secrets record --kind redaction|flagged-read --name <NAME>
 It refuses, writing no row and exiting 1:
 - a `--name` that does not match `^[A-Za-z][A-Za-z0-9_.:-]{0,63}$`;
 - a `--tool` that does not match `^[A-Za-z][A-Za-z0-9_]{0,127}$`;
-- a `--name` that the scan (D3, D4) flags. This catches a caller that passes a value where a name belongs. It also runs the fingerprint check when a file is declared, even under `skip`. The name is scanned as the single source `("secret name", <name>)`. `allow` never covers that `where`, so every hit on it refuses;
+- a `--name` that the scan (D3, D4) flags. This catches a caller that passes a value where a name belongs. It also runs the fingerprint check when a file is declared, even under `skip`. The name is scanned as the single source `("secret name", [(1, <name>)])`. `allow` never covers that `where`, so every hit on it refuses;
 - a `_SecretScanInputError`, printing its message.
 
 Off a change branch, it writes nothing, says so on stderr, and exits 0, like `gates review provenance`. It records under any mode, because its caller is a hook the adopter chose to install. In `_merge_prove_head`, after the author-reads advisory, when the change's rows hold any `secret-event`, it prints:
@@ -184,9 +184,9 @@ That is never a problem.
 
 **D9. The halt cause `secret-exposure`.** It is added to `HALT_CAUSES` after `budget` and before `other`, and the `escalation-record` spec's closed set grows to eight. The implementer halts with it in two cases:
 - the commit gate refused on the secret scan;
-- under `loop.secret-scan: refuse` only, it has read a live credential value (it saw one in a tool's output, as opposed to a `[REDACTED:…]` placeholder). A pattern-shaped value read from a path that an `allow` glob covers is a fixture and does not count. Under `skip`, the default, a read changes nothing, as the proposal says: the key is opt-in.
+- under `loop.secret-scan: refuse` only, it has read a live credential value (it saw one in a tool's output, as opposed to a `[REDACTED:…]` placeholder). The read rule, which the prompts state inline (an adopter's repository holds neither this design nor the patterns file): (1) it applies only when `gates secrets mode` prints `refuse`; the agent runs it once at the start of a run. (2) The trigger is any tool output showing one of these literal prefixes, listed under the pattern id each belongs to (D3's table): `aws-access-key-id`: `AKIA`, `ASIA`; `github-token`: `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`; `github-fine-grained-pat`: `github_pat_`; `gitlab-pat`: `glpat-`; `slack-token`: `xoxa-`, `xoxb-`, `xoxp-`, `xoxo-`, `xoxs-`, `xoxr-`; `anthropic-api-key`: `sk-ant-`; `openai-api-key`: `sk-proj-`, `sk-svcacct-`, `sk-admin-`; `google-api-key`: `AIza`; `stripe-live-key`: `sk_live_`, `rk_live_`; `private-key-block`: `PRIVATE KEY-----`. (3) When that output was a named file's content (a Read, or a Bash or Grep that printed a file's lines), the agent runs `gates secrets check --file <path>`: it halts only if a hit line not marked `allowed` is printed, and `--detail` is `read <NAME or detector> via <tool>` from the first such line, followed by ` (+N more)` when more were printed. (4) When the output was not a file's content, the prefix alone is enough: it halts, and `--detail` is `read <pattern id> via <tool>`, the id that point (2) lists the seen prefix under. Nothing else halts: a plain password, an unrecognised string or a public certificate does not. A pattern-shaped value read from a path that an `allow` glob covers is a fixture and does not count. Under `skip`, the default, a read changes nothing, as the proposal says: the key is opt-in. The refuse-only rule lives in the prompts (`tdd-implementer` and `tdd-apply`, both of which halt on it, and each of which writes these four points out in full); `gates halt record secret-exposure` accepts the cause under any mode and never reads `loop.secret-scan`. *Maintainer decision (2026-12-04): this is the rule; reading a live credential halts only under `refuse`, and allow-covered fixtures do not count.*
 
-For a read with no refusal, the `--detail` is `read <NAME, else the detector, else "a credential"> via <tool>`, never the value; the hit-based form below applies only to a refusal. A read runs every step below too: step 1 is harmless with nothing staged, step 3 commits only the halt row (there is no `secret-scan` row), and step 4 still discards the task's uncommitted work, because the tool output may have been written to a file.
+For a read with no refusal, the `--detail` is `read <NAME or detector> via <tool>`, never the value; the hit-based form below applies only to a refusal. A read runs every step below too: step 1 is harmless with nothing staged, step 3 commits only the halt row (there is no `secret-scan` row), and step 4 still discards the task's uncommitted work, because the tool output may have been written to a file.
 
 For those two, the procedure is an exact sequence, because the refused value is staged and §3's `git checkout -- .` alone would leave it in the index and drop the uncommitted refusal row:
 1. `git reset -q`: unstage everything, so the index is `HEAD` again.
@@ -212,7 +212,7 @@ A refusal at `gates merge` is different: the value is in the branch's committed 
 
 It must never retry around the scan: no splitting, encoding or rewording of a value, and no `allow` edit. The value has already reached the model, so only a human can decide on rotation. `gates stats --outcomes` counts the new cause with no other change, because it iterates over `HALT_CAUSES`.
 
-**D10. Deny rules, offered at onboarding.** `/gatedloop:gates-init` step 9 gains a second question, asked whatever the first answer was: "Deny the agent reads of `.env` files, environment dumps and remote shells?" This is the one exception to the command's guardrail that permission rules go only to `.claude/settings.local.json` (its design D4): allow and ask rules still go there only.
+**D10. Deny rules, offered at onboarding.** `/gatedloop:gates-init` step 9 gains a second question, asked whatever the first answer was: "Deny the agent reads of `.env` files, environment dumps and remote shells?" This is the one exception to the command's guardrail that permission rules go only to `.claude/settings.local.json` (its design D4): allow and ask rules still go there only. *Maintainer decision (2026-12-04): the deny rules go to the shared, committed `.claude/settings.json`.*
 
 On yes, it merges this `permissions.deny` list into **`.claude/settings.json`**, the shared file:
 
@@ -247,8 +247,8 @@ Both have `since` `0.14.0`.
 **D12. Prompt changes.**
 - `agents/tdd-implementer.md`: halt-table rows and the D9 sequences, with the exceptions in "Record the halt before you report it".
 - `agents/merge-runner.md`: the D9 merge-refusal notes on §2's exit-1 row, the §4 exception, and `secret-exposure` in its cause sentence and report enum.
-- `skills/tdd-apply/SKILL.md`: one sentence in its Guardrails list and one in its merge step (D9).
-- `agents/test-author.md`: one sentence. Under `loop.secret-scan: refuse`, never write a literal that a credential pattern matches; build a fake credential from parts, or use a path the project allows. `gates secrets check --file <path>` tells it whether a held file would be refused.
+- `skills/tdd-apply/SKILL.md`: one sentence in its Guardrails list, followed by D9's read rule written out in full, and one sentence in its merge step (D9).
+- `agents/test-author.md`: one sentence, under every mode (the author has no way to learn the mode, and building fakes from parts costs nothing): never write a literal that a credential pattern matches; build a fake credential from parts at run time instead. Check each held file with `gates secrets check --file <held path>`: if it prints any hit line, `allowed` ones included, build the value from parts again, until it prints none (an `allow` glob is judged at commit by the placed path, never by the held one).
 
 None of these names a stack command.
 
@@ -258,7 +258,7 @@ None of these names a stack command.
 
 - **`checkable-disputes`** is the last change to append `LEDGER_ROW_FIELDS` (after `v`). This change inserts before `v`. A change in flight that also inserts before `v` conflicts textually in the tuple: keep both, in merge order.
 - **`review-provenance`** and **`author-read-provenance`** added advisory blocks to `_merge_prove_head`. D7's advisory goes after the author-reads block, and D6's refusal goes after the ledger-row commit and the plan-approval check, before the marker checks.
-- **`approved-tests`** and **`prompt-evals`** touch `agents/test-author.md` and `skills/tdd-apply/SKILL.md`. This change adds one sentence or one row to each and rewrites nothing.
+- **`approved-tests`** and **`prompt-evals`** touch `agents/test-author.md` and `skills/tdd-apply/SKILL.md`. This change adds a sentence to `agents/test-author.md`, and a bullet with the read rule under it plus a merge-step sentence to `skills/tdd-apply/SKILL.md`; it rewrites nothing in either.
 
 ## Risks / Trade-offs
 

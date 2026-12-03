@@ -142,6 +142,14 @@ Under `refuse`, `gates merge` step 1 SHALL scan the change's added lines against
 - **WHEN** every hit is a pattern hit in a path an `allow` glob covers
 - **THEN** it prints them marked `allowed` and exits 0
 
+#### Scenario: An absolute path to an allowed fixture
+- **WHEN** `gates secrets check --file <absolute path>/tests/fixtures/token.txt` runs on a file holding a GitHub token, with `allow: ["tests/fixtures/**"]`
+- **THEN** it prints `tests/fixtures/token.txt:<line> github-token allowed` and exits 0
+
+#### Scenario: The mode is printed
+- **WHEN** `gates secrets mode` runs in a project with no `loop.secret-scan` key
+- **THEN** it prints `skip` and exits 0, and prints `refuse` once the key says `refuse`
+
 #### Scenario: Two sources at once
 - **WHEN** `gates secrets check --staged --file x` runs
 - **THEN** it exits 2
