@@ -692,6 +692,10 @@ def _errors(m: dict, root: Path) -> list[str]:
     heading_ids = _heading_ids(doc_text) if doc_text is not None else set()
     for surf in m.get("surfaces") or []:
         nm = surf.get("name", "<unnamed>")
+        # confirm-scoping D1: the catch-all test below reads these, never
+        # `_is_catchall_surface`, which exits on a bad brace pattern.
+        expanded_globs: list[str] = []
+        brace_failed = False
         if not surf.get("match"):
             errs.append(f"surface '{nm}' has no match glob")
         else:
@@ -702,8 +706,9 @@ def _errors(m: dict, root: Path) -> list[str]:
             # the first.
             for raw in _globs(surf.get("match")):
                 try:
-                    _expand_braces(raw)
+                    expanded_globs.extend(_expand_braces(raw))
                 except BraceExpansionError as e:
+                    brace_failed = True
                     errs.append(f"surface '{nm}': {e}")
         if "live-check" in surf:
             _validate_gate_spec(errs, f"surface '{nm}' live-check", surf["live-check"])
@@ -714,7 +719,8 @@ def _errors(m: dict, root: Path) -> list[str]:
                         f"{' or '.join(repr(x) for x in BLAST_RADII)} "
                         f"(got {surf['blast-radius']!r})")
         # scale-gate-cost D1: a surface MAY override `ci`/`unit` with a
-        # scoped command. Restricted to those two scopable gates, and the
+        # scoped command (and `confirm`, confirm-scoping D1). Restricted to
+        # those scopable gates, and the
         # overridden gate must itself be globally declared -- otherwise the
         # override has no full-gate fallback to narrow from, which is the
         # one direction scoping is allowed to move. The override value takes
@@ -725,15 +731,26 @@ def _errors(m: dict, root: Path) -> list[str]:
             errs.append(f"surface '{nm}': gates must be a mapping")
         else:
             for gname, gcmd in overrides.items():
-                if gname not in ("ci", "unit"):
+                if gname not in ("ci", "unit", "confirm"):
                     errs.append(
                         f"surface '{nm}': gate override '{gname}' is not scopable "
-                        "(only 'ci'/'unit' may be overridden per-surface)"
+                        "(only 'ci'/'unit'/'confirm' may be overridden per-surface)"
                     )
                 elif not gates.get(gname):
                     errs.append(
                         f"surface '{nm}': declares a scoped '{gname}' override but "
                         f"no global gate '{gname}' is declared"
+                    )
+                # confirm-scoping D1: selection ignores catch-all surfaces,
+                # so a `confirm` override on one could never run. Skipped
+                # where a pattern failed to expand (its own error above).
+                if (gname == "confirm" and not brace_failed
+                        and "**" in expanded_globs):
+                    errs.append(
+                        f"surface '{nm}': a 'confirm' override on a catch-all "
+                        "surface is never selected (selection ignores catch-all "
+                        "surfaces); declare it on a surface that matches the "
+                        "paths it should cover"
                     )
                 _validate_gate_spec(errs, f"surface '{nm}': gate override '{gname}'", gcmd)
         for rule in surf.get("rules") or []:
