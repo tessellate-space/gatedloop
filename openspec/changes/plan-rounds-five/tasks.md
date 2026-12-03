@@ -6,4 +6,4 @@
 
 ## 2. The stated default follows (D1, D3)
 
-- [ ] 2.1 Say 5 wherever the default is stated: `SETUP.md`'s tier list ("the round budget (`rounds`, default 3)"), its budget bullet ("`loop.plan-preflight.rounds` (default 3)") and its manifest example (`rounds: 3 ... (default 3)`, both the value and the comment), and the `plan-preflight` question in `adoption/catalog.json` ("`rounds`, default 3"). Leave `CHANGELOG.md` and the archived changes untouched (D3). Verify that `grep -rn "default 3" SETUP.md adoption/catalog.json` finds nothing and `scripts/release docs` reports no gap [oracle: none]
+- [x] 2.1 Say 5 wherever the default is stated: `SETUP.md`'s tier list ("the round budget (`rounds`, default 3)"), its budget bullet ("`loop.plan-preflight.rounds` (default 3)") and its manifest example (`rounds: 3 ... (default 3)`, both the value and the comment), and the `plan-preflight` question in `adoption/catalog.json` ("`rounds`, default 3"). Leave `CHANGELOG.md` and the archived changes untouched (D3). Verify that `grep -rn "default 3" SETUP.md adoption/catalog.json` finds nothing and `scripts/release docs` reports no gap [oracle: none]
