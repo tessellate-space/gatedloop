@@ -17901,6 +17901,14 @@ def _merge_prove_head(m: dict, root: Path, change: str, require_acceptance: bool
             "(loop.review: recorded; set isolated to refuse them)"
         )
 
+    # author-read-provenance D7: the test author's real-run reads outside
+    # its brief, as an advisory only -- never a problem, under any setting.
+    outside = _author_reads_outside_count(
+        [r for r in rows if r.get("gate") == AUTHOR_READS_EVENT and not r.get("preflight")])
+    if outside:
+        print(f"gatedloop: merge — the test author read {outside} path(s) outside its brief "
+              f"(advisory; gates tests show {change})")
+
     if require_acceptance:
         rc, _out, err = _captured(_acceptance_check, m, root, argparse.Namespace(tree=tree, change=change))
         if rc != 0:
