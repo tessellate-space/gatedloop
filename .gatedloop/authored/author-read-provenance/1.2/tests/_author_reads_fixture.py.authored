@@ -6,6 +6,8 @@ so every class a recorded read can take has a real path to point at:
 
 - `src/widget.py`, which task 1.1's line names (an `interface` path);
 - `tests/test_gadget.py`, which task 1.2 declares under `rewrites:`;
+- `tests/test_widget.py`, the test sharing `src/widget.py`'s stem, which
+  makes `tests/` a directory the brief looks in for helpers;
 - `tests/_widget_fixture.py`, a helper beside the tests the brief lists;
 - `tests/test_other.py`, a test nothing declares or places;
 - `tests/test_placed.py`, a test a `tests-handoff` row can name;
@@ -50,6 +52,7 @@ CHANGE_DIR = f"openspec/changes/{CHANGE}"
 DESIGN = f"{CHANGE_DIR}/design.md"
 NAMED = "src/widget.py"          # task 1.1's line names it
 REWRITE = "tests/test_gadget.py"  # task 1.2 declares it under `rewrites:`
+SIBLING_TEST = "tests/test_widget.py"  # shares NAMED's stem: the brief's helper search looks beside it
 HELPER = "tests/_widget_fixture.py"
 OTHER_TEST = "tests/test_other.py"
 PLACED_TEST = "tests/test_placed.py"
@@ -61,6 +64,7 @@ EXTRA_FILES = {
     ".gitignore": "__pycache__/\n*.pyc\n",
     NAMED: "".join(f"LINE_{n} = {n}\n" for n in range(1, 61)),
     SOURCE_X: "X = 2\n",
+    SIBLING_TEST: "def test_widget():\n    assert True\n",
     OTHER_TEST: "def test_other():\n    assert True\n",
     PLACED_TEST: "def test_placed():\n    assert True\n",
     HELPER: "WIDGET = 1\n",
