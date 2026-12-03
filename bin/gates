@@ -8945,12 +8945,16 @@ def _preflight_show(m: dict, root: Path, change: str, args) -> int:
         if not shown:
             print(f"change: {change}\nno task in the preflight store holds a declared rewrite")
         return 0
+    reads = _author_reads_rows(root, change, preflight=True)
     if getattr(args, "json", False):
+        doc["author_reads"] = reads
         print(json.dumps(doc, sort_keys=True))
         return 0
     print(f"change: {change}   loop.test-author: {doc['mode']}   preflight store: {doc['store']}/")
     if not doc["tasks"]:
         print("nothing held in the preflight store — no preflight has authored tests yet")
+        for line in _author_reads_summary(reads):
+            print(line)
         return 0
     print("no handoff is recorded for a preflight; these are the store's held tests")
     for task, t in doc["tasks"].items():
@@ -8968,6 +8972,8 @@ def _preflight_show(m: dict, root: Path, change: str, args) -> int:
             counts = (f"+{rw['added']} -{rw['removed']} vs {rw['base']}"
                       if rw["added"] is not None else "absent at HEAD")
             print(f"        rewrites {path} ({counts})")
+    for line in _author_reads_summary(reads):
+        print(line)
     return 0
 
 
@@ -8983,6 +8989,40 @@ def _exchange_lines_show(entries: list[dict]) -> list[str]:
     return lines
 
 
+def _author_reads_rows(root: Path, change: str, preflight: bool) -> list[dict]:
+    """The change's `author-reads` rows of one kind (D7): the real run's
+    (`preflight` false) or the plan loop's."""
+    return [r for r in _read_ledger_rows(root, change)
+            if r.get("gate") == AUTHOR_READS_EVENT and bool(r.get("preflight")) == preflight]
+
+
+AUTHOR_READS_OUTSIDE = ("test", "other")
+
+
+def _author_reads_outside_count(rows: list[dict]) -> int:
+    """The number of `reads` entries outside the brief, summed over `rows`
+    (D7): entries, never their `count`."""
+    return sum(1 for r in rows for e in (r.get("reads") or [])
+               if isinstance(e, dict) and e.get("class") in AUTHOR_READS_OUTSIDE)
+
+
+def _author_reads_summary(rows: list[dict]) -> list[str]:
+    """`gates tests show`'s reads summary (D7): counts by class, then one
+    line per read outside the brief. Nothing for no rows."""
+    if not rows:
+        return []
+    entries = [e for r in rows for e in (r.get("reads") or []) if isinstance(e, dict)]
+    by = {c: sum(1 for e in entries if e.get("class") == c)
+          for c in ("brief", "interface", "list")}
+    outside = [e for e in entries if e.get("class") in AUTHOR_READS_OUTSIDE]
+    n = len({r.get("agent_id") for r in rows}) or len(rows)
+    lines = [f"author reads: {n} dispatch(es) — {by['brief']} brief, {by['interface']} "
+             f"interface, {by['list']} list, {len(outside)} outside"]
+    for e in outside:
+        lines.append(f"        {e.get('class')} {e.get('path')} ({e.get('tool')})")
+    return lines
+
+
 def _tests_show(m: dict, root: Path, args) -> int:
     change = args.change or _tests_change_or_refuse(root, args, "show")
     if change is None:
@@ -8992,12 +9032,16 @@ def _tests_show(m: dict, root: Path, args) -> int:
     doc = _tests_show_doc(m, root, change)
     if getattr(args, "diff", False):
         return _tests_show_diff(root, change)
+    reads = _author_reads_rows(root, change, preflight=False)
     if getattr(args, "json", False):
+        doc["author_reads"] = reads
         print(json.dumps(doc, sort_keys=True))
         return 0
     print(f"change: {change}   loop.test-author: {doc['mode']}")
     if not doc["handoff"]:
         print("no handoff recorded — the tests are not authored yet")
+        for line in _author_reads_summary(reads):
+            print(line)
         return 0
     print(f"authored by: {', '.join(doc['authors'])}")
     for task, t in doc["tasks"].items():
@@ -9018,6 +9062,12 @@ def _tests_show(m: dict, root: Path, args) -> int:
                 print(f"        rewrites {path} ({counts})")
         for line in _exchange_lines_show(doc["exchanges"].get(task, [])):
             print(line)
+    if reads:
+        for line in _author_reads_summary(reads):
+            print(line)
+    elif _author_reads_mode(m) == "record":
+        # D7: under `record`, absence is never read as clean.
+        print("author reads: not recorded")
     return 0
 
 
