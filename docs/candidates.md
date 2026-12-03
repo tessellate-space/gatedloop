@@ -582,3 +582,13 @@ first reported heuristic miss.
 **Against the rejection test.** Authors nothing and names no stack command; it gets a team through the merge faster.
 
 **Why not now.** `confirm` bodies bring an environment up, so running two under one lock is a different cost and isolation question from `unit`'s, and nothing in #94 asks for it (`confirm-scoping` D3). Promote when an adopter's multi-surface merges are seen paying for a full `confirm` that several scoped ones would cover.
+
+## Refuse the test author's reads outside its brief
+
+**What.** Turn `loop.author-reads` from a record into a refusal: deny a test-author read outside its brief at `PreToolUse`, add an interface section to the brief so the author need not open the file under change at all, or run the author in an isolated workspace that holds only its brief.
+
+**Why it is a good fit.** "The test author never reads the code under change" is a stated guarantee that only a prompt holds today. `author-reads` rows show whether it holds; a refusal would enforce it.
+
+**Against the rejection test.** Authors nothing and names no stack command, and it makes a stated guarantee enforceable.
+
+**Why not now.** A path-level deny on `Read` would need an allowlist that admits interface reads, since the brief prints no interface text, and still catches body reads inside those same files, which no path can tell apart. Choosing between a path-level refusal, an interface section in the brief and an isolated workspace needs the `interface` and outside counts the `author-reads` rows now collect (author-read-provenance D8). Promote when adopters' rows show how often the author reads outside its brief, and through which class.

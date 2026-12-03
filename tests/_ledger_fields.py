@@ -85,6 +85,10 @@ LEDGER_FIELDS = (
     # approved-tests design D3: the adopted snapshot's tree and the tasks
     # adopted from it, on `tests-handoff` rows only; `None` on every other row.
     "preflight_tree", "adopted",
+    # author-read-provenance design D6: the classified reads and whether the
+    # brief was a preflight one, on `author-reads` rows only; `None` on every
+    # other row.
+    "reads", "preflight",
     # stability-contract D1: the row version, set by the writer on every
     # row; a row without it was written before the field existed.
     "v",

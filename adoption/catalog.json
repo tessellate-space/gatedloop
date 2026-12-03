@@ -295,6 +295,20 @@
       "detector": {"kind": "manifest-key", "key": "loop.plan-returns"},
       "applies_when": null,
       "action": {"kind": "manifest-key", "key": "loop.plan-returns"}
+    },
+    {
+      "id": "author-reads",
+      "since": "0.14.0",
+      "what": "`loop.author-reads` decides whether the files the test author reads are recorded. Under `record`, a hook notes every Read, Grep, Glob and Bash call the test author makes, and when it hands off or stops `gates tests reads` writes one `author-reads` row to the change's ledger, each path classed `brief`, `interface`, `list`, `test` or `other`. `gates tests show` summarises the rows and names each read outside the brief, and the merge prints an advisory line counting them. Nothing is refused: the record changes nothing about what the test author may read.",
+      "question": "Record which files the test author reads, and report reads outside its brief?",
+      "options": [
+        {"answer": "declined", "label": "Leave `loop.author-reads` unset: the default, `skip`, applies and nothing is recorded (Recommended)"},
+        {"answer": "adopted", "value": "record", "label": "Record the test author's reads: `author-reads: record`"},
+        {"answer": "adopted", "value": "skip", "label": "Set `author-reads: skip` explicitly: nothing is recorded"}
+      ],
+      "detector": {"kind": "manifest-key", "key": "loop.author-reads"},
+      "applies_when": null,
+      "action": {"kind": "manifest-key", "key": "loop.author-reads"}
     }
   ]
 }

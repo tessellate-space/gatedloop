@@ -233,6 +233,12 @@
           "enum": ["record", "skip"],
           "default": "skip"
         },
+        "author-reads": {
+          "description": "Whether the test author's reads are recorded (author-read-provenance design D9). skip (default): nothing is recorded. record: a hook logs every Read, Grep, Glob and Bash call the test-author agent makes, and each dispatch closes into one `author-reads` ledger row whose reads are classified against the author's brief; `gates tests show` and the merge report reads outside the brief as an advisory. Nothing is ever refused. The values are record/skip, never on/off, which PyYAML and the fallback parser read differently.",
+          "type": "string",
+          "enum": ["record", "skip"],
+          "default": "skip"
+        },
         "ci-scope": {
           "description": "How `ci` scopes a staged diff that hits two or more non-catch-all surfaces (ci-at design D8). single (default): the global `ci` runs. union: when every changed path is matched and every hot surface declares a `ci` override, each override runs once (preconditions first, identical commands once, one lock, first non-zero exit wins) and the marker records scope `a+b`; a hot surface without an override, or an unmatched path, still runs the global `ci` alone. A union marker allows a commit, never READY, the merge's full-scope check or vouching.",
           "type": "string",

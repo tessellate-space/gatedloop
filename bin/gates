@@ -997,6 +997,12 @@ def _errors(m: dict, root: Path) -> list[str]:
                     f"{' or '.join(repr(x) for x in PLAN_RETURNS_MODES)} "
                     f"(got {loop.get('plan-returns')!r})"
                 )
+            if "author-reads" in loop and loop.get("author-reads") not in AUTHOR_READS_MODES:
+                errs.append(
+                    "loop.author-reads must be "
+                    f"{' or '.join(repr(x) for x in AUTHOR_READS_MODES)} "
+                    f"(got {loop.get('author-reads')!r})"
+                )
             errs.extend(_plan_preflight_errors(loop))
             # retry-budget D5: the attempt budget, integers >= 0. `bool` is an
             # `int` subclass, so `true` is refused by name.
@@ -1073,8 +1079,11 @@ REVIEW_MODES = ("recorded", "isolated")
 # plan-send-backs D8: whether the propose path's prompts record a plan's
 # send-backs. `record`/`skip`, never `on`/`off`, for plan-preflight's reason.
 PLAN_RETURNS_MODES = ("record", "skip")
+# author-read-provenance D9: whether the test author's reads are recorded and
+# classified against its brief. `record`/`skip`, for plan-preflight's reason.
+AUTHOR_READS_MODES = ("record", "skip")
 LOOP_KEYS = ("test-author", "attempts", "fresh-restarts", "token-budget", "task-oracle", "ci-at",
-             "ci-scope", "plan-preflight", "review", "plan-returns")
+             "ci-scope", "plan-preflight", "review", "plan-returns", "author-reads")
 DEFAULT_LOOP_ATTEMPTS = 2
 DEFAULT_LOOP_FRESH_RESTARTS = 1
 
@@ -5381,6 +5390,11 @@ LEDGER_ROW_FIELDS = (
     # other row kind and on a handoff that read no `ADOPTED.json`. Appended
     # before `v` (checkable-disputes pins the last three); the version stays 1.
     "preflight_tree", "adopted",
+    # author-read-provenance D6: on an `author-reads` row only -- the
+    # classified reads of one test-author dispatch segment, and whether its
+    # brief call had `--preflight`; `None` on every other row kind. Appended
+    # before `v` per the union rule; the version stays 1.
+    "reads", "preflight",
     # stability-contract D1: the row version, set by `_append_ledger_row`
     # itself on every row (as `session` is), so no caller can omit or forge
     # it. A row without the key was written before the field existed and is
@@ -8931,12 +8945,16 @@ def _preflight_show(m: dict, root: Path, change: str, args) -> int:
         if not shown:
             print(f"change: {change}\nno task in the preflight store holds a declared rewrite")
         return 0
+    reads = _author_reads_rows(root, change, preflight=True)
     if getattr(args, "json", False):
+        doc["author_reads"] = reads
         print(json.dumps(doc, sort_keys=True))
         return 0
     print(f"change: {change}   loop.test-author: {doc['mode']}   preflight store: {doc['store']}/")
     if not doc["tasks"]:
         print("nothing held in the preflight store — no preflight has authored tests yet")
+        for line in _author_reads_summary(reads):
+            print(line)
         return 0
     print("no handoff is recorded for a preflight; these are the store's held tests")
     for task, t in doc["tasks"].items():
@@ -8954,6 +8972,8 @@ def _preflight_show(m: dict, root: Path, change: str, args) -> int:
             counts = (f"+{rw['added']} -{rw['removed']} vs {rw['base']}"
                       if rw["added"] is not None else "absent at HEAD")
             print(f"        rewrites {path} ({counts})")
+    for line in _author_reads_summary(reads):
+        print(line)
     return 0
 
 
@@ -8969,6 +8989,40 @@ def _exchange_lines_show(entries: list[dict]) -> list[str]:
     return lines
 
 
+def _author_reads_rows(root: Path, change: str, preflight: bool) -> list[dict]:
+    """The change's `author-reads` rows of one kind (D7): the real run's
+    (`preflight` false) or the plan loop's."""
+    return [r for r in _read_ledger_rows(root, change)
+            if r.get("gate") == AUTHOR_READS_EVENT and bool(r.get("preflight")) == preflight]
+
+
+AUTHOR_READS_OUTSIDE = ("test", "other")
+
+
+def _author_reads_outside_count(rows: list[dict]) -> int:
+    """The number of `reads` entries outside the brief, summed over `rows`
+    (D7): entries, never their `count`."""
+    return sum(1 for r in rows for e in (r.get("reads") or [])
+               if isinstance(e, dict) and e.get("class") in AUTHOR_READS_OUTSIDE)
+
+
+def _author_reads_summary(rows: list[dict]) -> list[str]:
+    """`gates tests show`'s reads summary (D7): counts by class, then one
+    line per read outside the brief. Nothing for no rows."""
+    if not rows:
+        return []
+    entries = [e for r in rows for e in (r.get("reads") or []) if isinstance(e, dict)]
+    by = {c: sum(1 for e in entries if e.get("class") == c)
+          for c in ("brief", "interface", "list")}
+    outside = [e for e in entries if e.get("class") in AUTHOR_READS_OUTSIDE]
+    n = len({r.get("agent_id") for r in rows}) or len(rows)
+    lines = [f"author reads: {n} dispatch(es) — {by['brief']} brief, {by['interface']} "
+             f"interface, {by['list']} list, {len(outside)} outside"]
+    for e in outside:
+        lines.append(f"        {e.get('class')} {e.get('path')} ({e.get('tool')})")
+    return lines
+
+
 def _tests_show(m: dict, root: Path, args) -> int:
     change = args.change or _tests_change_or_refuse(root, args, "show")
     if change is None:
@@ -8978,12 +9032,16 @@ def _tests_show(m: dict, root: Path, args) -> int:
     doc = _tests_show_doc(m, root, change)
     if getattr(args, "diff", False):
         return _tests_show_diff(root, change)
+    reads = _author_reads_rows(root, change, preflight=False)
     if getattr(args, "json", False):
+        doc["author_reads"] = reads
         print(json.dumps(doc, sort_keys=True))
         return 0
     print(f"change: {change}   loop.test-author: {doc['mode']}")
     if not doc["handoff"]:
         print("no handoff recorded — the tests are not authored yet")
+        for line in _author_reads_summary(reads):
+            print(line)
         return 0
     print(f"authored by: {', '.join(doc['authors'])}")
     for task, t in doc["tasks"].items():
@@ -9004,6 +9062,12 @@ def _tests_show(m: dict, root: Path, args) -> int:
                 print(f"        rewrites {path} ({counts})")
         for line in _exchange_lines_show(doc["exchanges"].get(task, [])):
             print(line)
+    if reads:
+        for line in _author_reads_summary(reads):
+            print(line)
+    elif _author_reads_mode(m) == "record":
+        # D7: under `record`, absence is never read as clean.
+        print("author reads: not recorded")
     return 0
 
 
@@ -9333,11 +9397,77 @@ def _tracked_files(root: Path) -> list[str]:
             if p.strip() and not p.startswith(STATE_PREFIXES)]
 
 
+def _brief_paths(m: dict, root: Path, change: str) -> dict | None:
+    """The paths the test author's brief lists (author-read-provenance D5),
+    shared by `_render_tests_brief` and the read classifier so the two cannot
+    drift. No `preflight` argument: the brief's flag picks only the ref a
+    declared rewrite's content is read at, never which paths it lists.
+
+    Returns `None` when the change has no directory, else
+    `{"tasks": {tid: {"paths": [...], "source": "task line"|"design.md"}},
+      "rewrites": {tid: [...]}, "shared": [...], "shared_source": str,
+      "siblings": {tid: [...]}}` -- `siblings` are the "Where tests live"
+    paths, which the brief lists by name only and are never readable."""
+    change_dir = root / "openspec" / "changes" / change
+    if not change_dir.is_dir():
+        return None
+    tasks = _task_lines(change_dir / "tasks.md")
+    design_md = change_dir / "design.md"
+    design_paths = _named_paths(design_md.read_text(), root) if design_md.is_file() else []
+    tracked = _tracked_files(root)
+    test_files = [p for p in tracked if _is_test_path(p)]
+
+    task_paths: dict[str, dict] = {}
+    for tid, text, _oracle in tasks:
+        paths = _named_paths(text, root)
+        source = "task line"
+        if not paths:
+            paths, source = design_paths, "design.md"
+        task_paths[tid] = {"paths": paths, "source": source}
+
+    rewrites = {tid: _oracle_rewrites(oracle) for tid, _text, oracle in tasks
+                if _oracle_rewrites(oracle)}
+
+    siblings: dict[str, list[str]] = {}
+    sibling_dirs: list[str] = []
+    for tid, _text, _oracle in tasks:
+        near = _sibling_tests(task_paths[tid]["paths"], test_files)
+        siblings[tid] = near
+        for t in near:
+            d = t.rsplit("/", 1)[0] if "/" in t else ""
+            if d not in sibling_dirs:
+                sibling_dirs.append(d)
+
+    rules_doc = (m.get("conventions") or {}).get("rules-doc")
+    test_rule_ids = _project_test_rule_ids(m, root)
+    shared: list[str] = []
+    if rules_doc and test_rule_ids:
+        try:
+            sections = _rule_sections_text((root / rules_doc).read_text())
+        except OSError:
+            sections = {}
+        for rid in test_rule_ids:
+            for p in _named_paths(sections.get(rid, ""), root):
+                if (root / p).exists() and p not in shared:
+                    shared.append(p)
+    shared_source = "named by the project's test rules"
+    if not shared:
+        shared_source = "found by name beside the tests above"
+        for p in tracked:
+            d = p.rsplit("/", 1)[0] if "/" in p else ""
+            in_sibling = any(d == s or d.startswith(s + "/") for s in sibling_dirs if s)
+            if in_sibling and _SHARED_NAME_RE.search(p[len(d):] if d else p) and p not in shared:
+                shared.append(p)
+    return {"tasks": task_paths, "rewrites": rewrites, "shared": shared,
+            "shared_source": shared_source, "siblings": siblings}
+
+
 def _render_tests_brief(m: dict, root: Path, change: str,
                         preflight: bool = False) -> str | None:
     change_dir = root / "openspec" / "changes" / change
     if not change_dir.is_dir():
         return None
+    bp = _brief_paths(m, root, change)
 
     def rel(p: Path) -> str:
         return p.relative_to(root).as_posix()
@@ -9345,9 +9475,6 @@ def _render_tests_brief(m: dict, root: Path, change: str,
     tasks_md = change_dir / "tasks.md"
     design_md = change_dir / "design.md"
     tasks = _task_lines(tasks_md)
-    design_paths = _named_paths(design_md.read_text(), root) if design_md.is_file() else []
-    tracked = _tracked_files(root)
-    test_files = [p for p in tracked if _is_test_path(p)]
     lines: list[str] = [f"# Test author brief: {change}", ""]
 
     lines.append("## Artifacts")
@@ -9374,8 +9501,7 @@ def _render_tests_brief(m: dict, root: Path, change: str,
     # test-rewrites D2: the one exception to "read no existing test" -- the
     # files the approved plan declares, as HEAD holds them.
     lines.append("## Declared rewrites")
-    declaring = [(tid, _oracle_rewrites(oracle)) for tid, _text, oracle in tasks
-                 if _oracle_rewrites(oracle)]
+    declaring = list(bp["rewrites"].items())
     for tid, paths in declaring:
         lines.append(f"{tid}:")
         for p in paths:
@@ -9421,13 +9547,8 @@ def _render_tests_brief(m: dict, root: Path, change: str,
     lines.append("")
 
     lines.append("## Surface rules per task")
-    task_paths: dict[str, list[str]] = {}
-    for tid, text, _oracle in tasks:
-        paths = _named_paths(text, root)
-        source = "task line"
-        if not paths:
-            paths, source = design_paths, "design.md"
-        task_paths[tid] = paths
+    for tid, _text, _oracle in tasks:
+        paths, source = bp["tasks"][tid]["paths"], bp["tasks"][tid]["source"]
         ids: list[str] = []
         for s in hot_surfaces(m, paths) if paths else []:
             for r in s.get("rules") or []:
@@ -9459,38 +9580,16 @@ def _render_tests_brief(m: dict, root: Path, change: str,
     lines.append("")
 
     lines.append("## Where tests live")
-    sibling_dirs: list[str] = []
     for tid, _text, _oracle in tasks:
-        near = _sibling_tests(task_paths.get(tid) or [], test_files)
+        near = bp["siblings"].get(tid) or []
         lines.append(f"{tid}: {', '.join(near) if near else 'none found near its paths'}")
-        for t in near:
-            d = t.rsplit("/", 1)[0] if "/" in t else ""
-            if d not in sibling_dirs:
-                sibling_dirs.append(d)
     if not tasks:
         lines.append("none — no tasks")
     lines.append("Paths only: follow their location and naming; do not read their contents.")
     lines.append("")
 
     lines.append("## Shared fixtures and helpers")
-    shared: list[str] = []
-    if rules_doc and test_rule_ids:
-        try:
-            sections = _rule_sections_text((root / rules_doc).read_text())
-        except OSError:
-            sections = {}
-        for rid in test_rule_ids:
-            for p in _named_paths(sections.get(rid, ""), root):
-                if (root / p).exists() and p not in shared:
-                    shared.append(p)
-    source = "named by the project's test rules"
-    if not shared:
-        source = "found by name beside the tests above"
-        for p in tracked:
-            d = p.rsplit("/", 1)[0] if "/" in p else ""
-            in_sibling = any(d == s or d.startswith(s + "/") for s in sibling_dirs if s)
-            if in_sibling and _SHARED_NAME_RE.search(p[len(d):] if d else p) and p not in shared:
-                shared.append(p)
+    shared, source = bp["shared"], bp["shared_source"]
     if shared:
         lines.append(f"({source}; you may read these)")
         for p in shared:
@@ -9499,6 +9598,316 @@ def _render_tests_brief(m: dict, root: Path, change: str,
         lines.append("none — no test rule names shared fixtures or helpers, and none "
                      "were found beside the existing tests")
     return "\n".join(lines) + "\n"
+
+
+# ---------- the test author's reads (author-read-provenance) ---------------
+#
+# `gates tests reads` is called only by `hooks/record-author-reads.sh`, with
+# the host's `PreToolUse` or `SubagentStop` payload on stdin. Under
+# `loop.author-reads: record` it logs each tool call a test-author subagent
+# makes to a scratch log per agent (D3), and closes the log into one
+# `author-reads` ledger row on the author's handoff and when it stops. The
+# change and `preflight` come from the author's own brief call, kept in a
+# sidecar no close truncates (D4). It never blocks: this is a hook.
+
+AUTHOR_AGENT_TYPES = ("test-author", "gatedloop:test-author")
+# D3: only the tool-input keys the classifier (D5) reads are kept.
+_AUTHOR_READS_INPUT_KEYS = {
+    "Read": ("file_path", "offset", "limit"),
+    "Grep": ("path", "output_mode", "pattern"),
+    "Glob": ("path", "pattern"),
+    "Bash": ("command",),
+}
+
+
+def _author_reads_dir(root: Path) -> Path:
+    return _out_log_dir(root) / "author-reads"
+
+
+def _author_reads_gates_calls(command: str) -> tuple[dict | None, dict | None]:
+    """`(brief, handoff)` found in a logged `Bash` command: the first simple
+    command running `gates tests brief <change>` as `{change, preflight}`,
+    and the first running `gates tests handoff` as `{task}`. A command
+    `_split_simple_commands` cannot tokenize finds neither (D5)."""
+    split = _load_gate_match()._split_simple_commands(command or "")
+    brief = handoff = None
+    for argv in split or []:
+        i = next((k for k, tok in enumerate(argv)
+                  if Path(tok).name == "gates"), None)
+        if i is None:
+            continue
+        rest = argv[i + 1:]
+        if rest[:2] == ["tests", "brief"] and brief is None:
+            names = [t for t in rest[2:] if not t.startswith("-")]
+            if names:
+                brief = {"change": names[0], "preflight": "--preflight" in rest[2:]}
+        elif rest[:2] == ["tests", "handoff"] and handoff is None:
+            task = None
+            for k, tok in enumerate(rest):
+                if tok == "--task" and k + 1 < len(rest):
+                    task = rest[k + 1]
+                elif tok.startswith("--task="):
+                    task = tok.split("=", 1)[1]
+            handoff = {"task": task}
+    return brief, handoff
+
+
+def _author_reads_lines(tool_input: dict) -> str | None:
+    """A `Read`'s line range from `offset`/`limit` (D5)."""
+    def num(v):
+        return v if isinstance(v, int) and not isinstance(v, bool) else None
+    offset, limit = num(tool_input.get("offset")), num(tool_input.get("limit"))
+    if offset is not None and limit is not None:
+        return f"{offset}-{offset + limit - 1}"
+    if offset is not None:
+        return f"{offset}-"
+    if limit is not None:
+        return f"1-{limit}"
+    return None
+
+
+def _author_reads_allowed(m: dict, root: Path, change: str) -> tuple[set, set, list]:
+    """`(brief, interface, brief_prefixes)` for the change (D5): the paths
+    inside the brief and the non-test paths it names for a task, both
+    repository-relative except the built-in rules file (absolute), and the
+    directory prefixes whose every path is `brief`."""
+    brief: set[str] = {str(BUILTIN_RULES_FILE.resolve())}
+    rules_doc = (m.get("conventions") or {}).get("rules-doc")
+    if rules_doc:
+        brief.add(Path(os.path.normpath(rules_doc)).as_posix())
+    interface: set[str] = set()
+    bp = _brief_paths(m, root, change) or {}
+    for paths in (bp.get("rewrites") or {}).values():
+        brief.update(paths)
+    brief.update(bp.get("shared") or [])
+    for entry in (bp.get("tasks") or {}).values():
+        interface.update(p for p in entry.get("paths") or [] if not _is_test_path(p))
+    for row in _read_ledger_rows(root, change):
+        if row.get("gate") == TESTS_HANDOFF_EVENT and isinstance(row.get("tests"), dict):
+            for task_tests in row["tests"].values():
+                if isinstance(task_tests, dict):
+                    brief.update(task_tests)
+    prefixes = [f"openspec/changes/{change}/", f".gatedloop/authored/{change}/"]
+    try:
+        prefixes.append(_preflight_store(root, change).relative_to(root).as_posix() + "/")
+    except ValueError:
+        pass
+    return brief, interface, prefixes
+
+
+def _author_reads_path(root: Path, cwd, raw: str) -> tuple[str, bool]:
+    """`(path, under_root)`: `raw` resolved against the call's `cwd`, made
+    repository-relative when it lies under the root, else absolute."""
+    base = Path(cwd) if isinstance(cwd, str) and cwd else root
+    p = Path(raw)
+    ap = Path(os.path.normpath(p if p.is_absolute() else base / p))
+    for a, r in ((ap, root), (ap.resolve(), root.resolve())):
+        try:
+            rel = a.relative_to(r).as_posix()
+        except ValueError:
+            continue
+        return (rel or "."), True
+    return str(ap), False
+
+
+def _author_reads_classify(m: dict, root: Path, change: str, log: list[dict]) -> list[dict]:
+    """The classified reads of one closed log (D5): each call's paths, classed
+    `list`, `brief`, `interface`, `test` or `other` (first match wins), as
+    `{tool, path, class, lines, count}` deduplicated on the first four."""
+    brief, interface, prefixes = _author_reads_allowed(m, root, change)
+    rules_abs = str(BUILTIN_RULES_FILE.resolve())
+
+    def classify(path: str, under: bool) -> str:
+        if not under:
+            try:
+                resolved = str(Path(path).resolve())
+            except OSError:
+                resolved = path
+            return "brief" if path == rules_abs or resolved == rules_abs else "other"
+        if path in brief or any(path.startswith(pre) for pre in prefixes):
+            return "brief"
+        full = root / path
+        try:
+            if str(full.resolve()) == rules_abs:
+                return "brief"
+        except OSError:
+            pass
+        if path in interface:
+            return "interface"
+        if _is_test_path(path) and full.exists():
+            return "test"
+        return "other"
+
+    out: list[dict] = []
+    seen: dict[tuple, dict] = {}
+
+    def add(tool: str, path: str, cls: str, lines=None) -> None:
+        key = (tool, path, cls, lines)
+        if key in seen:
+            seen[key]["count"] += 1
+            return
+        seen[key] = {"tool": tool, "path": path, "class": cls, "lines": lines, "count": 1}
+        out.append(seen[key])
+
+    gm = None
+    for call in log:
+        tool = call.get("tool")
+        tin = call.get("input") if isinstance(call.get("input"), dict) else {}
+        cwd = call.get("cwd")
+        if tool == "Glob":
+            add(tool, str(tin.get("path") or tin.get("pattern") or ""), "list")
+        elif tool == "Grep":
+            path, under = _author_reads_path(root, cwd, str(tin.get("path") or root))
+            if tin.get("output_mode") != "content":
+                add(tool, path, "list")
+            else:
+                add(tool, path, classify(path, under))
+        elif tool == "Read":
+            raw = tin.get("file_path")
+            if not isinstance(raw, str) or not raw:
+                continue
+            path, under = _author_reads_path(root, cwd, raw)
+            add(tool, path, classify(path, under), _author_reads_lines(tin))
+        elif tool == "Bash":
+            command = str(tin.get("command") or "")
+            gm = gm or _load_gate_match()
+            split = gm._split_simple_commands(command)
+            if split is None:
+                words = command.split()
+                add(tool, words[0] if words else "", "other")
+                continue
+            for argv in split:
+                if not argv or Path(argv[0]).name == "gates":
+                    continue
+                named = False
+                for arg in argv[1:]:
+                    if arg.startswith("-"):
+                        continue
+                    path, under = _author_reads_path(root, cwd, arg)
+                    if not under or not (root / path).exists():
+                        continue
+                    named = True
+                    add(tool, path, classify(path, under))
+                if not named:
+                    add(tool, argv[0], "other")
+    return out
+
+
+def _author_reads_close(m: dict, root: Path, agent_id: str, task: str | None = None,
+                        transcript: str | None = None) -> None:
+    """Close the agent's log into one `author-reads` row and truncate it (D3,
+    D4). Nothing logged: no row. No change from the sidecar or the branch:
+    the log is removed, stderr says why, and no row is written."""
+    d = _author_reads_dir(root)
+    log_path = d / f"{agent_id}.jsonl"
+    meta_path = d / f"{agent_id}.meta.json"
+    entries: list[dict] = []
+    if log_path.is_file():
+        for line in log_path.read_text().splitlines():
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(obj, dict):
+                entries.append(obj)
+    if not entries:
+        return
+    meta = None
+    if meta_path.is_file():
+        try:
+            meta = json.loads(meta_path.read_text())
+        except ValueError:
+            meta = None
+    if isinstance(meta, dict) and meta.get("change"):
+        change, preflight = str(meta["change"]), bool(meta.get("preflight"))
+    else:
+        change, preflight = _resolve_change_name(root, None), False
+    if not change or "/" in change:
+        log_path.unlink(missing_ok=True)
+        print(f"gatedloop: author reads for agent {agent_id} discarded — no "
+              "`gates tests brief <change>` call named a change and the branch is "
+              "not a change branch; no row written.", file=sys.stderr)
+        return
+    _append_ledger_row(root, {
+        "ts": _now_iso(), "gate": AUTHOR_READS_EVENT, "exit": 0, "duration_ms": None,
+        "change": change, "task": task, "approved_by": _read_approved_by(root, change),
+        "agent_id": agent_id, "transcript": transcript,
+        "reads": _author_reads_classify(m, root, change, entries),
+        "preflight": preflight,
+    })
+    log_path.write_text("")
+
+
+def _author_reads_root(payload: dict) -> Path | None:
+    cwd = payload.get("cwd")
+    if not isinstance(cwd, str) or not cwd or not Path(cwd).is_dir():
+        return None
+    top = subprocess.run(["git", "-C", cwd, "rev-parse", "--show-toplevel"],
+                         capture_output=True, text=True).stdout.strip()
+    return Path(top) if top else None
+
+
+def cmd_tests_reads() -> int:
+    """`gates tests reads` (D3, D4): the hook's payload on stdin."""
+    try:
+        payload = json.loads(sys.stdin.read() or "null")
+    except ValueError as e:
+        print(f"gatedloop: tests reads — stdin is not JSON ({e}); nothing recorded.",
+              file=sys.stderr)
+        return 1
+    if not isinstance(payload, dict) or payload.get("agent_type") not in AUTHOR_AGENT_TYPES:
+        return 0
+    agent_id = payload.get("agent_id")
+    if not isinstance(agent_id, str) or not agent_id or "/" in agent_id or agent_id.startswith("."):
+        print(f"gatedloop: tests reads — agent_id {agent_id!r} is missing or unusable; "
+              "nothing recorded.", file=sys.stderr)
+        return 1
+    root = _author_reads_root(payload)
+    if root is None:
+        return 0
+    path, _ = _find_manifest(root)
+    if path is None:
+        return 0
+    try:
+        m = _load(path)
+    except ManifestParseError as e:
+        print(f"gatedloop: tests reads — {e}; nothing recorded.", file=sys.stderr)
+        return 1
+    if not isinstance(m, dict) or _author_reads_mode(m) != "record":
+        return 0
+    event = payload.get("hook_event_name")
+    try:
+        d = _author_reads_dir(root)
+        if event == "SubagentStop":
+            transcript = payload.get("agent_transcript_path")
+            _author_reads_close(m, root, agent_id,
+                                transcript=transcript if isinstance(transcript, str) else None)
+            (d / f"{agent_id}.jsonl").unlink(missing_ok=True)
+            (d / f"{agent_id}.meta.json").unlink(missing_ok=True)
+            return 0
+        if event != "PreToolUse":
+            return 0
+        tool = payload.get("tool_name")
+        tool_input = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
+        keys = _AUTHOR_READS_INPUT_KEYS.get(tool)
+        if keys is None:
+            return 0
+        d.mkdir(parents=True, exist_ok=True)
+        entry = {"ts": _now_iso(), "tool": tool, "cwd": payload.get("cwd"),
+                 "input": {k: tool_input[k] for k in keys if k in tool_input}}
+        with (d / f"{agent_id}.jsonl").open("a") as fh:
+            fh.write(json.dumps(entry) + "\n")
+        if tool == "Bash":
+            brief, handoff = _author_reads_gates_calls(str(tool_input.get("command") or ""))
+            if brief is not None:
+                (d / f"{agent_id}.meta.json").write_text(json.dumps(brief) + "\n")
+            if handoff is not None:
+                _author_reads_close(m, root, agent_id, task=handoff["task"])
+    except OSError as e:
+        print(f"gatedloop: tests reads — could not record ({e}); nothing blocked.",
+              file=sys.stderr)
+        return 1
+    return 0
 
 
 # ---------- the preflight store (plan-preflight D7, D9) -------------------
@@ -10892,6 +11301,13 @@ def _plan_returns_mode(m: dict) -> str:
     return v if v in PLAN_RETURNS_MODES else "skip"
 
 
+def _author_reads_mode(m: dict) -> str:
+    """The effective `loop.author-reads` (author-read-provenance D9): `record`
+    only when declared; `skip` otherwise."""
+    loop = m.get("loop") if isinstance(m.get("loop"), dict) else {}
+    return "record" if loop.get("author-reads") == "record" else "skip"
+
+
 def _plan_check_doc(m: dict, root: Path, change: str, against: str | None = None,
                     base: str | None = None) -> dict:
     findings, advisories = _plan_check_findings(m, root, change, against or "HEAD",
@@ -11757,6 +12173,8 @@ TESTS_HANDOFF_EVENT = "tests-handoff"
 TESTS_PLACED_EVENT = "tests-placed"
 TEST_DEFECT_EVENT = "test-defect"
 TEST_DEFENCE_EVENT = "test-defence"
+# author-read-provenance D3: one test-author dispatch segment's reads.
+AUTHOR_READS_EVENT = "author-reads"
 
 NON_GATE_EVENTS = frozenset({
     "merge", "taint", "taint-clear", "review", TASK_BASELINE_EVENT,
@@ -11769,6 +12187,8 @@ NON_GATE_EVENTS = frozenset({
     ACCEPTANCE_EVENT,
     # split-test-author D4: the authored-test lifecycle, never a gate run.
     TESTS_HANDOFF_EVENT, TESTS_PLACED_EVENT, TEST_DEFECT_EVENT, TEST_DEFENCE_EVENT,
+    # author-read-provenance D3: what the test author read, never a gate run.
+    AUTHOR_READS_EVENT,
     # merge-pull-request D4: the implementer's readiness, never a gate run.
     READY_EVENT,
     # retry-budget D3/D4: a lesson and a fresh restart, never a gate run.
@@ -17481,6 +17901,14 @@ def _merge_prove_head(m: dict, root: Path, change: str, require_acceptance: bool
             "(loop.review: recorded; set isolated to refuse them)"
         )
 
+    # author-read-provenance D7: the test author's real-run reads outside
+    # its brief, as an advisory only -- never a problem, under any setting.
+    outside = _author_reads_outside_count(
+        [r for r in rows if r.get("gate") == AUTHOR_READS_EVENT and not r.get("preflight")])
+    if outside:
+        print(f"gatedloop: merge — the test author read {outside} path(s) outside its brief "
+              f"(advisory; gates tests show {change})")
+
     if require_acceptance:
         rc, _out, err = _captured(_acceptance_check, m, root, argparse.Namespace(tree=tree, change=change))
         if rc != 0:
@@ -18587,6 +19015,12 @@ def _build_parser() -> argparse.ArgumentParser:
     sp_ta = tests_sub.add_parser("adopt", help="copy the approved preflight snapshot's tests into the holding area for every task whose inputs have not moved; prints adopted:, stale: and present: lines")
     sp_ta.add_argument("change")
     sp_ta.set_defaults(fn=cmd_tests)
+    tests_sub.add_parser(
+        "reads",
+        help="internal: called only by the bundled hook (hooks/record-author-reads.sh); "
+             "under loop.author-reads: record, logs a test-author tool call or stop "
+             "payload from stdin and closes it into an `author-reads` row",
+    )
 
     sp = sub.add_parser("plan", help="the plan preflight: check a plan, its tier and digest, its rounds and their record, and the preflight store")
     plan_sub = sp.add_subparsers(dest="plan_cmd", required=True)
@@ -18853,6 +19287,11 @@ def main() -> int:
         # git hooks ask it first, in any repository, with or without a
         # manifest, and it reads nothing but the manifest's one key.
         return cmd_agent_session(_repo_root())
+    if args.cmd == "tests" and getattr(args, "tests_cmd", None) == "reads":
+        # Special-cased ahead of everything (author-read-provenance D3): the
+        # hook runs it from any directory, and the repository and manifest
+        # are the payload `cwd`'s, never the process cwd's.
+        return cmd_tests_reads()
     if args.cmd not in ("doctor", "migrate-name"):
         # Design D2 of the earlier name's expiry: from 0.9.0 nothing reads
         # the earlier state directory, so a project still holding it (alone

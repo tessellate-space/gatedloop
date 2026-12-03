@@ -540,6 +540,27 @@ Every convention review row in the ledger says how it ran in a `via` field. `via
 
 Choose `isolated` on a host with nested subagents, where an inline review is a degraded fallback you want to see go away. On a host without them every review is inline and `isolated` would refuse every merge, so leave it at `recorded`. `/gatedloop:upgrade` offers the key once.
 
+### `loop.author-reads` — record which files the test author reads
+```yaml
+loop:
+  author-reads: record   # default: skip
+```
+The test author writes a change's tests from its brief, and is told never to read a function body under change or an existing test. Under `record`, the plugin keeps a record of what it actually read, so a human can check that it held to its brief. Nothing is refused: the record changes nothing about what the test author may read.
+
+- **What is recorded.** A `PreToolUse` hook (`hooks/record-author-reads.sh`, on `Read`, `Grep`, `Glob` and `Bash`) notes every such call the `test-author` subagent makes into a scratch log under `.gatedloop/out/author-reads/`. When the author runs `gates tests handoff` (with or without `--dry-run`), and again when the host reports it stopping (`SubagentStop`), `gates tests reads` closes the log into one `author-reads` row in the change's ledger: the agent id, whether it was a preflight run, and each distinct read with its tool, path, line range (for a `Read`) and count.
+- **The five classes**, tested in this order, the first match winning:
+  - `list`: a `Glob`, or a `Grep` that lists files or counts matches rather than printing content;
+  - `brief`: anything the brief itself hands the author, namely the change's planning files, the rules-doc and the built-in rules, the fixtures and helpers the brief lists, declared `rewrites:` paths, the paths in the change's handoff rows, the holding area and the preflight store;
+  - `interface`: a non-test path the brief names for a task, with the lines read;
+  - `test`: an existing test path that no earlier class matched;
+  - `other`: anything else.
+
+  `test` and `other` are the reads outside the brief.
+- **Where it shows.** `gates tests show <change>` prints, after its task list, `author reads: <n> dispatch(es) — <b> brief, <i> interface, <l> list, <o> outside`, then one line per outside read. `--preflight` does the same for the plan loop's preflight author, and `--json` carries the rows as `author_reads`. Under `record`, a change with a handoff but no row prints `author reads: not recorded`, so a missing record is never read as a clean one. `gates merge` prints `gatedloop: merge — the test author read N path(s) outside its brief (advisory; gates tests show <change>)` and merges anyway. N counts the real run's reads only; the preflight author's show only under `gates tests show --preflight`.
+- **The cost when off.** Plugin hooks are static, so the hook runs for every `Read`, `Grep`, `Glob` and `Bash` call in every session. It decides in the shell before any Python starts: a call whose payload never mentions `test-author` costs one shell start and one `cat`, and a call that does in a repository whose manifest never mentions `author-reads` adds one `git` and one `grep`. Python starts only when the manifest mentions the key (under `skip` too, where the shim then does nothing) or the shell cannot tell.
+
+`gates validate` fails on any other value, naming `loop.author-reads` and both values (`record`/`skip`, never `on`/`off`). `/gatedloop:upgrade` offers the key once.
+
 ### Token usage: `usage` rows, `economics` and `loop.token-budget`
 ```yaml
 economics:                 # optional: only `gates stats --cost` reads it

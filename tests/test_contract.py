@@ -61,6 +61,7 @@ CONTRACT_INTERNAL = {
     "audit": "called only by the bundled Stop hook (hooks/continue-loop.sh)",
     "ledger record-merge": "called only by the bundled merge (gates merge step 4)",
     "review provenance": "called only by the bundled SubagentStop hook (hooks/record-review-provenance.sh)",
+    "tests reads": "called only by the bundled hook (hooks/record-author-reads.sh)",
 }
 
 # Exit codes every subcommand shares; PRECONDITION_EXIT_CODE is read from the
