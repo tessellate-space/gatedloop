@@ -32,6 +32,11 @@ class RestartedThenSyncedTest(unittest.TestCase):
         repo.place("1.2")
         repo.red("1.2")
         repo.must("halt", "record", "stalled", "--task", "1.2")
+        # The restart refuses a dirty tree, ledger included: the red run and
+        # the halt are committed on their own first, as the loop does. Only
+        # the ledger is staged, so the placed test stays the attempt's.
+        git(repo.lane, "add", LEDGER_REL)
+        git(repo.lane, "commit", "-q", "-m", "ledger: red run and halt at 1.2", "--", LEDGER_REL)
         repo.must("attempt", "restart", "1.2")
         self.commit_staged("ledger rows before the sync", LEDGER_REL)
 
