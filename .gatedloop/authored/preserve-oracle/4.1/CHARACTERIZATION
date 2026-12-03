@@ -1,1 +1,0 @@
-The route test drives tasks 1.1 to 3.2's behaviour end to end (brief, handoff, hook-installed commits, --ref) as one adopter would walk it; every piece it touches is red-first under an earlier task, so it passes on arrival and pins the composed route.
