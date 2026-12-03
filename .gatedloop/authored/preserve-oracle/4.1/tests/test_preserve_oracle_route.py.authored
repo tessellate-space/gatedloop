@@ -71,7 +71,10 @@ class TestThePreserveRoute(unittest.TestCase):
 
     def test_a_guarded_refactor_from_brief_to_clean_history(self):
         with tempfile.TemporaryDirectory() as tmp:
-            repo = PreserveRepo(Path(tmp), tasks=TASKS, files={"src/calc.py": CALC},
+            # The gate's bytecode is ignored, as in any adopter's Python project:
+            # otherwise `git add -A` commits `__pycache__/*.pyc` beside the tests.
+            repo = PreserveRepo(Path(tmp), tasks=TASKS,
+                                files={"src/calc.py": CALC, ".gitignore": "__pycache__/\n*.pyc\n"},
                                 lane=False, manifest_text=_manifest())
             repo.must("hook", "install")
 
