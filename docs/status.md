@@ -31,6 +31,7 @@ mostly one host: Claude Code, locally and on the web.
 | `loop.ci-at: ready` and `loop.ci-scope: union` | not yet | new in 0.12.0; covered by the `unittest` suite only, no real change has run under either |
 | The plan loop (`loop.plan-preflight`, `gates plan …`, the `plan-review` agent) | not yet | new in 0.12.0; the shim side is covered by the `unittest` suite, including an end-to-end fixture loop, and the prompts have not run a real plan; it replaces the interim preflights adopters ran by hand |
 | Recording plan send-backs (`loop.plan-returns`, `gates plan returned`, `gates stats --plans`) | not yet | new, opt-in; the shim side is covered by the `unittest` suite, and the prompts have not run on a real plan |
+| One change's ledger digest (`gates stats --digest`) | not yet | new, opt-in and read-only; the shim side is covered by the `unittest` suite |
 | The READY report's gate block (`gates ledger record-ready`) | lightly | this repository's own changes since `loop-hardening` |
 | `/gatedloop:feedback` | barely | built for reports that never came |
 
