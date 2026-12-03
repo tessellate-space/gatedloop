@@ -1,0 +1,43 @@
+# Tasks
+
+## 1. The shim
+
+- [ ] 1.1 Per D1: in `bin/gates` `_errors`, allow `confirm` beside `ci` and `unit` as a per-surface override, and make the "not scopable" message name all three (`only 'ci'/'unit'/'confirm' may be overridden per-surface`). Keep the existing "no global gate" refusal, which now covers `confirm` too. Add the new refusal for a catch-all surface that declares a `confirm` override, with D1's message. Test for a catch-all only when the surface's globs expanded cleanly: `"**"` is among the `_expand_braces` results the loop already computes, and the test is skipped when any pattern raised. Never call `_is_catchall_surface` there, because it `sys.exit`s on a bad brace pattern. It applies to `confirm` only; a catch-all `ci`/`unit` override still validates. Verify with tests in a new `tests/test_confirm_scope.py`, which runs `gates validate` on manifests in a temporary repository, covering each scenario of the "A confirm override is refused where it could never run" requirement, plus a catch-all surface with a `ci` override that still passes, and a surface whose `match` is the unbalanced pattern `"src/{a,b"` (which `_expand_braces` refuses with `unbalanced '{' in pattern 'src/{a,b'`) and which declares a `confirm` override, beside another surface with a `verify` override: `gates validate` exits non-zero with both errors listed, the brace error (`unbalanced '{'`) included, no catch-all refusal for that surface, and no traceback. [oracle: unit]
+- [ ] 1.2 Per D3 and D4: in `cmd_run`, route `confirm` through `_select_scoped_gate(m, "confirm", changed_for_scope)`. `changed_for_scope` is `args.changed` as given, or `None` when `--changed` is absent or `--all` is set. Don't apply `_scope_paths` and don't look up a union. Print the announcement line with D4's reasons, including `no changed set (pass --changed to scope)` and the `scope_reason` namespace attribute when it is set. Pass `scope` to `record(…)` for `confirm`, so its row records the surface's name or `full`. A precondition failure or a busy lock still records `scope: None`. Update `_select_scoped_gate`'s docstring to name `confirm`, leaving its body unchanged. Verify with tests in `tests/test_confirm_scope.py` that run `gates run confirm` in a temporary repository on a change branch, whose commands write a marker file so the test can see which one ran (listed below). [oracle: unit]
+  - `--changed` with one scoped surface's file runs the override, prints `confirm[<surface>]` and records that scope in the ledger row;
+  - `--changed` across two overriding surfaces runs the global `confirm` with scope `full`;
+  - `--changed` with an unmatched path runs the global `confirm` and names the path;
+  - no `--changed` runs the global `confirm` with `no changed set` in its output and `full` in its row;
+  - a manifest with no `confirm` override runs the global `confirm`, with row scope `full`;
+  - a surface with only a `confirm` override leaves `gates run ci` on the global `ci` for a staged diff on that surface.
+- [ ] 1.3 Per D2 and D5: in `_merge_confirm`, compute `git diff --name-only <tip> HEAD`. Drop paths under `.gatedloop/` and `openspec/changes/<change>/tasks.md`, then pass the list as `changed=`. On a non-zero `git diff`, pass `changed=None` with `scope_reason="the merged diff could not be read: <stderr>"`. Name `confirm[<scope>]` from the latest `confirm` row in the green message and in both halt messages; the not-run halt falls back to plain `` `confirm` `` when the row's scope is `None`. Verify with tests in a new `tests/test_merge_confirm_scope.py` on `_merge_fixture.MergeRepo` (real git, a bare `origin`), whose `confirm` commands each write a distinct marker file. Cover each scenario of "A surface may bind a scoped `confirm`, selected err-full over the merged diff" that runs through `gates merge`, listed below, and the cases after the list. [oracle: unit]
+  - a single-surface change, whose merged diff also carries its ledger and ticked `tasks.md`, runs the override;
+  - a docs-only change on a `docs` surface runs that surface's `confirm`;
+  - a two-surface change runs the global `confirm`;
+  - an unmatched path runs the global `confirm` and the output names it;
+  - with no override declared, the global `confirm` runs.
+
+  Also cover each scenario of "The confirm run names the scope it ran": the green row joined to the merge-row commit records the surface scope and step 5's message names it; a full run records `full`; a red scoped `confirm` publishes nothing, and the failure row on the change's branch records the surface scope. Also cover the unreadable-diff path from "The merged diff cannot be read". `gates merge` computes `tip` itself, so a failing `git diff` can't be provoked through the CLI; this one case calls `_merge_confirm` in-process, and it also covers `cmd_run`'s `scope_reason` handling, so there is no separate `cmd_run` namespace test (a repeated layer). Build it as follows, each name checked against `bin/gates` at the plan's base:
+  - Load the shim as `tests/_plan_fixture.py`'s `_shim()` does: `loader = importlib.machinery.SourceFileLoader(<unique name>, str(GATES_SHIM))`, `module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))`, `loader.exec_module(module)`.
+  - Use a `MergeRepo` whose `.gates.yaml` declares a green global `confirm` and a surface `confirm` override (each writing its own marker file outside the repository), with the change branch `add-thing` checked out and a changed file on that surface.
+  - Run the `load_manifest` and `_merge_confirm` calls below inside `mock.patch.dict(os.environ, repo.env(), clear=True)`, as `tests/test_merge_not_run.py` does around `cmd_merge`, so the shim's git and gates calls run under the fixture's clean environment.
+  - `chdir` into the repository (restored with `addCleanup`), then `m, _path = shim.load_manifest()` (returns the parsed manifest dict, with `m["__root__"]` set) and `root = Path(m["__root__"])`.
+  - `position = shim._head_position(root)`, which is `{"branch": "add-thing"}` here; `change = "add-thing"`; `tip = "0" * 40`, a sha naming no commit, so `git diff --name-only <tip> HEAD` exits non-zero.
+  - Replace `shim._merge_commit` (signature `(m, root, step, message, tip, position, amend=False) -> str`, the new commit's sha) with a stub that makes no commit and returns `"0" * 40`, restored with `addCleanup`; the green path ignores the return. The stub only keeps the test from committing; its call is not asserted, since `tests/test_merge_confirm_publish.py` and 1.3's green cases observe step 5's commit through its effects.
+  - Call `shim._merge_confirm(m, root, change, tip, position)` under `contextlib.redirect_stdout`/`redirect_stderr`; it returns `None` when `confirm` is green.
+  - Assert: the global `confirm`'s marker exists and the override's does not; the captured output contains a line containing `confirm[full] — the merged diff could not be read: ` followed by git's non-empty error text (`cmd_run` prefixes the line with `gatedloop: `); the latest `confirm` row in `.gatedloop/runs/add-thing.jsonl` under `repo.primary`, read as the other cases read rows, records scope `full`.
+
+  The existing `tests/test_merge_confirm_publish.py` and `tests/test_merge_not_run.py` must still pass unchanged.
+
+## 2. The docs
+
+- [ ] 2.1 Per D7, update the docs and schema as listed below (docs and JSON schema only; the behaviour they describe is tested by 1.1–1.3). [oracle: none]
+  - In `schema/gates.schema.json`, add `"confirm": {"$ref": "#/$defs/gateSpec"}` to `surfaces[].gates.properties`, and extend that object's description to name `confirm`, its merged-diff selection, and the catch-all refusal.
+  - In `SETUP.md`:
+    - add a `confirm` paragraph and a `docs`-surface example to the "Scoped `ci`/`unit`" section, and retitle it to name `confirm`;
+    - update the sentence in that section saying `gates validate` rejects overrides other than `ci`/`unit`;
+    - in the gate contract table's `confirm` row and in "The `confirm` gate" paragraph of the merge section, say that a surface may scope it and that the row records the scope.
+  - In `README.md`'s `/gatedloop:merge` row and `AUTOMATION.md`'s merge row, write "the optional `confirm` gate, scoped per surface where declared".
+  - In `docs/candidates.md`, add D1's catch-all refusal for `ci`/`unit` and D3's `confirm` union, each with its reason for waiting.
+
+  Verify that `python3 scripts/release docs` reports no gap, that `python3 tests/test_contract.py` passes without `--write` (if it fails, regenerate with `python3 tests/test_contract.py --write` and say why in the commit), and that `./bin/gates validate` passes. The docs and schema describe behaviour 1.1–1.3 test.

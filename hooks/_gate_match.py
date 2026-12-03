@@ -579,12 +579,24 @@ REVIEWER_ALLOWED = (
     "git diff", "git show", "git log", "git status", "gates rules", "gates tests show",
 )
 _REVIEWER_GIT = {"diff", "show", "log", "status"}
+# The shim, as the prompts spell it: bare on PATH, this repo's checkout path, or
+# the plugin-root path unexpanded (the hook sees the text before the shell does).
+_REVIEWER_SHIM = {"gates", "./bin/gates", "${CLAUDE_PLUGIN_ROOT}/bin/gates"}
 
 
-def _reviewer_flag_writes(arg: str) -> bool:
-    """`--output` and its unambiguous abbreviations make git write a file."""
+# Long git options a reviewer's read may not carry, each with the shortest
+# prefix git accepts for it: `--output` writes a file; `--ext-diff` and
+# `--textconv` run a configured program. `--textconv` starts at seven so the
+# harmless `--text` (and the ambiguous `--te`) stay allowed.
+_REVIEWER_FORBIDDEN_FLAGS = {"--output": 4, "--ext-diff": 5, "--textconv": 7}
+
+
+def _reviewer_flag_forbidden(arg: str) -> bool:
+    """Whether `arg` (with or without `=value`) is a forbidden long option or an
+    abbreviation git would accept for one."""
     name = arg.split("=", 1)[0]
-    return len(name) >= 4 and name.startswith("--o") and "--output".startswith(name)
+    return any(len(name) >= shortest and full.startswith(name)
+               for full, shortest in _REVIEWER_FORBIDDEN_FLAGS.items())
 
 
 def reviewer_command_allowed(command: str) -> bool:
@@ -609,9 +621,9 @@ def reviewer_command_allowed(command: str) -> bool:
         if prog == "git":
             if len(toks) < 2 or toks[1] not in _REVIEWER_GIT:
                 return False
-            if any(_reviewer_flag_writes(a) for a in toks[2:]):
+            if any(_reviewer_flag_forbidden(a) for a in toks[2:]):
                 return False
-        elif _basename(prog) == "gates":
+        elif prog in _REVIEWER_SHIM:
             if not (toks[1:2] == ["rules"] or toks[1:3] == ["tests", "show"]):
                 return False
         else:
