@@ -1,0 +1,256 @@
+# Design
+
+## Context
+
+See proposal.md for the motivation. The relevant current state:
+
+- **Commit enforcement.** Both commit layers, `hooks/gate-commit.sh` (`PreToolUse`) and `templates/git-hooks/pre-commit` (git layer), call `gates discipline check-commit <tree>`, which runs `_check_commit_verdict(m, root, tree)`. It grades the staged diff in one of three ways:
+  - `ledger`: only `.gatedloop/runs/**` is staged.
+  - `planning`: `openspec/**`, the rules-doc and ledger rows. The check is manifest plus OpenSpec validation.
+  - `marker`: anything else, which needs a `ci` marker on the tree.
+  Ledger rows are stripped from every hashed tree, so no `ci` run has ever seen them.
+- **Hook timeouts fail open.** A `PreToolUse` command hook that exceeds its timeout lets the tool call continue (Claude Code hooks docs, "Timeouts", checked 2026-12-03). `gate-commit.sh` has a 10 s timeout. The git `pre-commit` hook has no timeout, so it is the layer that holds.
+- **The merge.** `_merge_prove_head(m, root, change, require_acceptance)` is step 1 in both modes. In pull-request mode, `_merge_pr_steps` pushes the branch at step 2 and only renders the body (`_render_acceptance_brief`) at step 4, after the push.
+- **Halt causes.** `HALT_CAUSES` is the closed set that the `escalation-record` spec owns. `tests/test_outcomes.py` pins it.
+- **The shim's existing promise.** SETUP.md (the `loop.plan-preflight.classifier` paragraph) says that the shim never reads `.env` or any key, passes its environment through, and never prints or records it. This change keeps that promise and extends it to the scan.
+- **Facts about the host, checked against the Claude Code docs on 2026-12-03:**
+  - Deny rules are evaluated before ask and allow. A deny at any settings level cannot be allowed at another, and deny rules hold in every permission mode.
+  - `Read(./.env)` and `Read(./.env.*)` is the documented syntax. `Read` deny rules are applied best-effort to Grep, Glob and the file commands Bash recognises (`cat`, `head`, …), but not to arbitrary scripts.
+  - `Bash(x *)` matches `x` with any arguments and the bare `x`.
+  - `sandbox.network` has `allowedDomains`, `deniedDomains`, `httpProxyPort` and `socksProxyPort`. `strictAllowlist` takes effect only from user or managed settings, never from a repository's files.
+  - PostToolUse `updatedToolOutput` replaces a built-in tool's output before Claude sees it, and `decision: "block"` does not hide it. PreToolUse `updatedInput` is what permission rules match.
+
+## Goals / Non-Goals
+
+**Goals:**
+
+- When the adopter opts in, nothing the loop commits, merges or publishes carries a credential the scan can recognise.
+- The shim never holds a secret value: not from `.env`, not from the environment, and not from its own input.
+- It works without the companion masking plugin, and uses that plugin's output when it is present.
+- It costs nothing when off, and stays O(diff) when on.
+
+**Non-Goals:**
+
+- Masking tool output or flagging reads (layers 1 and 2 of #305). Those belong to the standalone plugin. This change only records what that plugin reports (D7).
+- Stopping a determined or prompt-injected agent. The scan catches accidents: a value split, encoded or reworded passes it.
+- Protecting the model's context or the host's telemetry. A value an agent read was already sent to the model. The scan stops it from also landing in git or on the forge.
+- Scanning the history that existed before opt-in. The scan covers what each commit and each change adds.
+- Scanning pushes the loop does not make through `gates merge` (plan branches, `gatedloop/preflight/<change>` snapshots), and plan PR bodies that an agent writes with `gh`. These are questions for the maintainer (see the PR) and a `docs/candidates.md` entry.
+
+## Decisions
+
+**D1. A built-in stdlib scan, not an optional declared gate.** Two options were weighed.
+
+- *(a) A new abstract gate, `secret-scan`, that the adopter binds (to any scanner), skipped cleanly when it is undeclared.* It fits `stack-agnostic-prompts` and gives the best detection. But:
+  1. The commit hook must not run a gate. A full scanner under a 10 s hook timeout is the same problem `ci` has, and hook timeouts fail open. So (a) would need a second per-tree marker, which an adopter can already get today by adding a scanner to `ci`.
+  2. The two artifacts #305 cares most about are invisible to any gate. Ledger rows are stripped from every hashed tree, so no gate ever vouches for them. The pull-request body is rendered by the shim inside `gates merge`. A gate would need a new argument contract to receive them.
+  3. A gate knows no known values unless the adopter wires them in.
+  4. An optional gate that is skipped when undeclared turns the guarantee into "whatever you bound". Requiring it under the key just restates (b) with a binding step added.
+- *(b) A small built-in scan in the shim.* It is deterministic and lives in code, which is where gatedloop puts every selection an agent must not skip. It sees exactly the bytes the shim commits and publishes. It costs O(added lines) and fits inside the hook timeout, and the git-layer hook has no timeout at all. It needs no third-party code, so `zero-dep-shim` holds.
+
+**Decision: (b).** Rejection test:
+- Does it author an artifact? No.
+- Does it know a stack command? No. The patterns describe credential formats, not tools.
+- Does it make a stated guarantee enforceable? Yes.
+
+So it is ours. Option (a)'s strength stays available without a new gate: an adopter who wants a full scanner puts it in `ci`. SETUP says so, as an offer rather than a binding.
+
+**D2. The key: `loop.secret-scan`, a scalar or a mapping, default `skip`.**
+
+```yaml
+loop:
+  secret-scan: refuse          # or skip (the default)
+  # or:
+  secret-scan:
+    mode: refuse               # refuse | skip, default skip
+    fingerprints: ~/.config/myproject/secret-fingerprints.json   # optional
+    allow: ["tests/fixtures/**"]                                  # optional
+```
+
+The values are `refuse` and `skip`, never `on` and `off`, for the PyYAML reason in plan-preflight D12.
+
+- The mapping form follows `loop.plan-preflight`.
+- `gates validate` rejects:
+  - any other mode, naming both values;
+  - an unknown mapping key, naming `mode`, `fingerprints` and `allow`;
+  - a `fingerprints` that is not a string;
+  - an `allow` that is not a list of strings;
+  - a `fingerprints` path that lies inside the repository and is not ignored by git (`git check-ignore -q`).
+- The mode is opt-in, per the maintainer's rule. A scan that refuses commits is a change in loop behaviour that an adopter has to choose.
+- `_secret_scan_settings(m, root)` returns `{mode, fingerprints, allow}`, with `fingerprints` resolved (`~` expanded; a relative path is joined to the repository root) or `None`, and `allow` as a list.
+
+**D3. Detector one: shipped patterns, `rules/secret-patterns.json`.**
+
+The file is `{"version": 1, "patterns": [{"id", "regex", "description"}]}`, loaded relative to the shim the way `PLAN_TIER_DIMENSIONS_FILE` is. A missing or unparseable file refuses every scan under `refuse`, naming the file (`fail-loud-gates`).
+
+The set is narrow on purpose. Each pattern is a vendor prefix or a structural marker, and there is no entropy heuristic and no generic `password=` rule, because those are the false positives that would stall a commit path:
+
+| id | regex |
+|---|---|
+| `aws-access-key-id` | `\b(?:AKIA\|ASIA)[0-9A-Z]{16}\b` |
+| `github-token` | `\bgh[pousr]_[A-Za-z0-9]{36,255}\b` |
+| `github-fine-grained-pat` | `\bgithub_pat_[A-Za-z0-9_]{82}\b` |
+| `gitlab-pat` | `\bglpat-[A-Za-z0-9_-]{20,}\b` |
+| `slack-token` | `\bxox[abposr]-[A-Za-z0-9-]{10,}\b` |
+| `anthropic-api-key` | `\bsk-ant-[A-Za-z0-9_-]{32,}\b` |
+| `openai-api-key` | `\bsk-(?:proj\|svcacct\|admin)-[A-Za-z0-9_-]{20,}\b` |
+| `google-api-key` | `\bAIza[0-9A-Za-z_-]{35}\b` |
+| `stripe-live-key` | `\b[rs]k_live_[0-9A-Za-z]{24,}\b` |
+| `private-key-block` | `-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----` |
+| `url-credentials` | `\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s/:@]+:(?![$<{%])[^\s/@]+@` |
+
+(The `\|` in the table is markdown escaping. The file holds a plain `|`.)
+
+Each line yields at most one pattern hit: the first pattern, in file order, that matches anywhere in the line. A pattern hit in a path that one of the `allow` globs matches (the same `_matches` that `surfaces[].match` uses) is reported as `allowed` on stderr and does not refuse. `allow` never applies to `.gatedloop/runs/**`, commit messages, the acceptance brief, the pull-request body or a secret name (the `where` values `commit <sha12>`, `acceptance brief`, `pull-request body` and `secret name`).
+
+**D4. Detector two: known values, from a fingerprint file the shim never writes.**
+
+The file is `{"version": 1, "entries": [{"name": "<NAME>", "sha256": "<64 lowercase hex>"}]}`. Each digest is the SHA-256 of the value's UTF-8 bytes.
+
+*Where known values come from, without the shim ever reading one:*
+- The shim reads only digests. It never reads `.env`, never reads `os.environ` for a value, and never takes a value as an argument or on stdin.
+- The file is written outside the shim, by whoever legitimately holds the values:
+  - the companion masking plugin, when it is installed (it already knows the values it masks);
+  - the adopter, with a one-line shell pipeline that SETUP documents.
+- It lives outside the repository or in an ignored path (D2). A declared file that is missing, unreadable, not JSON, of the wrong version, or holding an entry that is not `{name, sha256}` with 64 lowercase hex digits refuses every scan under `refuse`, naming the file and the first problem. It never prints the file's content.
+
+*Matching.* Each scanned line is split into tokens on whitespace and on the characters ``"'`,;()[]{}<>``. For each token T, the candidates are:
+- T itself;
+- the part of T after its first `=` or `:`, whichever comes first;
+- each piece of T split on `=:@/?&#`.
+
+Each candidate of 8 characters or more is hashed and compared against the digest set. A match is a hit named by the entry's `name`. Known-value hits are never allowed (D3's `allow` does not apply). A value is real by definition, so the only remedy is to remove it from the artifact and rotate it.
+
+So `DB_PASSWORD=value`, `"value"`, `key: value`, `Bearer value` and `scheme://user:value@host` are all found. A value shorter than 8 characters, or one containing a delimiter, is not. SETUP says so, and says that a writer may add digests of other forms (base64, URL-encoded) as extra entries under the same name.
+
+**D5. What the scan reads, and what it prints.** `_secret_scan(m, root, sources)` takes a list of `(where, text)` sources and returns hits `{detector, name, where, line, allowed}`:
+- `detector` is a pattern id, or `known-value`;
+- `name` is the entry's name, or null;
+- `where` is a path, `commit <sha12>`, `acceptance brief`, `pull-request body` or `secret name`;
+- `line` is 1-based;
+- `allowed` is true for a pattern hit that an `allow` glob covers (D3), else false.
+
+An unusable input (the pattern file, or a declared fingerprint file, per D3 and D4) raises a new `_SecretScanInputError(message)`, whose message names the file and the first problem and never holds the file's content. Every caller prints it after the fixed prefix `gatedloop: secret scan cannot run — `. Every caller turns it into a refusal: `gates secrets check` prints the message and exits 1; the commit check prints it and returns `(1, None)`; the merge raises `_MergeHalt(1, <message>)`; `gates secrets record` prints it and exits 1. An input refusal writes no `secret-scan` row, because it has no hits.
+
+Nothing in a hit, a message or a row carries matched text. A refusal on hits starts with the fixed header `gatedloop: secret scan refused (<commit|merge|check|record>):` and then prints one line per hit, `  <where>:<line> <detector>[ (<name>)]`, then the remedy:
+
+> remove the value from the artifact, rotate the credential (it reached the agent's context), then commit again; a pattern hit in a fixture can be allowed with loop.secret-scan.allow
+
+The sources are:
+- **Commit** (`--staged`): the added lines of `git diff --cached --no-color --no-ext-diff --unified=0` against `HEAD`, or against the empty tree on an unborn branch. A line is a hit candidate when it starts with `+` and is not a `+++` header. The path comes from the `+++ b/<path>` header and the line number from the hunk header. Git reports binary files as `Binary files … differ` with no lines, so they are not scanned. `gates secrets check` prints how many were skipped, and the commit path prints nothing about them on a pass.
+- **Change** (`--change <name>`, and the merge): the added lines of `git diff <merge-base>..refs/heads/<change>` on the same rules. The merge base is that of the change branch and the resolved integration target (`_resolve_merge_target`). The sources also include each commit message in `git log <merge-base>..refs/heads/<change>`, with `where` set to `commit <sha12>`.
+- **File** (`--file <path>`): every line of the file. `allow` applies to it by its path.
+
+**D6. Where the scan refuses.** All of these apply only under `refuse`.
+
+- *Commit.* `_check_commit_verdict` runs the staged scan first, before grading. A hit returns `(1, None)` with the refusal on stderr, at every grade, because ledger-only and planning commits carry rows and prose too. Both commit layers inherit it without a hook edit. The git layer holds even if the `PreToolUse` hook times out.
+- *Merge, both modes.* `_merge_prove_head` runs the change scan right after the plan-approval check (`_plan_approval_refusal`) and before `stores = _marker_stores(...)`, so it follows the trailing-ledger-row commit and sees those rows. A non-allowed hit raises `_MergeHalt(1, …)` at once, with the refusal; it is not added to `problems`.
+- *Acceptance brief, both modes.* `_merge_prove_head` ends by rendering the acceptance brief and printing its scenario titles. Under `refuse` it scans each brief it renders, as `acceptance brief`, before printing any line of it. A hit writes the same `detail: merge` row and raises `_MergeHalt(1, …)`, so no title reaches stdout. The refusal names the line by `where` and number only.
+- *Pull-request body.* `_merge_pr_steps` renders the body right after step 1 and before the step 2 push, and scans it as `pull-request body`. A hit writes the same `detail: merge` row and raises `_MergeHalt(1, …)`, so nothing is pushed. Step 4 uses the body it already rendered. Rendering earlier changes nothing else, because the brief is computed from local state alone.
+- *Refusal rows.* Each refusal on a hit at commit or merge appends one `secret-scan` row through `_append_ledger_row`: `{gate: "secret-scan", change, outcome: "refused", detail: "commit"|"merge", hits}`. Its `hits` list only the hits that refused; allowed hits are printed and not recorded. At commit the row goes to the repository the check runs in, for `_resolve_change_name(root, None)`. At merge it goes to the change's lane (`_worktree_holding(root, change)`) when one holds the branch, else to `root`. With no change resolved, there is no row and the refusal still stands. The row rides with the next ledger commit, and its `hits` hold no value, so the scan accepts it.
+
+`gates secrets check` with no flag means `--staged`. It never writes a row. It exits 0 when clean or when every hit is allowed, 1 on a non-allowed hit or a refused input, and 2 on a usage error (more than one of `--staged`, `--change` and `--file`). It also exits 1, with no scan, on these inputs:
+- `--change` naming no branch: `gatedloop: secrets check — no branch '<name>'`;
+- no integration target, or no merge base with it: `gatedloop: secrets check — no merge base for '<name>' (<reason>)`;
+- a `--file` that is missing or unreadable: `gatedloop: secrets check — cannot read <path>`. After the hits it prints `N binary file(s) not scanned` when N is above 0. It runs whatever the mode is, so an adopter can try the scan before opting in. Under `skip`, commit and merge call nothing.
+
+**D7. Secret events: `gates secrets record`.**
+
+The command is `gates secrets record --kind redaction|flagged-read --name <NAME> --tool <tool> [--task N.M]`. It appends `{gate: "secret-event", change, task, outcome: <kind>, secret: <NAME>, tool}` to the current change's ledger. It is the interface the companion plugin, or any hook of the adopter's, calls when it masks a value or flags a read.
+
+It refuses, writing no row and exiting 1:
+- a `--name` that does not match `^[A-Za-z][A-Za-z0-9_.:-]{0,63}$`;
+- a `--tool` that does not match `^[A-Za-z][A-Za-z0-9_]{0,127}$`;
+- a `--name` that the scan (D3, D4) flags. This catches a caller that passes a value where a name belongs. It also runs the fingerprint check when a file is declared, even under `skip`. The name is scanned as the single source `("secret name", <name>)`. `allow` never covers that `where`, so every hit on it refuses;
+- a `_SecretScanInputError`, printing its message.
+
+Off a change branch, it writes nothing, says so on stderr, and exits 0, like `gates review provenance`. It records under any mode, because its caller is a hook the adopter chose to install. In `_merge_prove_head`, after the author-reads advisory, when the change's rows hold any `secret-event`, it prints:
+
+> gatedloop: merge — N secret event(s) recorded: R redaction(s), F flagged read(s) [names: A, B] (advisory)
+
+That is never a problem.
+
+**D8. Ledger fields.**
+- `hits` (list) goes on `secret-scan` rows.
+- `secret` and `tool` go on `secret-event` rows.
+- Both events join `NON_GATE_EVENTS`.
+- The three fields go after `preflight` and before `v`, in `LEDGER_ROW_FIELDS` and in `tests/_ledger_fields.py`. `tests/test_cited_defects.py` pins the order of `v`, `disputes` and `cites` last.
+- The existing fields `outcome` and `detail` are reused for the kind and the place.
+- The row version stays 1.
+
+**D9. The halt cause `secret-exposure`.** It is added to `HALT_CAUSES` after `budget` and before `other`, and the `escalation-record` spec's closed set grows to eight. The implementer halts with it in two cases:
+- the commit gate refused on the secret scan;
+- it has read a live credential value (it saw one in a tool's output, as opposed to a `[REDACTED:…]` placeholder).
+
+For those two, the procedure is an exact sequence, because the refused value is staged and §3's `git checkout -- .` alone would leave it in the index and drop the uncommitted refusal row:
+1. `git reset -q`: unstage everything, so the index is `HEAD` again.
+2. `gates halt record secret-exposure --task <N.M> --detail "<detector or NAME> at <where>"`, never with the value.
+3. `git add .gatedloop/runs/<change>.jsonl` and commit it alone. That ledger-grade commit carries the refusal row and the halt row. If the scan refuses it (the ledger itself carried the value), skip step 4: discard nothing, because §3's `git checkout -- .` would revert the ledger and lose both rows. Report the refusal verbatim with the tree as it stands; cleaning it is a human's.
+4. Discard the rest of the task's uncommitted work as §3 says (`gates task changed`, then `git checkout -- .`), then remove the files this task created and never committed. `gates task changed` prints `<status>\t<path>` lines, and an untracked path's status is `?`. Only when it exits 0, take the paths of its `?` lines (`gates task changed | awk -F'\t' '$1=="?"{print $2}'`) and, when there is at least one, run `git clean -fq -- <those paths>`. When it exits non-zero or lists no `?` line, remove nothing more and say so in the report. The tree then holds no value the task wrote.
+5. Report.
+
+An input refusal (`gatedloop: secret scan cannot run — …`) is not `secret-exposure`: no value was found. Its cause is `environment`, with the message verbatim as `--detail`. Because every commit is refused while the input is unusable, the implementer runs `git reset -q`, discards as in step 4, records `gates halt record environment --task <N.M> --detail "<message>"`, leaves that row uncommitted, and reports. A merge runner, or the `tdd-apply` merge step, that sees it at step 1 records the same cause with no `--task`, leaves the row uncommitted for the same reason, reports the message verbatim and stops. `agents/merge-runner.md`'s halt-cause sentence and its final report's `cause` enum gain `secret-exposure` alongside `other` and `environment`.
+
+A refusal at `gates merge` is different: the value is in the branch's committed history, nothing is staged and no task is in flight. The implementer never sees one, because it stops before the merge. Whoever ran `gates merge` (the `tdd-apply` merge step, or the `merge-runner` agent on exit 1 at step 1 when the output holds `gatedloop: secret scan refused (merge):`) records `gates halt record secret-exposure --detail "<detector or NAME> at <where>"` with no `--task`, reports the refusal verbatim and stops. The merge's own `secret-scan` row already records the hits. Rewriting the branch history and rotating the value are a human's.
+
+It must never retry around the scan: no splitting, encoding or rewording of a value, and no `allow` edit. The value has already reached the model, so only a human can decide on rotation. `gates stats --outcomes` counts the new cause with no other change, because it iterates over `HALT_CAUSES`.
+
+**D10. Deny rules, offered at onboarding.** `/gatedloop:gates-init` step 9 gains a second question, asked whatever the first answer was: "Deny the agent reads of `.env` files, environment dumps and remote shells?"
+
+On yes, it merges this `permissions.deny` list into **`.claude/settings.json`**, the shared file:
+
+```
+Read(./.env)  Read(./.env.*)  Read(./**/.env)  Read(./**/.env.*)  Read(//proc/*/environ)
+Bash(env)  Bash(printenv *)  Bash(ssh *)  Bash(scp *)  Bash(sftp *)
+```
+
+The rules go in the shared file and not in `settings.local.json`, because a deny narrows the permission surface. Step 9's reason for keeping allow rules personal (a plugin must not broaden a repository's surface for everyone) is about broadening, and the teammate whose lane reads `.env` is exactly who this protects. Deny also wins at any level, so a personal allow cannot undo it.
+
+The command shows the list before writing it, merges it with existing content, and on no writes nothing. `Bash(env)` is exact, so `env FOO=1 cmd` still runs. The step says plainly that `Read` rules do not stop a script from reading the file.
+
+`adoption/catalog.json` gains two entries:
+- `secret-scan`: the key, through the `manifest-key` detector and action;
+- `credential-deny-rules`: a new detector kind, `file-lacks` (`path`, `text`), on `.claude/settings.json` for `Read(./.env)`, `applies_when` null, and an `onboarding-step` action, "/gatedloop:gates-init step 9, the credential deny rules". The existing `file-contains` kind means the reverse (acted unless the file holds the text, merge-lane-friction D5: the text marks an old state to remove). `file-lacks` is acted when the file holds the text; an absent file holds nothing, so it is not acted. It joins `ADOPTION_DETECTOR_KINDS`, `adoption_detector_acted` and the facts collector, which reads the file for it as it does for `file-contains`.
+
+Both have `since` `0.14.0`.
+
+**D11. SETUP: the classifier example, and layer 3.**
+
+- The classifier adapter's `key()` reads `os.environ` only, and exits naming the variable when it is unset. The `.env` fallback and the "Keep `.env` in `.gitignore`" line go. The prose says the key reaches the adapter from a secret-manager reference at launch, or not at all when a credential-injecting proxy adds it.
+- A new section, "Keeping credentials out of the loop", covers:
+  - what `loop.secret-scan` guarantees and what it does not (the D3/D4 limits, and the Non-Goals above);
+  - the fingerprint file's format, and how to write it without the value touching the repository (`printf %s "$VALUE" | shasum -a 256` run in a terminal outside the agent session, or the companion plugin);
+  - secret-manager references on disk in place of values;
+  - a proxy that injects credentials outside the sandbox (`sandbox.network.httpProxyPort` / `socksProxyPort`), with an outbound allowlist (`allowedDomains`; `strictAllowlist` only from user or managed settings);
+  - scoped, short-lived credentials per environment, and canary tokens;
+  - the deny rules from D10;
+  - a full scanner, if wanted, belonging in `ci` (D1).
+- `docs/status.md` gains a sharp-edge entry, "Secrets — *shipped limitation*", saying what gatedloop does and does not protect. Its exercised table gets a "not yet" row.
+
+**D12. Prompt changes.**
+- `agents/tdd-implementer.md`: a halt-table row and the D9 rule.
+- `skills/tdd-apply/SKILL.md`: the same rule where it lists halts.
+- `agents/test-author.md`: one sentence. Under `loop.secret-scan: refuse`, never write a literal that a credential pattern matches; build a fake credential from parts, or use a path the project allows. `gates secrets check --file <path>` tells it whether a held file would be refused.
+
+None of these names a stack command.
+
+**D13. This change's own tests hold no credential-shaped literal.** This repository is public, and a forge's push-side secret scanning may block or flag a literal token. So every credential-shaped value in `tests/` (each pattern's positive line, the tokens, the key ids, the private-key header) is built from parts at run time, for example `"gh" + "p_" + "a" * 36`, and never appears whole in a source file. The fixtures' fingerprint digests are computed in the test from those built values.
+
+## Interactions
+
+- **`checkable-disputes`** is the last change to append `LEDGER_ROW_FIELDS` (after `v`). This change inserts before `v`. A change in flight that also inserts before `v` conflicts textually in the tuple: keep both, in merge order.
+- **`review-provenance`** and **`author-read-provenance`** added advisory blocks to `_merge_prove_head`. D7's advisory goes after the author-reads block, and D6's refusal goes after the ledger-row commit and the plan-approval check, before the marker checks.
+- **`approved-tests`** and **`prompt-evals`** touch `agents/test-author.md` and `skills/tdd-apply/SKILL.md`. This change adds one sentence or one row to each and rewrites nothing.
+
+## Risks / Trade-offs
+
+- [A pattern hit on a fake fixture stalls an unattended lane] → The patterns are narrow vendor prefixes. The test author is told not to write such literals (D12). `allow` takes fixture paths. The halt names the detector and path, so a human can decide in one look.
+- [A low-entropy value's digest can be brute-forced from the fingerprint file] → The file is local, outside git, and SETUP says to make it `0600`. Values worth protecting are long and random, and short values (under 8 characters) are not matched anyway.
+- [An agent edits `allow` to pass its own commit] → The manifest diff is in the change and in review. Known-value hits are never allowed.
+- [The `PreToolUse` hook times out on a huge staged diff and fails open] → The git `pre-commit` layer runs the same check with no timeout. SETUP recommends that layer under `refuse`.
+- [The halt row's own commit is refused because the detail carries a value] → The prompt forbids putting the value in the detail. If it happens anyway, the commit refuses, which is the right outcome, and a human clears it.
+- [Pushes outside `gates merge` are not scanned] → This is stated in the Non-Goals and in SETUP, and recorded as a candidate and a question to the maintainer.
+
+## Migration Plan
+
+None. The key defaults to `skip`, and nothing scans until an adopter opts in. Old ledgers have no `secret-scan` or `secret-event` rows. Task 1.4 checks that the previous release's shim tolerates both. Rollback is reverting the change.
