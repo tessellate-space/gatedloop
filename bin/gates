@@ -11902,6 +11902,127 @@ def plans_aggregate(per_change: list[dict]) -> dict:
             "trend": dict(sorted(trend.items()))}
 
 
+DIGEST_SCHEMA = 1
+DIGEST_DETAIL_MAX = 200
+DIGEST_NO_TASK = "(none)"
+
+
+def _digest_detail(value):
+    """ledger-digest D4: free text cut to its first 200 characters, with `…`
+    appended when it was longer; null stays null."""
+    if isinstance(value, str) and len(value) > DIGEST_DETAIL_MAX:
+        return value[:DIGEST_DETAIL_MAX] + "…"
+    return value
+
+
+def _digest_cites(value) -> list:
+    return list(value) if isinstance(value, list) else []
+
+
+def _digest_task_entry() -> dict:
+    return {"defects": [], "defences": [], "halts": [], "red_green": [], "restarts": 0}
+
+
+def digest_from_rows(rows: list[dict]) -> dict:
+    """Pure (ledger-digest D2-D6): one change's parsed ledger rows in, its
+    digest out, in file order and never by `ts`. No I/O, no clock. A field a
+    row lacks reads as null. `change` and `data_quality.skipped_lines` are the
+    reader's to fill in; they are returned as null and 0."""
+    tasks: dict[str, dict] = {}
+    reviews: list[dict] = []
+    dq = {"gate_rows_without_task": 0, "precondition_refusals": 0, "skipped_lines": 0}
+    open_streaks: dict[tuple, dict] = {}
+    pending_halts: list[dict] = []
+    plan = {"loops": 0, "rounds": 0, "stalls": 0, "resumes": 0, "returns": [],
+            "checker_returns": {}}
+    plan_rounds = 0
+
+    def task_of(r: dict, none_key: bool) -> str | None:
+        t = r.get("task")
+        if isinstance(t, str) and t.strip():
+            return t
+        return DIGEST_NO_TASK if none_key else None
+
+    def entry(task: str) -> dict:
+        return tasks.setdefault(task, _digest_task_entry())
+
+    for r in rows:
+        gate = r.get("gate")
+        if _stats_is_gate_row(gate):
+            code = r.get("exit")
+            if not isinstance(code, int) or isinstance(code, bool):
+                continue
+            if r.get("outcome") == "precondition-failed":
+                # D3: a gate that never ran joins no streak.
+                dq["precondition_refusals"] += 1
+                continue
+            task = task_of(r, none_key=False)
+            if task is None:
+                dq["gate_rows_without_task"] += 1
+                continue
+            red_green = entry(task)["red_green"]
+            streak = open_streaks.get((task, gate))
+            if code != 0:
+                if streak is None:
+                    streak = {"gate": gate, "attempts": 0, "resolved": False}
+                    red_green.append(streak)
+                    open_streaks[(task, gate)] = streak
+                streak["attempts"] += 1
+            elif streak is not None:
+                streak["attempts"] += 1
+                streak["resolved"] = True
+                del open_streaks[(task, gate)]
+        elif gate == TASK_BASELINE_EVENT:
+            # D4: a later task-start lifts every earlier halt, as
+            # `_outstanding_halt` reads it.
+            for h in pending_halts:
+                h["resolved"] = True
+            pending_halts = []
+            task = task_of(r, none_key=False)
+            if task is not None:
+                entry(task)
+        elif gate == HALT_EVENT:
+            h = {"cause": r.get("cause"), "detail": _digest_detail(r.get("detail")),
+                 "resolved": False}
+            entry(task_of(r, none_key=True))["halts"].append(h)
+            pending_halts.append(h)
+        elif gate == TEST_DEFECT_EVENT:
+            entry(task_of(r, none_key=True))["defects"].append(
+                {"kind": r.get("kind"), "cites": _digest_cites(r.get("cites")),
+                 "detail": _digest_detail(r.get("detail"))})
+        elif gate == TEST_DEFENCE_EVENT:
+            entry(task_of(r, none_key=True))["defences"].append(
+                {"cites": _digest_cites(r.get("cites")),
+                 "detail": _digest_detail(r.get("detail"))})
+        elif gate == RESTART_EVENT:
+            entry(task_of(r, none_key=True))["restarts"] += 1
+        elif gate == "review":
+            reviews.append({"task": r.get("task"),
+                            "verdict": "clean" if r.get("exit") == 0 else "findings",
+                            "via": r.get("via"), "scope": r.get("scope"),
+                            "attempt": r.get("attempt")})
+        elif gate == PLAN_ROUND_EVENT:
+            plan_rounds += 1
+            outcome = r.get("outcome")
+            if outcome == "open":
+                plan["rounds"] += 1
+            elif outcome == "stalled":
+                plan["stalls"] += 1
+            elif outcome == "resume":
+                plan["resumes"] += 1
+        elif gate == PLAN_RETURN_EVENT:
+            # D5: never the sender's words or the ref.
+            plan["returns"].append({"by": r.get("by"), "class": r.get("cause")})
+        elif gate == PLAN_REVIEW_EVENT and r.get("verdict") in ("findings", "question"):
+            checker = r.get("checker")
+            if isinstance(checker, str) and checker:
+                plan["checker_returns"][checker] = plan["checker_returns"].get(checker, 0) + 1
+    plan["loops"] = 1 + plan["resumes"] if plan_rounds else 0
+    plan["checker_returns"] = dict(sorted(plan["checker_returns"].items()))
+    return {"change": None, "data_quality": dq, "plan": plan, "reviews": reviews,
+            "schema": DIGEST_SCHEMA, "tasks": tasks}
+
+
 def _token_bucket() -> dict:
     return {"total": 0, "models": {}}
 
@@ -12363,10 +12484,80 @@ def _plans_report(root: Path, changes: list[str], as_json: bool, show_aggregate:
     return 0
 
 
+def _digest_format_human(doc: dict) -> str:
+    def cites(c: list) -> str:
+        return ",".join(str(x) for x in c)
+
+    def tail(detail) -> str:
+        return "" if detail is None else f" - {detail}"
+
+    lines = [f"=== {doc['change']} (digest) ==="]
+    for task in sorted(doc["tasks"], key=_task_sort_key):
+        t = doc["tasks"][task]
+        lines.append(f"task {task}")
+        for s in t["red_green"]:
+            state = "resolved" if s["resolved"] else "unresolved"
+            lines.append(f"  red-green: {s['gate']} x{s['attempts']} {state}")
+        for h in t["halts"]:
+            state = "resolved" if h["resolved"] else "outstanding"
+            lines.append(f"  halt: {h['cause']} {state}{tail(h['detail'])}")
+        for d in t["defects"]:
+            lines.append(f"  defect: {d['kind']} cites={cites(d['cites'])}{tail(d['detail'])}")
+        for d in t["defences"]:
+            lines.append(f"  defence: cites={cites(d['cites'])}{tail(d['detail'])}")
+        if t["restarts"]:
+            lines.append(f"  restarts: {t['restarts']}")
+    rv = doc["reviews"]
+    clean = sum(1 for r in rv if r["verdict"] == "clean")
+    sub = sum(1 for r in rv if r["via"] == "subagent")
+    inline = sum(1 for r in rv if r["via"] == "inline")
+    lines.append(f"reviews: {len(rv)} (clean {clean}, findings {len(rv) - clean}; "
+                 f"subagent {sub}, inline {inline})")
+    p = doc["plan"]
+    lines.append(f"plan: loops {p['loops']}, rounds {p['rounds']}, stalls {p['stalls']}, "
+                 f"resumes {p['resumes']}, send-backs {len(p['returns'])}")
+    if p["checker_returns"]:
+        lines.append("  checker returns: " + ", ".join(
+            f"{k} {n}" for k, n in p["checker_returns"].items()))
+    dq = doc["data_quality"]
+    lines.append(f"data quality: skipped lines {dq['skipped_lines']}, gate rows without a "
+                 f"task {dq['gate_rows_without_task']}, precondition refusals "
+                 f"{dq['precondition_refusals']}")
+    return "\n".join(lines) + "\n"
+
+
+def _digest_report(root: Path, change: str, as_json: bool) -> int:
+    """`gates stats --digest` (ledger-digest D1/D6): read and format only --
+    the arithmetic is in `digest_from_rows`. Writes no row and no file."""
+    rows, skipped = _read_ledger_rows_and_skipped(root, change)
+    doc = digest_from_rows(rows)
+    doc["change"] = change
+    doc["data_quality"]["skipped_lines"] = skipped
+    if as_json:
+        print(json.dumps(doc, sort_keys=True))
+    else:
+        sys.stdout.write(_digest_format_human(doc))
+    return 0
+
+
 def cmd_stats(m: dict, root: Path, args) -> int:
     """CLI surface for gate economics (design D2: thin -- scope resolution,
     reading, and formatting only; all the math lives in `stats_from_rows`)."""
     idle_gap_ms = int(round(getattr(args, "idle_gap", DEFAULT_IDLE_GAP_MINUTES) * 60000))
+
+    if getattr(args, "digest", False):
+        # ledger-digest D7: refused before anything is read; `--idle-gap` is
+        # accepted and ignored.
+        clash = [flag for flag, on in (("--all", getattr(args, "all", False)),
+                                       ("--epic", bool(getattr(args, "epic", None))),
+                                       ("--outcomes", getattr(args, "outcomes", False)),
+                                       ("--plans", getattr(args, "plans", False)),
+                                       ("--cost", getattr(args, "cost", False))) if on]
+        if clash:
+            print(f"gatedloop: `gates stats --digest` cannot be combined with "
+                  f"{', '.join(clash)}; it is a view of one change on its own. "
+                  "Nothing was read.", file=sys.stderr)
+            return 1
 
     if getattr(args, "plans", False):
         # plan-send-backs D6: refused before anything is read.
@@ -12413,6 +12604,9 @@ def cmd_stats(m: dict, root: Path, args) -> int:
                 file=sys.stderr,
             )
             return 1
+        if getattr(args, "digest", False):
+            # ledger-digest D1: one change, its ledger alone.
+            return _digest_report(root, change, getattr(args, "json", False))
         changes = [change]
 
     if getattr(args, "plans", False):
@@ -18138,6 +18332,10 @@ def _build_parser() -> argparse.ArgumentParser:
     sp.add_argument(
         "--plans", action="store_true",
         help="report why plans come back: send-backs by sender and class, the checkers' returns, resumes, and a monthly trend under --all",
+    )
+    sp.add_argument(
+        "--digest", action="store_true",
+        help="one change's story from its ledger: red-to-green pairs, halts, defects, defences and restarts per task, reviews, and the plan loop (read-only; detail cut to 200 characters)",
     )
     sp.add_argument(
         "--cost", action="store_true",
