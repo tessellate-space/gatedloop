@@ -12,6 +12,7 @@ Stdlib only, per `zero-dep-shim`. Run with: python3 -m unittest discover -s test
 
 from __future__ import annotations
 
+import json
 import sys
 import tempfile
 import unittest
@@ -22,7 +23,8 @@ if str(TESTS) not in sys.path:
     sys.path.insert(0, str(TESTS))
 
 from _author_reads_fixture import (  # noqa: E402
-    CHANGE, DESIGN, NAMED, SCOPED_AUTHOR, STATE_REL, UNNAMED, ReadsRepo, shim,
+    CHANGE, DESIGN, NAMED, SCOPED_AUTHOR, STATE_REL, UNNAMED, ReadsRepo, author_row, entry,
+    full_row,
 )
 from _ledger_fields import LEDGER_FIELDS  # noqa: E402
 from _preflight_fixture import git  # noqa: E402
@@ -132,7 +134,16 @@ class RecordTest(unittest.TestCase):
         self.assertIsNone(row["transcript"])
 
     def test_author_reads_is_never_a_gate_run(self):
-        self.assertIn("author-reads", shim().NON_GATE_EVENTS)
+        """`gates stats` counts a real gate row under `gates` and an
+        `author-reads` row beside it never there (`NON_GATE_EVENTS`)."""
+        repo = self.repo()
+        repo.append(full_row(gate="ci", exit=0, duration_ms=1000, task="1.1"),
+                    author_row([entry(DESIGN, "brief")], task="1.1"))
+        r = repo.gates("stats", "--change", CHANGE, "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        [doc] = json.loads(r.stdout)["changes"]
+        self.assertEqual(doc["gates"]["ci"]["runs"], 1)
+        self.assertNotIn("author-reads", doc["gates"])
 
 
 if __name__ == "__main__":
