@@ -2364,6 +2364,17 @@ def _task_oracle_problems(m: dict, root: Path) -> tuple[list[str], list[str]]:
             gate = oracle["gate"]
             if gate is None:
                 continue
+            # preserve-oracle D6: the lock refuses any change to a test path
+            # during a preserve task, so a test path its text names is seen
+            # here, at plan time.
+            if oracle.get("preserve"):
+                for span in _PATH_SPAN_RE.findall(_text):
+                    if _is_test_path(span.rstrip("/")):
+                        warns.append(
+                            f"{where} names {span}, which counts as a test path — the "
+                            "lock refuses any change to a test path during a preserve "
+                            "task, so this task cannot edit it"
+                        )
             # test-rewrites D1: warnings only -- whether a path exists is
             # refused at handoff, against HEAD, when it matters.
             for path in _oracle_rewrites(oracle):
@@ -8485,13 +8496,15 @@ _BRIEF_MAX_SIBLINGS = 5
 
 
 # task-oracle D1: a task line may end with its oracle -- `[oracle: <gate>]`,
-# `[oracle: <gate> characterization]` or `[oracle: none]` -- as its last
+# `[oracle: <gate> characterization]`, `[oracle: <gate> preserve]`
+# (preserve-oracle D1) or `[oracle: none]` -- as its last
 # bracketed span. The gates below cannot judge one task: `ci` is green at
 # every commit, `live-check` probes a surface, `eval` is an advisory score,
 # and `confirm` runs only on the merged tree.
 NON_ORACLE_GATES = ("ci", "live-check", "eval", "confirm")
-ORACLE_TAG_SYNTAX = ("[oracle: <gate>], [oracle: <gate> characterization] or [oracle: none], "
-                     "a gate optionally ending `rewrites: <path>[, <path>]...`")
+ORACLE_TAG_SYNTAX = ("[oracle: <gate>], [oracle: <gate> characterization], "
+                     "[oracle: <gate> preserve] or [oracle: none], a gate other than a "
+                     "preserve one optionally ending `rewrites: <path>[, <path>]...`")
 _ORACLE_TAG_RE = re.compile(r"\s*(\[\s*oracle\s*:([^\[\]]*)\])\s*$")
 _ORACLE_GATE_NAME_RE = re.compile(r"^[A-Za-z0-9][\w.-]*$")
 # test-rewrites D1: the clause that names the existing tests a task rewrites
@@ -8532,11 +8545,18 @@ def _oracle_body_parse(body: str) -> tuple[dict | None, str | None]:
         return {"gate": None, "characterization": False}, None
     if not words or len(words) > 2 or words[0] in ("none", "characterization", "rewrites:"):
         return None, None
-    if len(words) == 2 and words[1] != "characterization":
+    if len(words) == 2 and words[1] not in ("characterization", "preserve"):
         return None, None
     if not _ORACLE_GATE_NAME_RE.match(words[0]):
         return None, None
-    oracle = {"gate": words[0], "characterization": len(words) == 2}
+    # preserve-oracle D1: `preserve` takes the second-word slot, so it never
+    # combines with `characterization`, and it carries no `rewrites:`.
+    preserve = len(words) == 2 and words[1] == "preserve"
+    if preserve and rewrites:
+        return None, "a task that preserves every test rewrites none"
+    oracle = {"gate": words[0], "characterization": len(words) == 2 and not preserve}
+    if preserve:
+        oracle["preserve"] = True
     if rewrites:
         oracle["rewrites"] = rewrites
     return oracle, None
@@ -8601,13 +8621,15 @@ def _task_lines(tasks_md: Path) -> list[tuple[str, str, dict | None]]:
 
 def _oracle_label(oracle: dict | None) -> str | None:
     """A declared oracle as one word or two: `<gate>`, `<gate>
-    characterization` or `none`, then ` rewrites: <p1>, <p2>` when the tag
+    characterization`, `<gate> preserve` (preserve-oracle D1) or `none`, then ` rewrites: <p1>, <p2>` when the tag
     declares rewrites (test-rewrites D1); `None` for an untagged task."""
     if oracle is None:
         return None
     if oracle["gate"] is None:
         return "none"
     label = oracle["gate"] + (" characterization" if oracle["characterization"] else "")
+    if oracle.get("preserve"):
+        label += " preserve"
     rewrites = _oracle_rewrites(oracle)
     if rewrites:
         label += " rewrites: " + ", ".join(rewrites)
