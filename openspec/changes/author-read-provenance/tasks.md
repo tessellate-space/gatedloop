@@ -45,7 +45,7 @@
 
 ## 4. Adoption and docs
 
-- [ ] 4.1 Add an `adoption/catalog.json` entry so `/gatedloop:upgrade` offers `loop.author-reads`, shaped like the `plan-returns` entry, as below [oracle: unit]
+- [x] 4.1 Add an `adoption/catalog.json` entry so `/gatedloop:upgrade` offers `loop.author-reads`, shaped like the `plan-returns` entry, as below [oracle: unit]
   - `id` `author-reads`, `since` `0.14.0`;
   - a `what` naming the `author-reads` row and the advisory in `gates tests show` and the merge;
   - the question "Record which files the test author reads, and report reads outside its brief?";
