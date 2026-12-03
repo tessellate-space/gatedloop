@@ -663,6 +663,36 @@ def _validate_gate_spec(errs: list[str], label: str, value) -> None:
         )
 
 
+def _acceptance_problems(m: dict) -> list[str]:
+    """`gates validate`'s messages for the top-level `acceptance` block
+    (acceptance-gate D5), empty when it is absent or well-formed. The lock
+    repeats them word for word for a preserve task (preserve-oracle D3)."""
+    errs: list[str] = []
+    if "acceptance" not in m:
+        return errs
+    acc_block = m.get("acceptance")
+    shape = "the accepted shape is `acceptance: { match: \"<glob>\" }`"
+    if not isinstance(acc_block, dict):
+        errs.append(f"acceptance must be a mapping — {shape}")
+        return errs
+    for key in acc_block:
+        if key != "match":
+            errs.append(
+                f"acceptance has an unknown key '{key}' — {shape}"
+            )
+    match = acc_block.get("match")
+    if "match" not in acc_block:
+        errs.append(f"acceptance.match is required — {shape}")
+    elif not isinstance(match, str) or not match.strip():
+        errs.append(f"acceptance.match must be a non-empty glob string — {shape}")
+    else:
+        try:
+            _expand_braces(match)
+        except BraceExpansionError as e:
+            errs.append(f"acceptance.match: {e}")
+    return errs
+
+
 def _errors(m: dict, root: Path) -> list[str]:
     errs: list[str] = []
     version = m.get("gatesVersion")
@@ -820,27 +850,7 @@ def _errors(m: dict, root: Path) -> list[str]:
     # key, `match`, a glob. It is the only thing the shim knows about
     # acceptance artifacts (no format, no runner), so any other key is
     # refused rather than silently ignored.
-    if "acceptance" in m:
-        acc_block = m.get("acceptance")
-        shape = "the accepted shape is `acceptance: { match: \"<glob>\" }`"
-        if not isinstance(acc_block, dict):
-            errs.append(f"acceptance must be a mapping — {shape}")
-        else:
-            for key in acc_block:
-                if key != "match":
-                    errs.append(
-                        f"acceptance has an unknown key '{key}' — {shape}"
-                    )
-            match = acc_block.get("match")
-            if "match" not in acc_block:
-                errs.append(f"acceptance.match is required — {shape}")
-            elif not isinstance(match, str) or not match.strip():
-                errs.append(f"acceptance.match must be a non-empty glob string — {shape}")
-            else:
-                try:
-                    _expand_braces(match)
-                except BraceExpansionError as e:
-                    errs.append(f"acceptance.match: {e}")
+    errs.extend(_acceptance_problems(m))
 
     # worktree-native-loop design D3: `discipline.propose-branches` is an
     # optional list of additional fnmatch patterns accepted for proposal
@@ -7380,10 +7390,14 @@ class _Completion:
     walk index of the commit that checked the task, and `row_at[i]`, the walk
     index of the first commit carrying ledger row i. Index 0 is the
     first walked commit's first parent (on a lane never synced, the
-    merge-base), so a task checked there was not completed on this branch."""
+    merge-base), so a task checked there was not completed on this branch.
+    `commits[i]` is the sha at walk index i, and `walked` is whether the walk
+    ran (preserve-oracle D5): a fallback to the ref alone records no tick."""
 
-    def __init__(self, tick_at: dict[str, int], row_at: list[int], checked_at_ref: set[str]):
+    def __init__(self, tick_at: dict[str, int], row_at: list[int], checked_at_ref: set[str],
+                 commits: list[str] | None = None, walked: bool = False):
         self.tick_at, self.row_at, self.checked_at_ref = tick_at, row_at, checked_at_ref
+        self.commits, self.walked = list(commits or []), walked
 
     def completed(self, task: str, row: int) -> bool:
         tick = self.tick_at.get(task)
@@ -7406,6 +7420,7 @@ def _task_completion(root: Path, change: str, ref: str) -> _Completion:
     if sha is None:
         return _Completion({}, [], set())
     commits = [sha]
+    ran = False
     target, _reason = _resolve_merge_target(root)
     if target:
         base = subprocess.run(["git", "merge-base", target, sha],
@@ -7415,6 +7430,7 @@ def _task_completion(root: Path, change: str, ref: str) -> _Completion:
                 ["git", "rev-list", "--first-parent", "--reverse", f"{base.stdout.strip()}..{sha}"],
                 cwd=root, capture_output=True, text=True,
             )
+            ran = walk.returncode == 0
             walked = walk.stdout.split() if walk.returncode == 0 else []
             if walked:
                 # lane-unstick D1: seed with the first walked commit's own
@@ -7444,14 +7460,17 @@ def _task_completion(root: Path, change: str, ref: str) -> _Completion:
             for task in now - checked:
                 tick_at.setdefault(task, k)
         checked = now
-    return _Completion(tick_at, row_at, checked)
+    return _Completion(tick_at, row_at, checked, commits, ran)
 
 
-def _lock_completion(root: Path, change: str, rows: list[dict], ref: str) -> _Completion | None:
+def _lock_completion(root: Path, change: str, rows: list[dict], ref: str,
+                     preserve: bool = False) -> _Completion | None:
     """D2's completion for the lock at `ref`, walked only when a row could
-    use it (a `halt` or `test-defect` naming a task); `None` otherwise.
+    use it (a `halt` or `test-defect` naming a task) or the evaluated plan
+    has a preserve task (`preserve`, preserve-oracle D5); `None` otherwise.
     Raises `_LedgerRewritten` where the ledger shrinks."""
-    if not any(r.get("task") and r.get("gate") in (HALT_EVENT, TEST_DEFECT_EVENT) for r in rows):
+    if not preserve and not any(r.get("task") and r.get("gate") in (HALT_EVENT, TEST_DEFECT_EVENT)
+                                for r in rows):
         return None
     return _task_completion(root, change, ref)
 
@@ -7602,13 +7621,13 @@ def _current_task_after_handoff(rows: list[dict]) -> str | None:
 
 
 def _tests_check_problems(root: Path, change: str, rows: list[dict], state: dict,
-                          only: str | None) -> list[str] | None:
+                          only: str | None, m: dict | None = None) -> list[str] | None:
     """Design D4's three conditions against the staged index; `None` when
     git cannot answer (refused, never read as a pass)."""
     staged = _staged_blobs(root)
     if staged is None:
         return None
-    return _lock_problems(root, change, rows, state, staged, only)
+    return _lock_problems(root, change, rows, state, staged, only, m=m)
 
 
 def _release_blocker(root: Path, change: str, path: str, placers: set[str],
@@ -7653,13 +7672,17 @@ _RELEASE_ROUTE = ("the path is released only when the approved plan moves every 
 
 def _lock_problems(root: Path, change: str, rows: list[dict], state: dict,
                    staged: dict[str, str], only: str | None,
-                   at: str | None = None) -> list[str]:
+                   at: str | None = None, m: dict | None = None) -> list[str]:
     """The lock's evaluator (test-lock-remote-check D1): its conditions over
     `staged`, a `{path: blob}` map, and the change's ledger `rows`. With
     `at` (a commit sha) the map is that commit's tree: the wording names the
-    commit, and the in-flight condition does not apply (nothing is staged)."""
+    commit, and the in-flight condition does not apply (nothing is staged).
+    `m` is the manifest, read only where a preserve task is judged
+    (preserve-oracle D3)."""
+    oracles = _oracles_in_tree(root, change, staged)
+    has_preserve = any((o or {}).get("preserve") for o in oracles.values())
     try:
-        completion = _lock_completion(root, change, rows, at or "HEAD")
+        completion = _lock_completion(root, change, rows, at or "HEAD", preserve=has_preserve)
     except _LedgerRewritten as rewritten:
         return [str(rewritten)]
     active = _active_placements(rows, completion)
@@ -7690,7 +7713,6 @@ def _lock_problems(root: Path, change: str, rows: list[dict], state: dict,
             expected[path] = (blob, task)
     # release-voided-lock D1: a voided path the approved plan moved out of
     # the authored set is released -- condition 1 no longer checks it.
-    oracles = _oracles_in_tree(root, change, staged)
     pinned: dict[str, str] = {}
     for path, (blob, task) in list(expected.items()):
         if task is not None or staged.get(path) == blob:
@@ -7920,6 +7942,175 @@ def _lock_problems(root: Path, change: str, rows: list[dict], state: dict,
                 f"task — re-dispatch the author, then `gates tests handoff "
                 f"{change} --task {current}`"
             )
+    oracle = oracles.get(current) if current else None
+    if current and implementing and (oracle or {}).get("preserve"):
+        problems.extend(_preserve_in_flight_problems(
+            root, change, rows, staged, current, oracle, completion, m,
+            staged_paths, sync_own))
+    return problems
+
+
+def _preserve_label(task: str, oracle: dict) -> str:
+    return f"task {task} is tagged [oracle: {_oracle_label(oracle)}]"
+
+
+def _preserve_test_paths(root: Path, task: str, oracle: dict, rows: list[dict],
+                         m: dict | None) -> tuple[set[str], list[str], list[str]]:
+    """preserve-oracle D3: `(ledger paths, acceptance patterns, problems)`
+    for judging `task`. The manifest's `acceptance` block is read here, and
+    only here: a block `gates validate` refuses is refused for the task,
+    with validate's own words, rather than leaving acceptance files
+    unguarded without a word."""
+    ledger_paths: set[str] = set()
+    for r in rows:
+        if r.get("gate") == TESTS_HANDOFF_EVENT:
+            ledger_paths.update((r.get("base") or {}).keys())
+        elif r.get("gate") == TESTS_PLACED_EVENT:
+            for paths in (r.get("tests") or {}).values():
+                ledger_paths.update(paths or {})
+    if not m or "acceptance" not in m:
+        return ledger_paths, [], []
+    errs = _acceptance_problems(m)
+    if errs:
+        return ledger_paths, [], [
+            f"{_preserve_label(task, oracle)}, and the lock cannot read the test paths "
+            f"`acceptance.match` names: {e}" for e in errs]
+    return ledger_paths, _acceptance_patterns(m["acceptance"]["match"]), []
+
+
+def _path_state(root: Path, tree_ish: str, path: str) -> str | None:
+    out = _git(root, "rev-parse", "--verify", "--quiet", f"{tree_ish}:{path}")
+    return out.stdout.strip() if out.returncode == 0 else None
+
+
+def _commit_test_changes(root: Path, commit: str, counts) -> tuple[list[tuple[str, str]], bool]:
+    """preserve-oracle D4: `([(path, kind)], readable)` for the test paths
+    `commit` changes against its own first parent, leaving out a qualifying
+    sync merge's own paths: a merge of exactly two parents whose second is in
+    the merge target, where a path is the sync's own when its state equals
+    the second parent's or `git merge-tree --write-tree`'s result."""
+    parents = _git(root, "rev-list", "--parents", "-n", "1", commit)
+    if parents.returncode != 0:
+        return [], False
+    shas = parents.stdout.split()[1:]
+    base = shas[0] if shas else None
+    cmd = (["git", "diff-tree", "-r", "--no-renames", "--name-status", "-z", base, commit]
+           if base else
+           ["git", "diff-tree", "-r", "--no-renames", "--name-status", "-z", "--root", commit])
+    out = subprocess.run(cmd, cwd=root, capture_output=True)
+    if out.returncode != 0:
+        return [], False
+    fields = out.stdout.decode().split("\0")
+    changed: list[tuple[str, str]] = []
+    for i in range(0, len(fields) - 1, 2):
+        status, path = fields[i], fields[i + 1]
+        if not status or not counts(path):
+            continue
+        kind = {"A": "added", "D": "deleted"}.get(status[0], "modified")
+        changed.append((path, kind))
+    if not changed or len(shas) != 2:
+        return changed, True
+    target, _reason = _resolve_merge_target(root)
+    second = shas[1]
+    if target is None or _git(root, "merge-base", "--is-ancestor", second, target).returncode != 0:
+        return changed, True
+    merged_tree = None
+    mt = _git(root, "merge-tree", "--write-tree", base, second)
+    if mt.returncode in (0, 1) and mt.stdout.strip():
+        merged_tree = mt.stdout.splitlines()[0].strip()
+    own = []
+    for path, kind in changed:
+        here = _path_state(root, commit, path)
+        if here == _path_state(root, second, path) or (
+                merged_tree is not None and here == _path_state(root, merged_tree, path)):
+            continue
+        own.append((path, kind))
+    return own, True
+
+
+def _preserve_change_problem(path: str, kind: str, task: str, oracle: dict,
+                             where: str) -> str:
+    route = ("restore it; if the refactor cannot keep the test, HALT `weak-spec` — the "
+             "plan's claim that the task preserves behaviour is wrong")
+    if kind == "added":
+        route = ("remove it — characterization tests belong in an earlier "
+                 "`[oracle: <gate> characterization]` task; if the refactor needs a new "
+                 "test, HALT `weak-spec` — the plan's claim that the task preserves "
+                 "behaviour is wrong")
+    return (f"{path}: {kind} {where} — {_preserve_label(task, oracle)}, and a preserve "
+            f"task changes no test path; {route}")
+
+
+def _preserve_in_flight_problems(root: Path, change: str, rows: list[dict],
+                                 staged: dict[str, str], task: str, oracle: dict,
+                                 completion: _Completion | None, m: dict | None,
+                                 staged_paths: list[str] | None,
+                                 sync_own: set[str]) -> list[str]:
+    """preserve-oracle D4, staged mode: 4a (no test path changed, from the
+    commits after S and the staged tree, a sync's own paths left out) and
+    4b (a green run of the task's gate on the staged tree)."""
+    label = _preserve_label(task, oracle)
+    if completion is None or not completion.walked or not completion.commits:
+        return [f"{label}, but the lock could not walk this branch's commits up to HEAD "
+                "(no resolvable merge target, or a merge-base the clone lacks) — a "
+                "preserve task is judged from its commits, so the check refuses rather "
+                "than reading that as no change"]
+    ledger_paths, patterns, problems = _preserve_test_paths(root, task, oracle, rows, m)
+    if problems:
+        return problems
+
+    def counts(path: str) -> bool:
+        return _counts_as_test_path(path, ledger_paths, patterns)
+
+    # 4a: S is the last walked commit that ticks another task, or the seed.
+    start = max([k for t, k in completion.tick_at.items() if t != task], default=0)
+    for commit in completion.commits[start + 1:]:
+        changed, readable = _commit_test_changes(root, commit, counts)
+        if not readable:
+            return problems + [
+                f"{label}, but git could not list a tree of {commit[:12]} — refusing "
+                "rather than reading it as no change"]
+        for path, kind in changed:
+            problems.append(_preserve_change_problem(path, kind, task, oracle,
+                                                     f"in {commit[:12]}"))
+    head = _tree_blobs(root, "HEAD")
+    if head is None:
+        return problems + [f"{label}, but git could not list the tree of HEAD — refusing "
+                           "rather than reading it as no change"]
+    for path in sorted(set(head) | set(staged)):
+        if path in sync_own or head.get(path) == staged.get(path) or not counts(path):
+            continue
+        kind = ("added" if path not in head else "deleted" if path not in staged
+                else "modified")
+        problems.append(_preserve_change_problem(path, kind, task, oracle, "in the staged tree"))
+
+    # 4b: a passing run of the task's gate on the staged tree, after its
+    # latest task-start. Not for a sync's own commit.
+    if staged_paths is not None and all(
+            p.startswith(STATE_PREFIXES) or p in sync_own for p in staged_paths):
+        return problems
+    gate = oracle["gate"]
+    start_row = max((i for i, r in enumerate(rows)
+                     if r.get("gate") == TASK_BASELINE_EVENT and r.get("task") == task),
+                    default=None)
+    if start_row is None:
+        problems.append(
+            f"{label}, but `gates task start {task}` was never recorded — start the "
+            f"task, then run `gates run {gate} --task {task}` with its changes and its "
+            "tick staged"
+        )
+        return problems
+    tree = _write_tree(root)
+    want = _normalize_tree(root, tree) if tree else None
+    if not any(_gate_verdict_row(r, task, gate) and r.get("exit") == 0 and want is not None
+               and r.get("tree") and _normalize_tree(root, r["tree"]) == want
+               for r in rows[start_row + 1:]):
+        problems.append(
+            f"{label}: no passing `gates run {gate} --task {task}` is recorded on the "
+            "staged tree since the task started — stage the task's changes and its "
+            f"tick, then run `gates run {gate} --task {task}` (a precondition failure, "
+            "exit 75, is not a run)"
+        )
     return problems
 
 
@@ -7969,7 +8160,7 @@ class _LockAtCommit:
                 f"{self.sha[:12]}:\n  - " + "\n  - ".join(self.problems))
 
 
-def _lock_at_commit(root: Path, change: str, ref: str) -> _LockAtCommit:
+def _lock_at_commit(root: Path, change: str, ref: str, m: dict | None = None) -> _LockAtCommit:
     """The lock's conditions against `ref`'s tree and the change's ledger as
     `ref` carries it (plus the uncommitted rows of a worktree holding `ref`,
     when it is a branch -- `_change_ledger_rows`). Raises `_ForgeRefusal`
@@ -7987,7 +8178,7 @@ def _lock_at_commit(root: Path, change: str, ref: str) -> _LockAtCommit:
             f"gatedloop: tests check could not list the tree of {sha[:12]} — refusing "
             "rather than reporting a pass."
         )
-    problems = _lock_problems(root, change, rows, state, blobs, None, at=sha)
+    problems = _lock_problems(root, change, rows, state, blobs, None, at=sha, m=m)
     try:
         active = _active_placements(rows, _lock_completion(root, change, rows, sha))
     except _LedgerRewritten:
@@ -7997,7 +8188,7 @@ def _lock_at_commit(root: Path, change: str, ref: str) -> _LockAtCommit:
                          sorted(t for t in tasks if t not in active))
 
 
-def _tests_check_ref(root: Path, args) -> int:
+def _tests_check_ref(root: Path, args, m: dict | None = None) -> int:
     """`gates tests check --ref <commit> [--change]` (test-lock-remote-check D1)."""
     ref = args.ref
     if getattr(args, "task", None):
@@ -8017,7 +8208,7 @@ def _tests_check_ref(root: Path, args) -> int:
         return 1
     change = _resolve_change_name(root, change)
     try:
-        result = _lock_at_commit(root, change, ref)
+        result = _lock_at_commit(root, change, ref, m=m)
     except _ForgeRefusal as refusal:
         print(refusal.message, file=sys.stderr)
         return 1
@@ -8030,7 +8221,7 @@ def _tests_check_ref(root: Path, args) -> int:
 
 def _tests_check(m: dict, root: Path, args) -> int:
     if getattr(args, "ref", None):
-        return _tests_check_ref(root, args)
+        return _tests_check_ref(root, args, m)
     change = _resolve_change_name(root, getattr(args, "change", None))
     if change is None:
         # plan-preflight D8: held tests are committed only on their change's
@@ -8060,7 +8251,7 @@ def _tests_check(m: dict, root: Path, args) -> int:
     if state is None:
         print(f"gatedloop: tests check — no handoff recorded for '{change}', nothing to check")
         return 0
-    problems = _tests_check_problems(root, change, rows, state, getattr(args, "task", None))
+    problems = _tests_check_problems(root, change, rows, state, getattr(args, "task", None), m)
     if problems is None:
         print(
             "gatedloop: tests check could not read the git index — refusing rather "
@@ -8705,6 +8896,18 @@ def _is_test_path(rel: str) -> bool:
     if any(p in _TEST_DIR_NAMES for p in parts[:-1]):
         return True
     return bool(_TEST_NAME_RE.search(parts[-1].rsplit(".", 1)[0]))
+
+
+def _counts_as_test_path(path: str, ledger_paths: set[str],
+                         acceptance_patterns: list[str]) -> bool:
+    """preserve-oracle D3: a path a preserve task may not change -- one the
+    name heuristic classes as a test, one this change's ledger handed off or
+    placed, or one `acceptance.match` matches. gatedloop's own state and the
+    plan's artifacts never count."""
+    if path.startswith(STATE_PREFIXES) or path.startswith("openspec/"):
+        return False
+    return (_is_test_path(path) or path in ledger_paths
+            or any(_matches(path, g) for g in acceptance_patterns))
 
 
 def _core_stem(name: str) -> str:
@@ -13549,6 +13752,20 @@ def _brief_title_key(title: str) -> str:
     return title.strip().casefold()
 
 
+def _acceptance_patterns(glob: str) -> list[str]:
+    """`acceptance.match` as the `_matches` patterns its readers try
+    (preserve-oracle D3): brace-expanded, and since `**/` is zero or more
+    directories here (`features/**/*.feature` must match
+    `features/login.feature`), each pattern is also tried with it removed;
+    `_matches` alone collapses `**` to `*`, which demands one."""
+    patterns = []
+    for g in _expand_braces(glob):
+        patterns.append(g)
+        if "**/" in g:
+            patterns.append(g.replace("**/", ""))
+    return patterns
+
+
 def _brief_acceptance_titles(root: Path, glob: str) -> tuple[set[str], int]:
     """Casefolded scenario titles found in the files `glob` matches (tracked
     or untracked-but-not-ignored), and how many files matched."""
@@ -13557,14 +13774,7 @@ def _brief_acceptance_titles(root: Path, glob: str) -> tuple[set[str], int]:
         cwd=root, capture_output=True, text=True,
     )
     paths = sorted(set(p for p in listed.stdout.splitlines() if p.strip())) if listed.returncode == 0 else []
-    # `**/` is zero or more directories here (`features/**/*.feature` must
-    # match `features/login.feature`), so each pattern is also tried with it
-    # removed; `_matches` alone collapses `**` to `*`, which demands one.
-    patterns = []
-    for g in _expand_braces(glob):
-        patterns.append(g)
-        if "**/" in g:
-            patterns.append(g.replace("**/", ""))
+    patterns = _acceptance_patterns(glob)
     matched = [p for p in paths if any(_matches(p, g) for g in patterns)]
     titles: set[str] = set()
     for rel in matched:
