@@ -239,6 +239,9 @@ class TestASyncOfTheTarget(LockCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo = after_widget(tmp)
             repo.start("2.1")
+            # Placing the task removes its holding file; stage that removal, as
+            # the loop does, so the lock judges only the sync.
+            git(repo.lane, "add", "-A", ".gatedloop/authored")
             repo.advance_target("tests/test_api.py", api_test(bottom="    assert put() == 2"))
             m = repo.merge_target()
             self.assertEqual(m.returncode, 0, combined(m))
