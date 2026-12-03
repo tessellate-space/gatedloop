@@ -1,0 +1,1 @@
+Docs and catalog wording only: SETUP.md's three statements of the round budget and adoption/catalog.json's plan-preflight question say 5 instead of 3; no behaviour changes (the shim's default is task 1.1's, pinned there).
