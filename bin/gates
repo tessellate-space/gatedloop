@@ -7674,6 +7674,38 @@ def _oracles_in_tree(root: Path, change: str, blobs: dict[str, str]) -> dict[str
     return {tid: oracle for tid, _text, oracle in _task_lines_text(text or "")}
 
 
+def _restarted_unplaced(rows: list[dict], task: str) -> dict[str, str] | None:
+    """lock-parity D6: `{path: blob}` of `task`'s last placement when its
+    latest `restart` row follows that placement (the restart came after the
+    placement was voided), else `None`. The one place a later grant row
+    would be read too."""
+    placed_at, placed, restart_at = None, None, None
+    for i, r in enumerate(rows):
+        if r.get("task") != task:
+            continue
+        if r.get("gate") == TESTS_PLACED_EVENT:
+            placed_at, placed = i, dict((r.get("tests") or {}).get(task) or {})
+        elif r.get("gate") == RESTART_EVENT:
+            restart_at = i
+    if placed_at is None or restart_at is None or restart_at < placed_at:
+        return None
+    return placed
+
+
+def _restart_leftovers(root: Path, change: str, rows: list[dict], task: str,
+                       staged: dict[str, str], staged_paths: list[str],
+                       sync_own: set[str]) -> list[str]:
+    """lock-parity D6: the staged paths, not the sync's own, that a
+    restarted `task`'s halted attempt left: a placed path at its last placed
+    blob, or the removal of one of its holding files."""
+    placed = _restarted_unplaced(rows, task)
+    if placed is None:
+        return []
+    holding = {_holding_rel(root, change, task, path) for path in placed}
+    return [p for p in staged_paths if p not in sync_own and (
+        (p in placed and staged.get(p) == placed[p]) or (p in holding and p not in staged))]
+
+
 def _current_task_after_handoff(rows: list[dict]) -> str | None:
     """The task the loop is in: the latest `task-start` recorded after the
     latest full handoff. `None` during the authoring phase itself."""
@@ -8006,7 +8038,17 @@ def _lock_problems(root: Path, change: str, rows: list[dict], state: dict,
         not p.startswith(STATE_PREFIXES) and p not in sync_own for p in staged_paths
     )
     if current and implementing and current not in active:
-        if current in state["tests"]:
+        leftovers = (_restart_leftovers(root, change, rows, current, staged, staged_paths,
+                                        sync_own)
+                     if sync_head is not None and staged_paths else [])
+        if leftovers:
+            problems.append(
+                f"task {current}: {', '.join(leftovers)} — the restarted attempt's "
+                f"leftovers: task {current} was restarted after its placement was "
+                "voided, and a sync carries only the merge's result. Unstage them: "
+                f"`git restore --staged {' '.join(leftovers)}`"
+            )
+        elif current in state["tests"]:
             gate = (oracles.get(current) or {}).get("gate") or "unit"
             problems.append(
                 f"task {current}: its authored tests are not placed — run "
