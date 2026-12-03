@@ -31,6 +31,8 @@ A plan is a finding under this lens when:
    the file.
 4. **Its tests have nothing to target.** An interface a task's tests would
    target is neither stated by the design nor present at the base.
+5. **A preserve task touches a test.** A task tagged `preserve`, by the work
+   the plan names for it, edits, adds or deletes a test path.
 
 ### gatedloop.zero-decision
 Applies to: plan
@@ -44,8 +46,9 @@ A plan is a finding under this lens when:
    spec scenario states.
 3. **An oracle tag does not fit its task.** A behaviour change is tagged
    `none`; a task that can only pass on the tree is not `characterization`;
-   or a change to behaviour an existing test pins does not declare
-   `rewrites:`.
+   a change to behaviour an existing test pins does not declare
+   `rewrites:`; a task tagged `preserve` changes behaviour; or a refactor
+   task whose plan states it changes no behaviour is not tagged `preserve`.
 4. **A decision is only implied.** A task relies on a design decision that
    `design.md` does not state.
 
