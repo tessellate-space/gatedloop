@@ -1,0 +1,9 @@
+# Tasks
+
+## 1. The default budget is 5 (D1, D2)
+
+- [x] 1.1 Per D1, set `PLAN_PREFLIGHT_DEFAULTS["rounds"]` in `bin/gates` to 5 and the `rounds` property's `"default"` in `schema/gates.schema.json` to 5; change nothing else in either file. Per D2, verify with a new `tests/test_plan_rounds_default.py` holding one test on a real repository built on `tests/_preflight_fixture.py`'s `PreflightRepo` (fixture `MANIFEST`, full floor constructed as D2 states): `gates plan round` prints `round <n> of 5` for n = 1..5, and the sixth exits 1 saying `stalled` and appends a `stalled` row. `tests/test_plan_preflight_rounds.py` passes unchanged. Rewrite the three modules that pin 3 through the default, as D2 lists: `DEFAULTS["rounds"]` and `test_partial_mapping_fills_the_rest` expect 5 in `tests/test_plan_preflight_key.py`; `loop_script` walks rounds 2 to 6 and the stall test, renamed `test_the_budget_still_stalls_after_five_rounds`, expects rounds 2 to 5 to exit 0, round 6 to exit 1 and `stalled` in `tests/test_plan_returns_decide_nothing.py`; the resumed loop prints `round 1 of 5 opened (loop 2)` in `tests/test_plan_resume_returned.py` [oracle: unit rewrites: tests/test_plan_preflight_key.py, tests/test_plan_returns_decide_nothing.py, tests/test_plan_resume_returned.py]
+
+## 2. The stated default follows (D1, D3)
+
+- [x] 2.1 Say 5 wherever the default is stated: `SETUP.md`'s tier list ("the round budget (`rounds`, default 3)"), its budget bullet ("`loop.plan-preflight.rounds` (default 3)") and its manifest example (`rounds: 3 ... (default 3)`, both the value and the comment), and the `plan-preflight` question in `adoption/catalog.json` ("`rounds`, default 3"). Leave `CHANGELOG.md` and the archived changes untouched (D3). Verify that `grep -rn "default 3" SETUP.md adoption/catalog.json` finds nothing and `scripts/release docs` reports no gap [oracle: none]

@@ -50,7 +50,7 @@ class TestResumeWithASendBack(Base):
         self.assertEqual(sent["plan_sha"], approval_sha(self.root))
         nxt = run(self.root, "plan", "round", CHANGE, "--tier", "full")
         self.assertEqual(nxt.returncode, 0, nxt.stdout + nxt.stderr)
-        self.assertIn("round 1 of 3 opened (loop 2)", nxt.stdout)
+        self.assertIn("round 1 of 5 opened (loop 2)", nxt.stdout)
 
     def test_the_words_may_come_from_a_file_and_ref_and_detail_are_kept(self):
         f = Path(self._tmp.name) / "plan-send-backs-words.txt"

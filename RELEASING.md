@@ -30,13 +30,14 @@ plugin's `hooks/hooks.json`, so adopters never see it.
 ## The procedure
 
 ```
-status → /release-docs (review + merge the PR) → scripts/release docs → cut → publish
+status → (prompt evals) → /release-docs (review + merge the PR) → scripts/release docs → cut → publish
 ```
 
 Run these from the repository root, on an up-to-date `main`.
 
 ```bash
 python3 scripts/release status          # what shipped since the latest v* tag; exit 1 when a release is due
+python3 scripts/eval-prompts            # when status lists changed prompts: the prompt evals (see "Prompt evals")
 /release-docs                           # in Claude Code: reconcile the docs, open a docs PR; review and merge it
 git pull                                # back on main, with the docs PR merged
 python3 scripts/release docs            # the docs mention everything that ships; exit 1 on any gap
@@ -54,6 +55,24 @@ an adopter who updates reads them, so they must describe the release they got.
 `python3 scripts/release check` verifies that the three version fields agree, are
 `MAJOR.MINOR.PATCH`, and are not behind the latest `v*` tag. This repo's `ci`
 gate runs it, so a hand edit that misses a field goes red.
+
+### Prompt evals
+
+When `status` lists `prompts_changed` paths (a commit since the tag touched `commands/`,
+`skills/` or `agents/`), run `python3 scripts/eval-prompts` before the docs pass. It runs
+the model-graded suite under `evals/` (seven cases: the implementer halts on a weak spec,
+stops before the merge and never edits an authored test, the test author fails by
+asserting, the review cites its rule) and prints one summary line. A full run costs about
+$4 and its default ceiling is $7.50; `--case 'review-*'` runs only the cases an edit can
+move, and `--max-cost-usd` overrides the ceiling. It needs a model credential and a `git`
+the run's sandbox can use (see `evals/README.md`), so it is never part of `ci`.
+
+The reminder is advisory: `status` prints it, it never changes the suggested level or the
+exit code, and `cut` and `publish` never refuse for it. Running the suite is the
+maintainer's call, the same as choosing a major bump. A case that scores 2/3 passes but is
+listed: read it before the next release, because it is drifting. A case below that fails
+the run; read its report under `evals/results/` before deciding whether the prompt or the
+case is wrong.
 
 ### `status`
 

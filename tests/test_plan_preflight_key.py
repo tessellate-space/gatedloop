@@ -33,7 +33,7 @@ gates = importlib.util.module_from_spec(importlib.util.spec_from_loader(_loader.
 _loader.exec_module(gates)
 
 DEFAULTS = {
-    "mode": "skip", "rounds": 3,
+    "mode": "skip", "rounds": 5,
     "full-at": {"tasks": 20, "files": 12, "surfaces": 2, "oracles": []},
     "classifier": None, "classifier-timeout": 60, "classifier-input-limit": 48000,
     "dimensions": {},
@@ -107,7 +107,7 @@ class PlanPreflightKeyTest(unittest.TestCase):
                 self.assertEqual(errors(m), [])
                 got = gates._plan_preflight_settings(m)
                 self.assertEqual(got["full-at"], {"tasks": 20, "files": 5, "surfaces": 2, "oracles": []})
-                self.assertEqual(got["rounds"], 3)
+                self.assertEqual(got["rounds"], 5)
                 self.assertEqual(got["classifier-input-limit"], 48000)
 
     def test_on_is_refused_alike(self):

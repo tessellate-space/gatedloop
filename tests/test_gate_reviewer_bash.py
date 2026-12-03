@@ -1,9 +1,15 @@
-"""`hooks/gate-reviewer-bash.sh` (change `review-provenance`, task 3.1).
+"""`hooks/gate-reviewer-bash.sh` (change `review-provenance`, task 3.1;
+change `reviewer-allowlist-hardening`, task 1.1).
 
 A `PreToolUse` `Bash` hook that narrows the `convention-review` agent to a
 read-only command set and leaves every other agent and the main session
 untouched. A denial is exit 2 with the reason on stderr, as the other gate
 hooks deny. Driven as the host drives it: the tool call as JSON on stdin.
+
+The shim is accepted only as one of three literal spellings: `gates`,
+`./bin/gates` and `${CLAUDE_PLUGIN_ROOT}/bin/gates` (unexpanded, as the hook
+sees the command text before the shell does). Any other path whose last
+component is `gates` is not the shim.
 
 Stdlib only, per `zero-dep-shim`. Run with:  python3 -m unittest discover -s tests
 """
@@ -23,6 +29,7 @@ HOOKS_JSON = REPO / "hooks" / "hooks.json"
 REVIEWER = "convention-review"
 SCOPED_REVIEWER = "gatedloop:convention-review"
 ALLOWED_SET = ("git diff", "git show", "git log", "git status", "gates rules", "gates tests show")
+SHIM_SPELLINGS = ("gates", "./bin/gates", "${CLAUDE_PLUGIN_ROOT}/bin/gates")
 
 
 def _env() -> dict:
@@ -65,12 +72,15 @@ class TestAllowedReads(ReviewerBashTest):
             with self.subTest(cmd=cmd):
                 self.assertAllowed(cmd)
 
-    def test_gates_is_matched_by_the_last_path_component(self):
-        # Fails if only the bare word matches, so the shim path the prompts
-        # use inside this repo or the plugin root is refused.
-        self.assertAllowed("./bin/gates rules")
-        self.assertAllowed("${CLAUDE_PLUGIN_ROOT}/bin/gates rules")
-        self.assertAllowed("/opt/plugin/bin/gates tests show add-thing")
+    def test_the_shim_is_accepted_in_each_of_its_three_spellings(self):
+        # Fails if one of the spellings the prompts use (bare on PATH, this
+        # repo's `./bin/gates`, the unexpanded plugin-root path) is refused,
+        # for either of the two shim reads.
+        for shim in SHIM_SPELLINGS:
+            for args in ("rules", "tests show add-thing"):
+                cmd = f"{shim} {args}"
+                with self.subTest(cmd=cmd):
+                    self.assertAllowed(cmd)
 
     def test_an_all_read_compound_command_is_allowed(self):
         # Fails if a compound of allowed parts is refused.
@@ -91,6 +101,20 @@ class TestDenials(ReviewerBashTest):
         # Fails if the reviewer can write the ledger row that its own review stands on.
         self.assertDenied("gates review record clean")
         self.assertDenied("./bin/gates review record clean --task 1.1")
+
+    def test_a_program_merely_named_gates_is_denied(self):
+        # Fails if the shim is still matched by its last path component, so any
+        # file called `gates` (one the reviewer finds or another tool left) runs.
+        for cmd in ("/tmp/x/gates rules", "../gates rules",
+                    "/opt/plugin/bin/gates tests show add-thing"):
+            with self.subTest(cmd=cmd):
+                self.assertDenied(cmd)
+
+    def test_a_near_spelling_or_a_non_read_subcommand_of_the_shim_is_denied(self):
+        # Fails if the literal match is loosened to a prefix (`gates2`), or if an
+        # accepted spelling carries a subcommand outside the two reads.
+        self.assertDenied("./bin/gates2 rules")
+        self.assertDenied("./bin/gates run ci")
 
     def test_a_file_writing_flag_is_denied(self):
         # Fails if `--output` (which makes git diff write a file) passes as a read.

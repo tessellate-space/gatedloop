@@ -81,12 +81,13 @@
             "default": "normal"
           },
           "gates": {
-            "description": "Optional per-surface overrides for the `ci`/`unit` gates (scale-gate-cost D1). Selected err-full: the scoped command runs only when this is the one non-catch-all hot surface in the diff, it declares the override for that gate, and no changed path is left unmatched by every non-catch-all surface; a `unit` run spanning several matched surfaces runs each hot surface's `unit` override, and the global `unit` once for those declaring none (err-full-scoping D2); every other case runs the globally declared gate. Each named gate must also be declared globally. Each value takes the same scalar-or-{run, requires} shape as a top-level gate.",
+            "description": "Optional per-surface overrides for the `ci`/`unit`/`confirm` gates (scale-gate-cost D1, confirm-scoping D1). Selected err-full: the scoped command runs only when this is the one non-catch-all hot surface in the diff, it declares the override for that gate, and no changed path is left unmatched by every non-catch-all surface; a `unit` run spanning several matched surfaces runs each hot surface's `unit` override, and the global `unit` once for those declaring none (err-full-scoping D2); every other case runs the globally declared gate. `confirm` selects over the merged diff at `gates merge` step 5 (what the merge adds to the target, without `.gatedloop/` and the change's own `tasks.md`), or over `gates run confirm --changed`, and never as a union; a `confirm` override on a catch-all surface is refused by `gates validate`, since selection ignores catch-all surfaces. Each named gate must also be declared globally. Each value takes the same scalar-or-{run, requires} shape as a top-level gate.",
             "type": "object",
             "additionalProperties": false,
             "properties": {
               "ci": { "$ref": "#/$defs/gateSpec" },
-              "unit": { "$ref": "#/$defs/gateSpec" }
+              "unit": { "$ref": "#/$defs/gateSpec" },
+              "confirm": { "$ref": "#/$defs/gateSpec" }
             }
           }
         }
@@ -247,7 +248,7 @@
               "additionalProperties": false,
               "properties": {
                 "mode": { "type": "string", "enum": ["run", "skip"], "default": "skip" },
-                "rounds": { "description": "The full tier's round budget per loop.", "type": "integer", "minimum": 1, "default": 3 },
+                "rounds": { "description": "The full tier's round budget per loop.", "type": "integer", "minimum": 1, "default": 5 },
                 "full-at": {
                   "description": "The floor's thresholds (design D3): the floor is full when any signal reaches its threshold.",
                   "type": "object",
