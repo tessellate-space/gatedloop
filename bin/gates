@@ -12348,6 +12348,20 @@ def cmd_stats(m: dict, root: Path, args) -> int:
     reading, and formatting only; all the math lives in `stats_from_rows`)."""
     idle_gap_ms = int(round(getattr(args, "idle_gap", DEFAULT_IDLE_GAP_MINUTES) * 60000))
 
+    if getattr(args, "digest", False):
+        # ledger-digest D7: refused before anything is read; `--idle-gap` is
+        # accepted and ignored.
+        clash = [flag for flag, on in (("--all", getattr(args, "all", False)),
+                                       ("--epic", bool(getattr(args, "epic", None))),
+                                       ("--outcomes", getattr(args, "outcomes", False)),
+                                       ("--plans", getattr(args, "plans", False)),
+                                       ("--cost", getattr(args, "cost", False))) if on]
+        if clash:
+            print(f"gatedloop: `gates stats --digest` cannot be combined with "
+                  f"{', '.join(clash)}; it is a view of one change on its own. "
+                  "Nothing was read.", file=sys.stderr)
+            return 1
+
     if getattr(args, "plans", False):
         # plan-send-backs D6: refused before anything is read.
         clash = [flag for flag, on in (("--outcomes", getattr(args, "outcomes", False)),
