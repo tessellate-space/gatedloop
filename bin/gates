@@ -6856,6 +6856,17 @@ def _oracle_handoff_problems(m: dict, root: Path, change: str, held_tests: dict,
             continue
         tag = f"[oracle: {_oracle_label(oracle)}]"
         gate = oracle["gate"]
+        # preserve-oracle D6: a preserve task is handled like `none` -- its
+        # NO-TESTS reason only.
+        if oracle.get("preserve"):
+            if task in held_tests or task in characterization:
+                problems.append(
+                    f"task {task} is tagged {tag}: the plan says it places no tests — "
+                    f"hold only its {NO_TESTS_FILE} reason, no tests and no "
+                    f"{CHARACTERIZATION_FILE}; a guard the refactor needs belongs in an "
+                    "earlier characterization task"
+                )
+            continue
         if gate is None:
             if task in held_tests or task in characterization:
                 problems.append(
@@ -7241,6 +7252,15 @@ def _tests_place(m: dict, root: Path, args) -> int:
             f"(\"{state['no_behaviour'][task]}\") — nothing to place, and no red "
             "run is required."
         )
+        oracle = _change_task_oracles(root, change).get(task)
+        if (oracle or {}).get("preserve"):
+            # preserve-oracle D6: the rule this task now runs under.
+            print(
+                f"gatedloop: task {task} is tagged [oracle: {_oracle_label(oracle)}] — no "
+                "test path may change from the task's start, and `gates run "
+                f"{oracle['gate']} --task {task}` must pass with the task's changes and "
+                "its tick staged before the commit."
+            )
         return 0
     if task not in state["tests"]:
         return _tests_refuse(
@@ -8650,6 +8670,12 @@ def _oracle_brief_line(oracle: dict | None) -> str:
     gate = oracle["gate"]
     if gate is None:
         return "none — the task needs no tests: write its NO-TESTS reason and nothing else"
+    if oracle.get("preserve"):
+        # preserve-oracle D6: a refactor places no tests; the lock keeps
+        # every existing test path as it is.
+        return (f"preserve on `{gate}` — no tests: write the task's NO-TESTS reason and "
+                "nothing else; the implementer must keep every test path unchanged and "
+                f"`{gate}` green")
     if oracle["characterization"]:
         return (f"characterization on `{gate}` — tests that pass on their first `{gate}` "
                 "run, with a CHARACTERIZATION reason")
