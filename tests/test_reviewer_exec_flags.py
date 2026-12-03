@@ -1,5 +1,5 @@
 """`hooks/gate-reviewer-bash.sh`: flags that make an allowed git read run a
-program (change `reviewer-allowlist-hardening`, task 2.1).
+program (change `reviewer-allowlist-hardening`, tasks 2.1 and 2.2).
 
 `--ext-diff` and `--textconv` make `git diff`, `git show` and `git log -p` run
 a configured program, so they are denied on every allowed git command, as
@@ -7,6 +7,9 @@ a configured program, so they are denied on every allowed git command, as
 `--ext-diff` of five characters or more (`--ext`), and of `--textconv` of
 seven or more (`--textc`), with or without `=value`. `--text` (a harmless,
 different option), `--no-ext-diff` and `--no-textconv` stay allowed.
+
+A denial's reason names the denied flags and the three accepted shim
+spellings beside the six allowed commands.
 
 Reuses `ReviewerBashTest` from `test_gate_reviewer_bash`, the tests directory
 being on the path as `discover -s tests` puts it.
@@ -68,6 +71,19 @@ class TestNearbyFlagsAllowed(ReviewerBashTest):
         # Fails if the helper matches any option starting `--ext` instead of
         # prefixes of `--ext-diff`, denying `--extended-regexp`.
         self.assertAllowed("git log --grep=x --extended-regexp")
+
+
+class TestDenialReason(ReviewerBashTest):
+    def test_the_reason_names_the_denied_flags_and_the_shim_spellings(self):
+        # Fails if the message still says only "any flags except --output", or
+        # names the plugin-root spelling unescaped so the shell expands it to a
+        # path (the hook runs with CLAUDE_PLUGIN_ROOT set). `assertDenied` itself
+        # checks the six allowed commands are named.
+        r = self.assertDenied("git commit -m x")
+        for needle in ("--output", "--ext-diff", "--textconv", "./bin/gates",
+                       "${CLAUDE_PLUGIN_ROOT}/bin/gates"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, r.stderr)
 
 
 if __name__ == "__main__":

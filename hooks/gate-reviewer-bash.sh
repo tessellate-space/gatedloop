@@ -32,5 +32,5 @@ allowed="0"
 eval "$(printf '%s' "$input" | python3 "${MATCHER}" reviewer-bash 2>/dev/null)"
 [ "${allowed}" = "1" ] && exit 0
 
-echo "gatedloop: the convention-review agent is read-only — this command is denied. Allowed: git diff, git show, git log, git status, gates rules, gates tests show (any flags except --output; no redirection, no substitution, no global git option such as -C or -c)." >&2
+echo "gatedloop: the convention-review agent is read-only — this command is denied. Allowed: git diff, git show, git log, git status, gates rules, gates tests show (the shim as gates, ./bin/gates or \${CLAUDE_PLUGIN_ROOT}/bin/gates; any flags except --output, --ext-diff and --textconv; no redirection, no substitution, no global git option such as -C or -c)." >&2
 exit 2
