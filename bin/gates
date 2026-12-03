@@ -16967,6 +16967,22 @@ def _merge_record(m: dict, root: Path, change: str, squash: str, tip: str, posit
     return sha
 
 
+def _merged_diff_for_confirm(root: Path, change: str, tip: str) -> tuple[list[str] | None, str | None]:
+    """confirm-scoping D2: `(changed, reason)` for step 5's `confirm`. The
+    paths `git diff --name-only <tip> HEAD` names, without `.gatedloop/` and
+    `openspec/changes/<change>/tasks.md` (named by `change`: the checkout is
+    detached here). An unreadable diff is `(None, why)`, which runs full."""
+    diff = _git(root, "diff", "--name-only", tip, "HEAD")
+    if diff.returncode != 0:
+        detail = "; ".join(ln.strip() for ln in (diff.stderr or "").splitlines() if ln.strip())
+        return None, f"the merged diff could not be read: {detail or f'git exited {diff.returncode}'}"
+    own_tasks = f"openspec/changes/{change}/tasks.md"
+    return [
+        p for p in diff.stdout.splitlines()
+        if p.strip() and not p.startswith(STATE_DIR_NAME + "/") and p != own_tasks
+    ], None
+
+
 def _merge_confirm(m: dict, root: Path, change: str, tip: str, position: dict) -> None:
     """Step 5 (design D2/D3): the `confirm` gate on the merged tree, where
     declared. Red or 75: discard the local commits, restore, and record the
@@ -16974,10 +16990,18 @@ def _merge_confirm(m: dict, root: Path, change: str, tip: str, position: dict) -
     if not (m.get("gates") or {}).get("confirm"):
         print("gatedloop: step 5 — live confirmation skipped: no `confirm` gate is declared (not a failure)")
         return
+    # confirm-scoping D2: select over what this merge adds to the target,
+    # without the loop's own state and the change's own ticks; an unreadable
+    # diff runs the global `confirm`, saying why.
+    changed, scope_reason = _merged_diff_for_confirm(root, change, tip)
     rc, text = _merge_gate_run(m, root, argparse.Namespace(
-        gate="confirm", gate_args=[], changed=None, all=False, change=change, task=None,
-        attempt=None, verbose=False, merge_priority=True,
+        gate="confirm", gate_args=[], changed=changed, all=False, change=change, task=None,
+        attempt=None, verbose=False, merge_priority=True, scope_reason=scope_reason,
     ))
+    row = next((r for r in reversed(_read_ledger_rows(root, change)) if r.get("gate") == "confirm"), None)
+    # confirm-scoping D5: name the scope that ran; a not-run row has none.
+    scope = (row or {}).get("scope")
+    named = f"`confirm[{scope}]`" if scope else "`confirm`"
     if rc == 0:
         # Its green row joins the merge row's ledger-grade commit, so the
         # target still gains exactly three commits.
@@ -16986,9 +17010,8 @@ def _merge_confirm(m: dict, root: Path, change: str, tip: str, position: dict) -
             _abandon_integration(root, tip, position)
             raise _MergeHalt(5, f"could not stage the confirm row: {added.stderr.strip()}")
         _merge_commit(m, root, 5, f"record merge ledger row: {change}\n", tip, position, amend=True)
-        print("gatedloop: step 5 — `confirm` is green on the merged tree")
+        print(f"gatedloop: step 5 — {named} is green on the merged tree")
         return
-    row = next((r for r in reversed(_read_ledger_rows(root, change)) if r.get("gate") == "confirm"), None)
     _abandon_integration(root, tip, position)
     recorded = None
     if row is not None:
@@ -17001,7 +17024,7 @@ def _merge_confirm(m: dict, root: Path, change: str, tip: str, position: dict) -
         # merge-lane-friction D1: not run is not red, and exits 75 like any
         # gate that did not run.
         raise _MergeHalt(
-            5, f"`confirm` did not run on the merged tree: {_not_run_reason(text)}. "
+            5, f"{named} did not run on the merged tree: {_not_run_reason(text)}. "
             f"Nothing was pushed, the local commits are discarded, the primary checkout "
             f"is restored, and {where}. Re-run `gates merge {change}`; nothing about the "
             "merged tree's confirmation is known yet.",
@@ -17009,7 +17032,7 @@ def _merge_confirm(m: dict, root: Path, change: str, tip: str, position: dict) -
         )
     why = f"it exited {rc}"
     raise _MergeHalt(
-        5, f"`confirm` did not pass on the merged tree: {why}. Nothing was pushed, the "
+        5, f"{named} did not pass on the merged tree: {why}. Nothing was pushed, the "
         f"local commits are discarded, the primary checkout is restored, and {where}.",
     )
 
