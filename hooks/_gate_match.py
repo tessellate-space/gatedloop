@@ -579,6 +579,9 @@ REVIEWER_ALLOWED = (
     "git diff", "git show", "git log", "git status", "gates rules", "gates tests show",
 )
 _REVIEWER_GIT = {"diff", "show", "log", "status"}
+# The shim, as the prompts spell it: bare on PATH, this repo's checkout path, or
+# the plugin-root path unexpanded (the hook sees the text before the shell does).
+_REVIEWER_SHIM = {"gates", "./bin/gates", "${CLAUDE_PLUGIN_ROOT}/bin/gates"}
 
 
 def _reviewer_flag_writes(arg: str) -> bool:
@@ -611,7 +614,7 @@ def reviewer_command_allowed(command: str) -> bool:
                 return False
             if any(_reviewer_flag_writes(a) for a in toks[2:]):
                 return False
-        elif _basename(prog) == "gates":
+        elif prog in _REVIEWER_SHIM:
             if not (toks[1:2] == ["rules"] or toks[1:3] == ["tests", "show"]):
                 return False
         else:

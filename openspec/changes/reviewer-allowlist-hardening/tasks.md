@@ -2,7 +2,7 @@
 
 ## 1. Pin the shim program
 
-- [ ] 1.1 Per D2, make the program check in `reviewer_command_allowed` (`hooks/_gate_match.py`) accept only the literal tokens `gates`, `./bin/gates` and `${CLAUDE_PLUGIN_ROOT}/bin/gates`, in place of the basename comparison. Verify in `tests/test_gate_reviewer_bash.py` with tests that fail on the current code: `/tmp/x/gates rules`, `../gates rules`, and `/opt/plugin/bin/gates tests show add-thing` are denied; the three accepted spellings are allowed with `rules` and with `tests show add-thing`; `./bin/gates2 rules`, `./bin/gates run ci` and `./bin/gates review record clean` stay denied. Rewrite `test_gates_is_matched_by_the_last_path_component` there, which asserts the `/opt/plugin/bin/gates` path is allowed, as an assertion of the three spellings. [oracle: unit rewrites: tests/test_gate_reviewer_bash.py]
+- [x] 1.1 Per D2, make the program check in `reviewer_command_allowed` (`hooks/_gate_match.py`) accept only the literal tokens `gates`, `./bin/gates` and `${CLAUDE_PLUGIN_ROOT}/bin/gates`, in place of the basename comparison. Verify in `tests/test_gate_reviewer_bash.py` with tests that fail on the current code: `/tmp/x/gates rules`, `../gates rules`, and `/opt/plugin/bin/gates tests show add-thing` are denied; the three accepted spellings are allowed with `rules` and with `tests show add-thing`; `./bin/gates2 rules`, `./bin/gates run ci` and `./bin/gates review record clean` stay denied. Rewrite `test_gates_is_matched_by_the_last_path_component` there, which asserts the `/opt/plugin/bin/gates` path is allowed, as an assertion of the three spellings. [oracle: unit rewrites: tests/test_gate_reviewer_bash.py]
 
 ## 2. Deny the program-executing git flags
 
