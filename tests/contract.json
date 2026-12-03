@@ -81,6 +81,8 @@
   "ref",
   "preflight_tree",
   "adopted",
+  "reads",
+  "preflight",
   "v",
   "disputes",
   "cites"
@@ -879,6 +881,12 @@
     "task"
    ],
    "visibility": "public"
+  },
+  "tests reads": {
+   "options": [],
+   "positionals": [],
+   "reason": "called only by the bundled hook (hooks/record-author-reads.sh)",
+   "visibility": "internal"
   },
   "tests show": {
    "options": [

@@ -5390,6 +5390,11 @@ LEDGER_ROW_FIELDS = (
     # other row kind and on a handoff that read no `ADOPTED.json`. Appended
     # before `v` (checkable-disputes pins the last three); the version stays 1.
     "preflight_tree", "adopted",
+    # author-read-provenance D6: on an `author-reads` row only -- the
+    # classified reads of one test-author dispatch segment, and whether its
+    # brief call had `--preflight`; `None` on every other row kind. Appended
+    # before `v` per the union rule; the version stays 1.
+    "reads", "preflight",
     # stability-contract D1: the row version, set by `_append_ledger_row`
     # itself on every row (as `session` is), so no caller can omit or forge
     # it. A row without the key was written before the field existed and is
@@ -9545,6 +9550,181 @@ def _render_tests_brief(m: dict, root: Path, change: str,
     return "\n".join(lines) + "\n"
 
 
+# ---------- the test author's reads (author-read-provenance) ---------------
+#
+# `gates tests reads` is called only by `hooks/record-author-reads.sh`, with
+# the host's `PreToolUse` or `SubagentStop` payload on stdin. Under
+# `loop.author-reads: record` it logs each tool call a test-author subagent
+# makes to a scratch log per agent (D3), and closes the log into one
+# `author-reads` ledger row on the author's handoff and when it stops. The
+# change and `preflight` come from the author's own brief call, kept in a
+# sidecar no close truncates (D4). It never blocks: this is a hook.
+
+AUTHOR_AGENT_TYPES = ("test-author", "gatedloop:test-author")
+# D3: only the tool-input keys the classifier (D5) reads are kept.
+_AUTHOR_READS_INPUT_KEYS = {
+    "Read": ("file_path", "offset", "limit"),
+    "Grep": ("path", "output_mode", "pattern"),
+    "Glob": ("path", "pattern"),
+    "Bash": ("command",),
+}
+
+
+def _author_reads_dir(root: Path) -> Path:
+    return _out_log_dir(root) / "author-reads"
+
+
+def _author_reads_gates_calls(command: str) -> tuple[dict | None, dict | None]:
+    """`(brief, handoff)` found in a logged `Bash` command: the first simple
+    command running `gates tests brief <change>` as `{change, preflight}`,
+    and the first running `gates tests handoff` as `{task}`. A command
+    `_split_simple_commands` cannot tokenize finds neither (D5)."""
+    split = _load_gate_match()._split_simple_commands(command or "")
+    brief = handoff = None
+    for argv in split or []:
+        i = next((k for k, tok in enumerate(argv)
+                  if Path(tok).name == "gates"), None)
+        if i is None:
+            continue
+        rest = argv[i + 1:]
+        if rest[:2] == ["tests", "brief"] and brief is None:
+            names = [t for t in rest[2:] if not t.startswith("-")]
+            if names:
+                brief = {"change": names[0], "preflight": "--preflight" in rest[2:]}
+        elif rest[:2] == ["tests", "handoff"] and handoff is None:
+            task = None
+            for k, tok in enumerate(rest):
+                if tok == "--task" and k + 1 < len(rest):
+                    task = rest[k + 1]
+                elif tok.startswith("--task="):
+                    task = tok.split("=", 1)[1]
+            handoff = {"task": task}
+    return brief, handoff
+
+
+def _author_reads_classify(m: dict, root: Path, change: str, log: list[dict]) -> list[dict]:
+    """The classified reads of one closed log (D5). Task 1.3 writes the row
+    with no entries; task 1.4 fills them."""
+    return []
+
+
+def _author_reads_close(m: dict, root: Path, agent_id: str, task: str | None = None,
+                        transcript: str | None = None) -> None:
+    """Close the agent's log into one `author-reads` row and truncate it (D3,
+    D4). Nothing logged: no row. No change from the sidecar or the branch:
+    the log is removed, stderr says why, and no row is written."""
+    d = _author_reads_dir(root)
+    log_path = d / f"{agent_id}.jsonl"
+    meta_path = d / f"{agent_id}.meta.json"
+    entries: list[dict] = []
+    if log_path.is_file():
+        for line in log_path.read_text().splitlines():
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(obj, dict):
+                entries.append(obj)
+    if not entries:
+        return
+    meta = None
+    if meta_path.is_file():
+        try:
+            meta = json.loads(meta_path.read_text())
+        except ValueError:
+            meta = None
+    if isinstance(meta, dict) and meta.get("change"):
+        change, preflight = str(meta["change"]), bool(meta.get("preflight"))
+    else:
+        change, preflight = _resolve_change_name(root, None), False
+    if not change or "/" in change:
+        log_path.unlink(missing_ok=True)
+        print(f"gatedloop: author reads for agent {agent_id} discarded — no "
+              "`gates tests brief <change>` call named a change and the branch is "
+              "not a change branch; no row written.", file=sys.stderr)
+        return
+    _append_ledger_row(root, {
+        "ts": _now_iso(), "gate": AUTHOR_READS_EVENT, "exit": 0, "duration_ms": None,
+        "change": change, "task": task, "approved_by": _read_approved_by(root, change),
+        "agent_id": agent_id, "transcript": transcript,
+        "reads": _author_reads_classify(m, root, change, entries),
+        "preflight": preflight,
+    })
+    log_path.write_text("")
+
+
+def _author_reads_root(payload: dict) -> Path | None:
+    cwd = payload.get("cwd")
+    if not isinstance(cwd, str) or not cwd or not Path(cwd).is_dir():
+        return None
+    top = subprocess.run(["git", "-C", cwd, "rev-parse", "--show-toplevel"],
+                         capture_output=True, text=True).stdout.strip()
+    return Path(top) if top else None
+
+
+def cmd_tests_reads() -> int:
+    """`gates tests reads` (D3, D4): the hook's payload on stdin."""
+    try:
+        payload = json.loads(sys.stdin.read() or "null")
+    except ValueError as e:
+        print(f"gatedloop: tests reads — stdin is not JSON ({e}); nothing recorded.",
+              file=sys.stderr)
+        return 1
+    if not isinstance(payload, dict) or payload.get("agent_type") not in AUTHOR_AGENT_TYPES:
+        return 0
+    agent_id = payload.get("agent_id")
+    if not isinstance(agent_id, str) or not agent_id or "/" in agent_id or agent_id.startswith("."):
+        print(f"gatedloop: tests reads — agent_id {agent_id!r} is missing or unusable; "
+              "nothing recorded.", file=sys.stderr)
+        return 1
+    root = _author_reads_root(payload)
+    if root is None:
+        return 0
+    path, _ = _find_manifest(root)
+    if path is None:
+        return 0
+    try:
+        m = _load(path)
+    except ManifestParseError as e:
+        print(f"gatedloop: tests reads — {e}; nothing recorded.", file=sys.stderr)
+        return 1
+    if not isinstance(m, dict) or _author_reads_mode(m) != "record":
+        return 0
+    event = payload.get("hook_event_name")
+    try:
+        d = _author_reads_dir(root)
+        if event == "SubagentStop":
+            transcript = payload.get("agent_transcript_path")
+            _author_reads_close(m, root, agent_id,
+                                transcript=transcript if isinstance(transcript, str) else None)
+            (d / f"{agent_id}.jsonl").unlink(missing_ok=True)
+            (d / f"{agent_id}.meta.json").unlink(missing_ok=True)
+            return 0
+        if event != "PreToolUse":
+            return 0
+        tool = payload.get("tool_name")
+        tool_input = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
+        keys = _AUTHOR_READS_INPUT_KEYS.get(tool)
+        if keys is None:
+            return 0
+        d.mkdir(parents=True, exist_ok=True)
+        entry = {"ts": _now_iso(), "tool": tool, "cwd": payload.get("cwd"),
+                 "input": {k: tool_input[k] for k in keys if k in tool_input}}
+        with (d / f"{agent_id}.jsonl").open("a") as fh:
+            fh.write(json.dumps(entry) + "\n")
+        if tool == "Bash":
+            brief, handoff = _author_reads_gates_calls(str(tool_input.get("command") or ""))
+            if brief is not None:
+                (d / f"{agent_id}.meta.json").write_text(json.dumps(brief) + "\n")
+            if handoff is not None:
+                _author_reads_close(m, root, agent_id, task=handoff["task"])
+    except OSError as e:
+        print(f"gatedloop: tests reads — could not record ({e}); nothing blocked.",
+              file=sys.stderr)
+        return 1
+    return 0
+
+
 # ---------- the preflight store (plan-preflight D7, D9) -------------------
 #
 # The working copy of a plan loop's authored tests: `.gatedloop/out/
@@ -11808,6 +11988,8 @@ TESTS_HANDOFF_EVENT = "tests-handoff"
 TESTS_PLACED_EVENT = "tests-placed"
 TEST_DEFECT_EVENT = "test-defect"
 TEST_DEFENCE_EVENT = "test-defence"
+# author-read-provenance D3: one test-author dispatch segment's reads.
+AUTHOR_READS_EVENT = "author-reads"
 
 NON_GATE_EVENTS = frozenset({
     "merge", "taint", "taint-clear", "review", TASK_BASELINE_EVENT,
@@ -11820,6 +12002,8 @@ NON_GATE_EVENTS = frozenset({
     ACCEPTANCE_EVENT,
     # split-test-author D4: the authored-test lifecycle, never a gate run.
     TESTS_HANDOFF_EVENT, TESTS_PLACED_EVENT, TEST_DEFECT_EVENT, TEST_DEFENCE_EVENT,
+    # author-read-provenance D3: what the test author read, never a gate run.
+    AUTHOR_READS_EVENT,
     # merge-pull-request D4: the implementer's readiness, never a gate run.
     READY_EVENT,
     # retry-budget D3/D4: a lesson and a fresh restart, never a gate run.
@@ -18638,6 +18822,12 @@ def _build_parser() -> argparse.ArgumentParser:
     sp_ta = tests_sub.add_parser("adopt", help="copy the approved preflight snapshot's tests into the holding area for every task whose inputs have not moved; prints adopted:, stale: and present: lines")
     sp_ta.add_argument("change")
     sp_ta.set_defaults(fn=cmd_tests)
+    tests_sub.add_parser(
+        "reads",
+        help="internal: called only by the bundled hook (hooks/record-author-reads.sh); "
+             "under loop.author-reads: record, logs a test-author tool call or stop "
+             "payload from stdin and closes it into an `author-reads` row",
+    )
 
     sp = sub.add_parser("plan", help="the plan preflight: check a plan, its tier and digest, its rounds and their record, and the preflight store")
     plan_sub = sp.add_subparsers(dest="plan_cmd", required=True)
@@ -18904,6 +19094,11 @@ def main() -> int:
         # git hooks ask it first, in any repository, with or without a
         # manifest, and it reads nothing but the manifest's one key.
         return cmd_agent_session(_repo_root())
+    if args.cmd == "tests" and getattr(args, "tests_cmd", None) == "reads":
+        # Special-cased ahead of everything (author-read-provenance D3): the
+        # hook runs it from any directory, and the repository and manifest
+        # are the payload `cwd`'s, never the process cwd's.
+        return cmd_tests_reads()
     if args.cmd not in ("doctor", "migrate-name"):
         # Design D2 of the earlier name's expiry: from 0.9.0 nothing reads
         # the earlier state directory, so a project still holding it (alone

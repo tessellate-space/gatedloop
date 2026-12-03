@@ -5171,6 +5171,31 @@
   "help_in_parent": "move one task's held tests onto their real paths (a `tests-placed` row)",
   "prog": "gates tests place"
  },
+ "tests reads": {
+  "args": [
+   {
+    "action": "_HelpAction",
+    "choices": null,
+    "const": null,
+    "default": "==SUPPRESS==",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "formatter_class": "HelpFormatter",
+  "help_in_parent": "internal: called only by the bundled hook (hooks/record-author-reads.sh); under loop.author-reads: record, logs a test-author tool call or stop payload from stdin and closes it into an `author-reads` row",
+  "prog": "gates tests reads"
+ },
  "tests show": {
   "args": [
    {
