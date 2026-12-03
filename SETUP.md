@@ -89,7 +89,7 @@ The workflow runs `gates run <gate>` and reads its **oracle**. Three terms, used
 | `verify` | no | change completion | Spec → behavior/acceptance check. |
 | `live-check` | no (per surface) | change completion (BLOCKING) | Runtime probe; runs every hot surface's `live-check`. |
 | `eval` | no | change completion (ADVISORY) | Scored pipeline; `{dataset}`/`{score}` filled from `gates run eval <dataset> <score>`. Never blocks. |
-| `confirm` | no | the merge step's step 5, on the merged tree (BLOCKING) | Your "bring the merged tree up and smoke it" recipe. A red or exit-75 `confirm` stops the merge before anything is pushed; undeclared, step 5 is skipped with a note. |
+| `confirm` | no | the merge step's step 5, on the merged tree (BLOCKING) | Your "bring the merged tree up and smoke it" recipe. A red or exit-75 `confirm` stops the merge before anything is pushed; undeclared, step 5 is skipped with a note. A surface may scope it over the merged diff ("Scoped `ci`/`unit`/`confirm`"), and its row records the scope that ran. |
 
 Optional gates that are absent are **skipped cleanly** — not an error. A missing **required** gate (`ci`) fails loud at `gates validate`.
 
@@ -569,7 +569,7 @@ gates stats --cost                                               # price the rec
 
 **The budget is enforced in code.** With `loop.token-budget` declared (a positive integer, or `gates validate` fails), task-bearing `gates run unit` and `gates run ci` sum every usage row of the change, counting input, output, cache-read and cache-write across every model. At or above the budget they exit 1 without running the gate, naming the budget, the recorded spend and `gates halt record budget --task <N.M>`. The loop halts with cause `budget`. It never retries and never restarts, because the spend belongs to the change. The merge's unscoped `ci` and a run with no task are never budgeted. Without the key, no budget applies. **The lag:** only recorded rows count, and the task in flight is recorded at its commit or the session stop, so a change can overshoot by up to one task's spend in one session. The refusal says so.
 
-### Scoped `ci`/`unit` — per-task gate cost proportional to what a task touched
+### Scoped `ci`/`unit`/`confirm` — gate cost proportional to what a change touched
 
 A surface MAY declare its own `ci`/`unit` command, cheaper than the aggregate one:
 
@@ -597,7 +597,7 @@ pattern matches every path (`match: "**"`) is ignored when deciding whether the 
 is single-surface — most manifests declare one, and counting it would make every
 diff look "multi-surface" and silently disable scoping forever. `gates validate`
 notes this exclusion, and rejects a `gates:` override naming a gate that isn't
-`ci`/`unit`, or that has no matching global declaration to narrow from.
+`ci`/`unit`/`confirm`, or that has no matching global declaration to narrow from.
 
 **An unmatched path errs full, catch-all or not.** A changed path that no
 non-catch-all surface matches counts as unmatched even when a catch-all surface
@@ -641,6 +641,34 @@ running it too would cost more than the run it undercuts. A union marker is a sc
 marker: it allows a task commit, and never satisfies READY under `loop.ci-at: ready`,
 the merge's unscoped-`ci` requirement or the audit's vouching. `gates validate` fails on
 any value other than `single` or `union`, naming the key and both values.
+
+**A surface may scope `confirm` too.** A merge that touches only the docs rarely needs
+the full bring-it-up-and-smoke-it run, so a surface may declare a cheaper `confirm`:
+
+```yaml
+gates:
+  confirm: "<your full smoke of the merged tree>"
+surfaces:
+  - name: docs
+    match: ["docs/**", "*.md"]
+    gates:
+      confirm: "<a light check, such as a link check>"
+```
+
+`gates merge` step 5 selects over the **merged diff**: what the merge adds to the target
+(`git diff --name-only <target's tip> HEAD`), without the loop's own state under
+`.gatedloop/` and the change's own `openspec/changes/<change>/tasks.md`. The rule is
+`ci`'s under `loop.ci-scope: single`: exactly one non-catch-all hot surface declaring a
+`confirm` override, with no unmatched path, runs that override; anything else runs the
+global `confirm`. There is no union, so a two-surface merge runs the global `confirm`. A
+diff git cannot read runs the global `confirm` and says why. Outside a merge,
+`gates run confirm --changed <paths>` selects the same way over the paths you name; with
+no `--changed` it runs the global `confirm` (`confirm[full] — no changed set`). The
+announcement and the `confirm` row name the scope that ran (`confirm[docs]`,
+`confirm[full]`). A `confirm` override must have a global `confirm` to narrow from, and
+`gates validate` refuses one on a catch-all surface (`match: "**"`): selection ignores
+catch-all surfaces, so it could never run. Declare it on a surface that matches the paths
+it should cover.
 
 **Recording send-backs is opt-in: `loop.plan-returns: record | skip`** (default `skip`). Under `record`, the propose and planner prompts record each send-back by a human or a non-checker session with `gates plan returned` before amending the plan, so the sender's exact words land in the change's ledger, which is committed and pushed with the plan and visible in the plan PR. Under `skip`, nothing is recorded. The shim's commands run whatever it says. `gates validate` fails on any other value, naming `loop.plan-returns` and both values (`record`/`skip`, never `on`/`off`, for `plan-preflight`'s reason); `gates plan check --json` reports the effective value as `returns`; `/gatedloop:upgrade` offers it once.
 
@@ -1181,7 +1209,10 @@ gates:
 ```
 
 The plugin never reads its body. Undeclared, step 5 is skipped with a note — not a
-failure.
+failure. A surface may scope it: step 5 selects over the merged diff, err-full, and runs
+a surface's own `confirm` only when that one surface is hot ("Scoped
+`ci`/`unit`/`confirm`" above). The step's message and the `confirm` row name the scope
+that ran (`confirm[docs]`, or `confirm[full]` for the global).
 
 **What stays yours.** The environment `confirm` and `live-check` run on, and whatever
 brings it up and down, are the project's: put those steps in the command body or its
