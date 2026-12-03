@@ -4419,11 +4419,12 @@ def _status_description(stores: list[Path], gate: str, sha: str, normalized: str
     )
 
 
-def _publish_marker_status(root: Path, gate: str, ref: str, stores: list[Path] | None = None) -> str:
+def _publish_marker_status(m: dict, root: Path, gate: str, ref: str,
+                           stores: list[Path] | None = None) -> str:
     """Post `gatedloop/<gate>` on `ref` (design D1). The local marker is
     checked before the forge is contacted, so a refusal never posts."""
     if gate == TESTS_STATUS_GATE:
-        return _publish_tests_status(root, ref)
+        return _publish_tests_status(m, root, ref)
     sha, normalized = _resolve_commit_or_refuse(root, ref)
     description = _status_description(stores or [root], gate, sha, normalized)
     _post_status(root, _forge_repo(root), sha, gate, "success", description)
@@ -4448,13 +4449,13 @@ def _active_changes_at(root: Path, sha: str) -> list[str]:
     return sorted(n for n in out.stdout.split() if n and n != "archive")
 
 
-def _publish_tests_status(root: Path, ref: str) -> str:
+def _publish_tests_status(m: dict, root: Path, ref: str) -> str:
     """Post `gatedloop/tests` on `ref` from the lock evaluated at its tree,
     for every active change it carries: success naming the tree when the
     lock holds (saying so when there are no authored tests), failure naming
     the first offending path otherwise -- posted, then refused (exit 1)."""
     sha, normalized = _resolve_commit_or_refuse(root, ref)
-    results = [_lock_at_commit(root, change, sha) for change in _active_changes_at(root, sha)]
+    results = [_lock_at_commit(root, change, sha, m=m) for change in _active_changes_at(root, sha)]
     broken = [r for r in results if r.problems]
     repo = _forge_repo(root)
     if broken:
@@ -4528,7 +4529,7 @@ def cmd_marker(m: dict, root: Path, args) -> int:
     """`gates marker publish|check-remote` (design D1)."""
     try:
         if args.marker_cmd == "publish":
-            _publish_marker_status(root, args.gate, args.sha or "HEAD")
+            _publish_marker_status(m, root, args.gate, args.sha or "HEAD")
             return 0
         if args.marker_cmd == "check-remote":
             print(_check_remote_status(root, args.gate, args.sha))
@@ -8136,6 +8137,69 @@ def _tree_blobs(root: Path, commit: str) -> dict[str, str] | None:
     return entries
 
 
+def _preserve_ref_problems(root: Path, ref: str, rows: list[dict], preserve: dict,
+                           completion: _Completion, m: dict | None) -> list[str]:
+    """preserve-oracle D5: 4a and 4b from commits alone, per preserve task at
+    C, the walked commit that ticks it. 4a runs from the last earlier walked
+    commit ticking another task (or the seed) to C, with the ledger C
+    carries; 4b needs a passing run of the task's gate after its task start
+    in that same ledger, with no tree comparison. A task not ticked, or
+    ticked at the seed, is not judged; a walk that could not run refuses for
+    a task checked at `ref`."""
+    problems: list[str] = []
+    for task, oracle in sorted(preserve.items()):
+        label = _preserve_label(task, oracle)
+        if not completion.walked:
+            if task in completion.checked_at_ref:
+                problems.append(
+                    f"{label} and checked at {ref}, but the lock could not walk the "
+                    f"branch's commits up to {ref} (no resolvable merge target, or a "
+                    "merge-base the clone lacks, as in a shallow clone) — a preserve task "
+                    "is judged at the commit that ticks it, so the check refuses rather "
+                    "than reading that as no change"
+                )
+            continue
+        k = completion.tick_at.get(task)
+        if k is None or k >= len(completion.commits):
+            continue
+        c = completion.commits[k]
+        carried = [r for i, r in enumerate(rows)
+                   if i < len(completion.row_at) and completion.row_at[i] <= k]
+        ledger_paths, patterns, errs = _preserve_test_paths(root, task, oracle, carried, m)
+        if errs:
+            problems.extend(errs)
+            continue
+
+        def counts(path: str, _l=ledger_paths, _p=patterns) -> bool:
+            return _counts_as_test_path(path, _l, _p)
+
+        start = max([j for t, j in completion.tick_at.items() if t != task and j < k],
+                    default=0)
+        for commit in completion.commits[start + 1:k + 1]:
+            changed, readable = _commit_test_changes(root, commit, counts)
+            if not readable:
+                problems.append(f"{label}, but git could not list a tree of {commit[:12]} — "
+                                "refusing rather than reading it as no change")
+                break
+            where = (f"in {commit[:12]}, the commit that ticks it" if commit == c
+                     else f"in {commit[:12]}, before {c[:12]} ticks it")
+            for path, kind in changed:
+                problems.append(_preserve_change_problem(path, kind, task, oracle, where))
+        gate = oracle["gate"]
+        start_row = max((i for i, r in enumerate(carried)
+                         if r.get("gate") == TASK_BASELINE_EVENT and r.get("task") == task),
+                        default=None)
+        after = carried[start_row + 1:] if start_row is not None else carried
+        if not any(_gate_verdict_row(r, task, gate) and r.get("exit") == 0 for r in after):
+            problems.append(
+                f"{label}: the ledger {c[:12]} carries (the commit that ticks it) records "
+                f"no passing `gates run {gate} --task {task}` after the task started — run "
+                "it with the task's changes and its tick staged before the commit (a "
+                "precondition failure, exit 75, is not a run)"
+            )
+    return problems
+
+
 class _LockAtCommit:
     """The lock evaluated at one commit (test-lock-remote-check D1/D2):
     `handoff` False means no authored tests to verify; `problems` empty
@@ -8164,7 +8228,9 @@ def _lock_at_commit(root: Path, change: str, ref: str, m: dict | None = None) ->
     """The lock's conditions against `ref`'s tree and the change's ledger as
     `ref` carries it (plus the uncommitted rows of a worktree holding `ref`,
     when it is a branch -- `_change_ledger_rows`). Raises `_ForgeRefusal`
-    when git cannot answer: refused, never read as a pass."""
+    when git cannot answer: refused, never read as a pass. `m` is the
+    manifest, read only where the plan has a preserve task (preserve-oracle
+    D5)."""
     sha = _rev(root, ref)
     if sha is None:
         raise _ForgeRefusal(f"gatedloop: tests check — '{ref}' is not a commit in this repository.")
@@ -8179,10 +8245,16 @@ def _lock_at_commit(root: Path, change: str, ref: str, m: dict | None = None) ->
             "rather than reporting a pass."
         )
     problems = _lock_problems(root, change, rows, state, blobs, None, at=sha, m=m)
+    preserve = {t: o for t, o in _oracles_in_tree(root, change, blobs).items()
+                if (o or {}).get("preserve")}
     try:
-        active = _active_placements(rows, _lock_completion(root, change, rows, sha))
+        completion = _lock_completion(root, change, rows, sha, preserve=bool(preserve))
+        active = _active_placements(rows, completion)
     except _LedgerRewritten:
+        completion = None
         active = _active_placements(rows)  # the refusal is already in `problems`
+    if preserve and completion is not None:
+        problems.extend(_preserve_ref_problems(root, ref, rows, preserve, completion, m))
     tasks = set(state["tests"]) | set(state["no_behaviour"]) | set(active)
     return _LockAtCommit(change, sha, True, problems, sorted(active),
                          sorted(t for t in tasks if t not in active))
@@ -14877,7 +14949,7 @@ def _push_tree_problems(m: dict, root: Path, sha: str, changes: list[str]) -> li
         if _taint_unresolved(change_rows[change]):
             problems.append(_taint_refusal(change, change_rows[change], root))
         try:
-            lock = _lock_at_commit(root, change, sha)
+            lock = _lock_at_commit(root, change, sha, m=m)
         except _ForgeRefusal as refusal:
             problems.append(refusal.message)
         else:
@@ -16766,7 +16838,7 @@ def _merge_prove_head(m: dict, root: Path, change: str, require_acceptance: bool
     # test-lock-remote-check D3: the authored-test lock holds at the head,
     # in both modes -- the commit hooks saw only what was committed through them.
     try:
-        lock = _lock_at_commit(root, change, f"refs/heads/{change}")
+        lock = _lock_at_commit(root, change, f"refs/heads/{change}", m=m)
     except _ForgeRefusal as refusal:
         problems.append(refusal.message)
     else:
@@ -17313,7 +17385,7 @@ def _merge_pr_steps(m: dict, root: Path, change: str) -> int:
     stores = _marker_stores(root, change)
     try:
         for gate in ("live-check", "ci"):
-            _publish_marker_status(root, gate, head, stores)
+            _publish_marker_status(m, root, gate, head, stores)
     except _ForgeRefusal as refusal:
         raise _MergeHalt(
             3, f"{refusal.message}\n  The branch is pushed; no pull request was opened or "
