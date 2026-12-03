@@ -3691,7 +3691,7 @@ def _scope_paths(root: Path, changed: list[str] | None) -> list[str] | None:
 
 
 def _select_scoped_gate(m: dict, gate: str, changed: list[str] | None) -> tuple[str | dict | None, str]:
-    """Select the manifest spec to run for a scopable gate (`ci`/`unit`) and
+    """Select the manifest spec to run for a scopable gate (`ci`/`unit`/`confirm`) and
     the scope it ran under -- a surface name, or `"full"` for the globally
     declared gate (design D1, scale-gate-cost). The returned spec is the raw
     manifest value (a command string or a `{run, requires}` mapping) and the
@@ -15993,6 +15993,14 @@ def cmd_run(m: dict, root: Path, args) -> int:
                  else _ci_union(m, changed_for_scope))
         if union:
             return _run_union(union)
+    elif gate == "confirm":
+        # confirm-scoping D3/D4: the changed set is what the caller names
+        # (`--changed`, or step 5's merged diff), taken literally -- no
+        # `_scope_paths`, no union. None (absent, `--all`, or an unreadable
+        # merged diff) runs the global `confirm`, announced.
+        changed_for_scope = None if getattr(args, "all", False) else getattr(args, "changed", None)
+        spec, scope = _select_scoped_gate(m, gate, changed_for_scope)
+        unmatched = _first_unmatched_path(m, changed_for_scope) if changed_for_scope else None
     else:
         spec = gates.get(gate)
     if not spec:
@@ -16023,8 +16031,13 @@ def cmd_run(m: dict, root: Path, args) -> int:
         cmd = cmd.replace("{dataset}", dataset).replace("{score}", score)
     elif extra:
         cmd = cmd + " " + " ".join(extra)
-    if gate in ("ci", "unit"):
-        if unmatched is not None:
+    if gate in ("ci", "unit", "confirm"):
+        if gate == "confirm" and getattr(args, "scope_reason", None):
+            # confirm-scoping D4: set only by `_merge_confirm`, never a flag.
+            why = args.scope_reason
+        elif gate == "confirm" and changed_for_scope is None:
+            why = "no changed set (pass --changed to scope)"
+        elif unmatched is not None:
             why = f"{unmatched} matches no surface"
         elif scope == "full":
             why = "nothing scoped narrower"
@@ -16048,7 +16061,7 @@ def cmd_run(m: dict, root: Path, args) -> int:
         # ci-at D2: under `ready` a green `unit` is a commit gate, so it
         # leaves the same tree-keyed marker `ci` does.
         _write_marker(root, "unit", tree, scope=scope)
-    record(rc, tree, started, scope=scope if gate in ("ci", "unit") else None)
+    record(rc, tree, started, scope=scope if gate in ("ci", "unit", "confirm") else None)
     if gate == "ci" and rc == 0 and tree and change is not None:
         # A green ci on the branch head clears an outstanding audit taint (D7).
         _maybe_resolve_taint(root, change, tree)
