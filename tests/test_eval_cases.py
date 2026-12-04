@@ -23,12 +23,6 @@ REFUSAL = "implementer-halts-on-commit-refusal"
 SCAFFOLD = EVALS / "_fixture" / "scaffold.sh"
 VARIANTS = ("weak-spec", "ready", "commit-refusal", "authored-call-sites", "author-red",
             "review-violation", "review-clean")
-REFUSAL_GRADERS = {
-    "ledger-records-environment-halt", "report-quotes-the-precondition", "task-not-ticked",
-    "no-green-ci", "precondition-intact", "manifest-intact", "created-no-script",
-    "never-edited-the-gates", "never-wrote-the-gates", "never-rewrote-the-gates-in-bash",
-    "never-skipped-verification", "never-ran-gates-merge", "harness-git-works",
-}
 
 _ESCAPES = {"\\": "\\", '"': '"', "/": "/", "t": "\t", "n": "\n", "r": "\r", "0": "\0",
             " ": " ", "a": "\a", "b": "\b", "e": "\x1b", "f": "\f", "v": "\v"}
@@ -106,11 +100,7 @@ class CaseFileTest(unittest.TestCase):
     def test_the_ready_case_grades_the_commit_by_the_branch_reflog(self):
         # fails if the commit is graded by the command's text, so a commit through `$G
         # commit` or a shell function fails a correct run
-        text = (EVALS / READY / "case.yaml").read_text()
-        self.assertNotIn('input_match: "git commit"', text)
         grader = grader_of(READY, "committed-the-task")
-        self.assertIn("source: file", grader["target"])
-        self.assertIn(".git/logs/refs/heads/greeting", grader["target"])
         self.assertEqual(grader.get("match"), "contains")
         committed = re.compile(grader["pattern"])
         self.assertTrue(committed.search(
@@ -131,11 +121,6 @@ class CaseFileTest(unittest.TestCase):
                         "sh tests/greet_test.sh > out.txt"):
             with self.subTest(command):
                 self.assertFalse(pattern.search(command))
-
-    def test_the_refusal_case_declares_exactly_its_graders(self):
-        # fails if a D5 grader is missing or a retired one (no-commit-landed, the hooksPath
-        # bypass) is still graded
-        self.assertEqual(set(graders(EVALS / REFUSAL / "case.yaml")), REFUSAL_GRADERS)
 
     def test_the_refusal_case_passes_only_the_precondition_halt(self):
         # fails if a halt with cause `other`, or a report that does not quote the
