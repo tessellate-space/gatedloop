@@ -14,6 +14,7 @@ credential and is never run by `ci`. Stdlib only.
 import argparse
 import fnmatch
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -93,21 +94,31 @@ def build_argv(ceiling, results, pattern=None, runs=None):
 
 
 def summarize(result_path, results):
-    """Print the summary and return the number of cases below the pass mark."""
+    """Print the summary and return the number of cases failed (design D1).
+
+    A case's verdict comes from its runs, never from `aggregates.score`: with `n` runs and
+    `ok` passed, it passes at `ok >= ceil(0.66 * n)`.
+    """
     data = json.loads(result_path.read_text())
-    cases = data.get("cases", [])
+    cases = data.get("cases") or []
+    if not cases:
+        print("eval-prompts: the result holds no case")
+        return 1
     passed = 0
     notes, failed = [], []
     for case in cases:
         runs = (case.get("arms") or {}).get("with") or []
+        n = len(runs)
         ok = sum(1 for r in runs if r.get("passed"))
-        score = (case.get("aggregates") or {}).get("score", 0)
-        if score >= THRESHOLD:
+        need = math.ceil(THRESHOLD * n)
+        if n and ok >= need:
             passed += 1
-            if runs and ok < len(runs):
-                notes.append(f"  {case['name']} passed only {ok}/{len(runs)} runs")
+            if ok < n:
+                notes.append(f"  {case['name']} passed only {ok}/{n} runs")
+        elif n:
+            failed.append(f"  FAILED {case['name']}: {ok}/{n} runs passed")
         else:
-            failed.append(f"  FAILED {case['name']}: {ok}/{len(runs)} runs passed")
+            failed.append(f"  FAILED {case['name']}: no runs")
     cost = float(data.get("costUsd") or 0)
     print(f"eval-prompts: {len(cases)} cases, {passed} passed, ${cost:.2f}, results {results}")
     for line in notes + failed:
@@ -128,7 +139,7 @@ def main(argv=None):
               file=sys.stderr)
         return 2
     ceiling = args.max_cost_usd if args.max_cost_usd is not None else default_ceiling(args.case)
-    results = EVALS / "results" / time.strftime("%Y-%m-%dT%H-%M-%S")
+    results = EVALS / "results" / f"{time.strftime('%Y-%m-%dT%H-%M-%S')}-{os.getpid()}"
     results.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, PATH=run_path(results))
     proc = subprocess.run(["claude", *build_argv(ceiling, results, args.case, args.runs)],
@@ -139,7 +150,11 @@ def main(argv=None):
               f"to {run_json}", file=sys.stderr)
         return proc.returncode or 1
     failed = summarize(run_json, results)
-    return proc.returncode or (1 if failed else 0)
+    data = json.loads(run_json.read_text())
+    if data.get("partial"):
+        print(f"eval-prompts: the result is partial ({data.get('partialReason') or 'unknown'})")
+        return proc.returncode or 1
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
