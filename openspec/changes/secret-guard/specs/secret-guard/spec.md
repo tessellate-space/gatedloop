@@ -218,9 +218,21 @@ The implementer (`agents/tdd-implementer.md` and `skills/tdd-apply/SKILL.md`), `
 - **WHEN** `gates secrets mode` prints `refuse` and a tool's output that is not a file's content shows the prefix `ghp_`
 - **THEN** the implementer halts with cause `secret-exposure` and detail `read github-token via <tool>`
 
+#### Scenario: Gate output never triggers the read halt
+- **WHEN** under `refuse` the output of `gates run unit` shows the prefix `ghp_` from a test's fake built from parts
+- **THEN** the implementer goes on and records no halt (maintainer decision, 2026-12-04)
+
+#### Scenario: Multi-file output halts on the prefix alone
+- **WHEN** under `refuse` a grep across several files prints a line showing the prefix `AKIA`
+- **THEN** the implementer halts with cause `secret-exposure` and detail `read aws-access-key-id via <tool>`, without running `gates secrets check --file`
+
 #### Scenario: The same read under skip does not halt
 - **WHEN** `gates secrets mode` prints `skip` and a tool's output shows the prefix `ghp_`
 - **THEN** the implementer goes on and records no halt
+
+#### Scenario: A single-file read with a live credential halts
+- **WHEN** under `refuse` the implementer Reads `src/settings.py` and `gates secrets check --file src/settings.py` prints `src/settings.py:4 known-value (DB_PASSWORD)`
+- **THEN** it halts with cause `secret-exposure` and detail `read DB_PASSWORD via Read`, commits the halt row alone, and reports with a clean tree
 
 #### Scenario: A fixture read under an allow glob does not halt
 - **WHEN** under `refuse` the implementer reads a file under `tests/fixtures/` holding a pattern-shaped value, with `allow: ["tests/fixtures/**"]`
