@@ -1,0 +1,1 @@
+Docs only: prose edits to evals/README.md and RELEASING.md change no behaviour; the plan tags it oracle none and its checks (scripts/release docs, no tracked mention of the retired case) are run by hand, not tests.
