@@ -1,99 +1,18 @@
 """scripts/eval-prompts: the flags it builds, the --max-cost-usd override, --case with a
 scaled ceiling, and the summary line parsed from a recorded `--json` result.
 
-The model runs are never made: a fake `claude` first on PATH records its argv and writes a
-recorded result where `--json` points. The recorded result has the shape `claude plugin eval
---json` really emits (Claude Code 2.1.328, captured in evals/README.md): {schemaVersion, costUsd,
-aggregates: {casesTotal, casesPassed, overallScore, overallPassRate}, cases: [{name,
-aggregates: {score, passRate}, arms: {with: [{score, passed, costUsd, judgeCostUsd, turns,
-error}]}}]}.
+The model runs are never made: every run goes through the shared fixture in
+tests/_eval_fixture.py, whose fake `claude` is the only `claude` on the PATH the wrapper
+runs on, records its argv and writes a recorded result where `--json` points. A run that
+does not reach the fake fails its test. The recorded result has the shape `claude plugin
+eval --json` really emits (Claude Code 2.1.328, captured in evals/README.md).
 """
-import json
-import os
-import re
-import shutil
-import subprocess
-import sys
-import tempfile
 import unittest
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-SCRIPT = ROOT / "scripts" / "eval-prompts"
-
-FAKE_CLAUDE = """#!{python}
-import json, os, sys
-with open(os.environ["FAKE_ARGV_OUT"], "w") as fh:
-    json.dump(sys.argv[1:], fh)
-argv = sys.argv[1:]
-if "--json" in argv and os.environ.get("FAKE_RESULT"):
-    with open(argv[argv.index("--json") + 1], "w") as out, open(os.environ["FAKE_RESULT"]) as src:
-        out.write(src.read())
-sys.exit(int(os.environ.get("FAKE_EXIT", "0")))
-"""
+from _eval_fixture import EvalWrapperCase, case
 
 
-def case(name, passed_runs, total_runs=3, cost=0.10):
-    runs = [{"score": 1.0 if i < passed_runs else 0.0, "passed": i < passed_runs,
-             "costUsd": cost, "judgeCostUsd": 0.0, "turns": 4, "error": None}
-            for i in range(total_runs)]
-    rate = round(passed_runs / total_runs, 3)
-    return {"name": name, "aggregates": {"score": rate, "passRate": rate},
-            "arms": {"with": runs}}
-
-
-def result(cases, threshold=0.66):
-    passed = sum(1 for c in cases if c["aggregates"]["score"] >= threshold)
-    cost = sum(r["costUsd"] + r["judgeCostUsd"] for c in cases for r in c["arms"]["with"])
-    return {"schemaVersion": 1, "costUsd": round(cost, 4),
-            "aggregates": {"casesTotal": len(cases), "casesPassed": passed,
-                           "overallScore": 1.0, "overallPassRate": 1.0},
-            "cases": cases}
-
-
-class EvalPromptsTest(unittest.TestCase):
-    def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.tmp, True)
-        bindir = self.tmp / "bin"
-        bindir.mkdir()
-        fake = bindir / "claude"
-        fake.write_text(FAKE_CLAUDE.format(python=sys.executable))
-        fake.chmod(0o755)
-        self.argv_out = self.tmp / "argv.json"
-        self.bindir = bindir
-
-    def run_wrapper(self, *args, cases=None, fake_exit=0):
-        env = dict(os.environ)
-        env.pop("CLAUDECODE", None)  # explicit: never inherit an agent session
-        env["PATH"] = f"{self.bindir}{os.pathsep}{env['PATH']}"
-        env["FAKE_ARGV_OUT"] = str(self.argv_out)
-        env["FAKE_EXIT"] = str(fake_exit)
-        env.pop("FAKE_RESULT", None)
-        if cases is not None:
-            recorded = self.tmp / "recorded.json"
-            recorded.write_text(json.dumps(result(cases)))
-            env["FAKE_RESULT"] = str(recorded)
-        proc = subprocess.run([sys.executable, str(SCRIPT), *args], cwd=ROOT, env=env,
-                              capture_output=True, text=True, timeout=60)
-        self.cleanup_results(proc.stdout)
-        return proc
-
-    def cleanup_results(self, stdout):
-        match = re.search(r"results (\S+)", stdout)
-        if match:
-            path = Path(match.group(1))
-            path = path if path.is_absolute() else ROOT / path
-            if path.is_dir() and "results" in path.parts:
-                shutil.rmtree(path, ignore_errors=True)
-
-    def argv(self):
-        return json.loads(self.argv_out.read_text())
-
-    @staticmethod
-    def value_of(argv, flag):
-        return argv[argv.index(flag) + 1]
-
+class EvalPromptsTest(EvalWrapperCase):
     def ceiling(self, *args):
         proc = self.run_wrapper(*args, cases=[case("a", 3)])
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
