@@ -93,11 +93,25 @@ def build_argv(ceiling, results, pattern=None, runs=None):
     return argv
 
 
-def summarize(result_path, results):
-    """Print the summary and return the number of cases failed (design D1).
+def harness_cause(run):
+    """What broke the environment in this run, or None when nothing did (design D2).
 
-    A case's verdict comes from its runs, never from `aggregates.score`: with `n` runs and
-    `ok` passed, it passes at `ok >= ceil(0.66 * n)`.
+    A run is a harness run when a `harness-*` grader failed or its `error` is set.
+    """
+    for grader in run.get("graders") or []:
+        name = str(grader.get("name") or "")
+        if name.startswith("harness-") and grader.get("passed") is False:
+            return name
+    return run.get("error") or None
+
+
+def summarize(result_path, results):
+    """Print the summary and return the wrapper's verdict: 1 on a failed case, 3 on a
+    `HARNESS` one, else 0.
+
+    A case's verdict comes from its runs, never from `aggregates.score` (design D1): with
+    `n` runs, `ok` passed and not harness, `h` harness runs, it passes at
+    `ok >= ceil(0.66 * n)`, fails when `ok + h` cannot reach it, and is `HARNESS` between.
     """
     data = json.loads(result_path.read_text())
     cases = data.get("cases") or []
@@ -105,25 +119,34 @@ def summarize(result_path, results):
         print("eval-prompts: the result holds no case")
         return 1
     passed = 0
-    notes, failed = [], []
+    notes, harness, failed = [], [], []
     for case in cases:
         runs = (case.get("arms") or {}).get("with") or []
         n = len(runs)
-        ok = sum(1 for r in runs if r.get("passed"))
+        causes = [harness_cause(r) for r in runs]
+        h = sum(1 for c in causes if c)
+        ok = sum(1 for r, c in zip(runs, causes) if r.get("passed") and not c)
         need = math.ceil(THRESHOLD * n)
-        if n and ok >= need:
+        tail = f"; {h} broke the environment" if h else ""
+        name = case["name"]
+        if not n:
+            failed.append(f"  FAILED {name}: no runs")
+        elif ok >= need:
             passed += 1
             if ok < n:
-                notes.append(f"  {case['name']} passed only {ok}/{n} runs")
-        elif n:
-            failed.append(f"  FAILED {case['name']}: {ok}/{n} runs passed")
+                notes.append(f"  {name} passed only {ok}/{n} runs{tail}")
+        elif ok + h < need:
+            failed.append(f"  FAILED {name}: {ok}/{n} runs passed{tail}")
         else:
-            failed.append(f"  FAILED {case['name']}: no runs")
+            cause = next(c for c in causes if c)
+            harness.append(f"  HARNESS {name}: {ok}/{n} runs passed, "
+                           f"{h} broke the environment ({cause})")
     cost = float(data.get("costUsd") or 0)
-    print(f"eval-prompts: {len(cases)} cases, {passed} passed, ${cost:.2f}, results {results}")
-    for line in notes + failed:
+    print(f"eval-prompts: {len(cases)} cases, {passed} passed, {len(harness)} harness, "
+          f"${cost:.2f}, results {results}")
+    for line in notes + harness + failed:
         print(line)
-    return len(failed)
+    return 1 if failed else 3 if harness else 0
 
 
 def main(argv=None):
@@ -149,12 +172,12 @@ def main(argv=None):
         print(f"eval-prompts: claude plugin eval exited {proc.returncode} and wrote no result "
               f"to {run_json}", file=sys.stderr)
         return proc.returncode or 1
-    failed = summarize(run_json, results)
+    verdict = summarize(run_json, results)
     data = json.loads(run_json.read_text())
     if data.get("partial"):
         print(f"eval-prompts: the result is partial ({data.get('partialReason') or 'unknown'})")
         return proc.returncode or 1
-    return 1 if failed else 0
+    return verdict
 
 
 if __name__ == "__main__":
