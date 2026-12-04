@@ -22,6 +22,10 @@ The secret scan SHALL refuse anything only when the manifest sets `loop.secret-s
 - **WHEN** a manifest sets `loop.secret-scan: on`
 - **THEN** `gates validate` exits 1, naming `refuse` and `skip`
 
+#### Scenario: A relative fingerprint path from a lane
+- **WHEN** `fingerprints` is a relative path to an ignored file in the main checkout, and the scan or `gates validate` runs in a linked worktree
+- **THEN** the path resolves to the main checkout's file and is accepted
+
 #### Scenario: Fingerprint file tracked by git
 - **WHEN** `loop.secret-scan.fingerprints` names a path inside the repository that `git check-ignore` does not ignore
 - **THEN** `gates validate` exits 1 naming the path and saying it must be ignored or outside the repository
@@ -128,11 +132,15 @@ Under `refuse`, `gates discipline check-commit` SHALL scan the lines the staged 
 
 ### Requirement: Under refuse, commits require the git pre-commit hook
 
-Under `refuse`, `gates discipline check-commit` SHALL refuse every commit while the git `pre-commit` hook is not wired, before scanning, with the input-refusal prefix and no ledger row.
+Under `refuse`, inside an agent session, `gates discipline check-commit` SHALL refuse every commit while the git `pre-commit` hook is not wired, before scanning, with the input-refusal prefix and no ledger row. Outside an agent session it SHALL skip the hook check and still scan.
 
 #### Scenario: The git pre-commit hook is required
-- **WHEN** under `refuse` a commit is checked in a repository whose git `pre-commit` hook is not installed
+- **WHEN** under `refuse`, in an agent session, a commit is checked in a repository whose git `pre-commit` hook is not installed
 - **THEN** it is refused with `gatedloop: secret scan cannot run — ` naming the hook's state and `gates hook install`, at every grade, and no row is written
+
+#### Scenario: Outside an agent session the hook is not required
+- **WHEN** under `refuse`, outside an agent session (for example `gates record-merged` in a forge checkout), a commit is checked with no git `pre-commit` hook installed
+- **THEN** it is not refused for the hook, and the staged scan still runs
 
 ### Requirement: A merge is scanned before anything leaves the machine
 
@@ -157,6 +165,10 @@ Under `refuse`, `gates merge` step 1 SHALL scan the change's added lines against
 #### Scenario: An unusable scan input halts the merge
 - **WHEN** `loop.secret-scan` declares a fingerprint file that is missing
 - **THEN** `gates merge` exits 1 at step 1 with `gatedloop: secret scan cannot run — ` and writes no `secret-scan` row
+
+#### Scenario: A merge commit is refused by the commit check
+- **WHEN** under `refuse`, local mode, `allow` covers `openspec/changes/**` and a change's spec text holds a credential that the archive copies into `openspec/specs/**`
+- **THEN** the archive commit is refused with `gatedloop: secret scan refused (commit):` and the target branch is unchanged
 
 #### Scenario: A change with no merge base halts the merge
 - **WHEN** under `refuse` the change branch has no common ancestor with the target
@@ -258,6 +270,14 @@ Under `refuse`, the git `pre-push` hook's check SHALL scan, for every ref a push
 - **WHEN** `gates secrets check --change <name>` runs on a branch that shares no ancestor with the integration target
 - **THEN** it exits 1 with `gatedloop: secrets check — no merge base for '<name>' (no common ancestor with <target>)` and scans nothing
 
+#### Scenario: A file in another worktree is outside
+- **WHEN** `gates secrets check --file` runs in a linked worktree on an absolute path under that worktree, and on one into the main checkout
+- **THEN** the first is reported relative to that worktree and `allow` applies to it; the second is reported as given
+
+#### Scenario: A body file with a NUL byte is scanned
+- **WHEN** `gates secrets check --pr-body` reads a file holding a NUL byte and a credential
+- **THEN** it scans the file, exits 1 naming `pull-request body`, and counts no binary file
+
 ### Requirement: Secret events reported by other tools are recorded by name
 
 `gates secrets record --kind redaction|flagged-read --name <NAME> --tool <tool> [--task N.M]` SHALL append a `secret-event` row with `outcome` the kind, `secret` the name, `tool` and `task` to the current change's ledger, under any mode. Off a change branch, with a `--name` and `--tool` it would accept, it SHALL write nothing, say so on stderr, and exit 0; a refused name or tool SHALL exit 1 on or off a change branch.
@@ -331,7 +351,7 @@ The implementer (`agents/tdd-implementer.md` and `skills/tdd-apply/SKILL.md`), `
 - **THEN** `merge-runner` halts with cause `secret-exposure`, rewrites no history, and leaves `allow` unchanged
 
 #### Scenario: A push refusal inside the merge stops the merge runner
-- **WHEN** `gates merge` passes step 1 but its push is refused with `gatedloop: secret scan refused (push):`, because a value was added and removed inside the branch
+- **WHEN** `gates merge` passes step 1 but its push is refused with `gatedloop: secret scan refused (push):` (in pull-request mode, for example, because a value was added and removed inside the branch)
 - **THEN** `merge-runner` halts with cause `secret-exposure`, not `other`, rewrites no history, and leaves `allow` unchanged
 
 #### Scenario: An unusable scan input stops the merge runner as environment
