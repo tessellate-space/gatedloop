@@ -80,7 +80,8 @@ class PromptsChangedTest(unittest.TestCase):
         self.assertEqual(data["prompts_changed"], [])
 
     def test_the_reminder_leaves_exit_code_and_suggested_level_alone(self):
-        # fails if a prompt edit turns the reminder into a refusal or moves the level
+        # fails if a prompt edit turns the reminder into a refusal or moves the level, or
+        # if the level key is renamed so the loop below compares nothing
         plain = self.clone()
         self.edit(plain, "hooks/session-brief.sh", "edit a hook")
         with_prompt = self.clone()
@@ -89,9 +90,12 @@ class PromptsChangedTest(unittest.TestCase):
         a, b = self.status(plain, "--json"), self.status(with_prompt, "--json")
         self.assertEqual(a.returncode, b.returncode)
         da, db = json.loads(a.stdout), json.loads(b.stdout)
+        compared = 0
         for key in da:
             if "level" in key or "suggest" in key:
                 self.assertEqual(da[key], db[key], key)
+                compared += 1
+        self.assertGreaterEqual(compared, 1, f"no level/suggest key in {sorted(da)}")
 
 
 if __name__ == "__main__":
