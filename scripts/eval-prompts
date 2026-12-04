@@ -24,6 +24,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 EVALS = ROOT / "evals"
+# Where the runs' `git` script lives: ignored, and readable from a run (`evals/` is not).
+EVAL_PATH_DIR = ROOT / ".gatedloop" / "out" / "eval-path"
 
 THRESHOLD = 0.66          # 2 of 3 runs pass a case
 # Per-case cost estimate in USD for one case of its kind (3 runs each), from the pilot
@@ -44,31 +46,36 @@ def case_names():
     return sorted(p.parent.name for p in EVALS.glob("*/case.yaml") if not p.parent.name.startswith("_"))
 
 
-def run_path(results):
+def run_path(git_dir, host_path=None):
     """The PATH the runs inherit, and nothing in it that could shadow `claude`.
 
     This checkout's `bin/` leads: the suite checks this checkout, and the harness appends
     the plugin's `bin/` last, so a `gates` installed earlier on the host's PATH would win (one
     that finds the plugin through $HOME fails in the run's sandbox home). On macOS
     `/usr/bin/git` is a shim that writes a cache the sandbox refuses, so every `git` call in
-    a run would fail; a real `git`, found on the PATH outside /usr/bin, leads through a
-    directory holding only a symlink to it. Never a directory of the host's own tools, which
-    may hold another `claude`.
+    a run would fail. A real `git`, found on the host's PATH outside /usr/bin, is reached
+    through `git_dir`, which holds only a script that execs it: the run's shell stats through
+    a symlink and the sandbox denies that, but finds a script (design D3). A host with no
+    such `git` gets nothing written. Never a directory of the host's own tools, which may
+    hold another `claude`.
     """
-    old = os.environ.get("PATH", "")
+    if host_path is None:
+        host_path = os.environ["PATH"]
     lead = [str(ROOT / "bin")]
-    for entry in old.split(os.pathsep):
+    usr_bin = os.path.realpath("/usr/bin")
+    for entry in host_path.split(os.pathsep):
         real = shutil.which("git", path=entry) if entry else None
-        if real and Path(real).parent != Path("/usr/bin"):
-            only_git = results / "_path"
-            only_git.mkdir(parents=True, exist_ok=True)
-            link = only_git / "git"
-            if not link.is_symlink():
-                link.symlink_to(real)
-            lead.append(str(only_git))
+        if real and os.path.realpath(entry) != usr_bin:
+            if git_dir.exists():
+                shutil.rmtree(git_dir)
+            git_dir.mkdir(parents=True)
+            script = git_dir / "git"
+            script.write_text(f"#!/bin/sh\nexec '{os.path.abspath(real)}' \"$@\"\n")
+            script.chmod(0o755)
+            lead.append(str(git_dir))
             break
-    new = os.pathsep.join(lead + [old])
-    if shutil.which("claude", path=new) != shutil.which("claude", path=old):
+    new = os.pathsep.join(lead + [host_path])
+    if shutil.which("claude", path=new) != shutil.which("claude", path=host_path):
         raise SystemExit("eval-prompts: the PATH the runs inherit resolves a different `claude`; refusing")
     return new
 
@@ -164,7 +171,8 @@ def main(argv=None):
     ceiling = args.max_cost_usd if args.max_cost_usd is not None else default_ceiling(args.case)
     results = EVALS / "results" / f"{time.strftime('%Y-%m-%dT%H-%M-%S')}-{os.getpid()}"
     results.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ, PATH=run_path(results))
+    git_dir = Path(os.environ.get("GATEDLOOP_EVAL_PATH_DIR") or EVAL_PATH_DIR)
+    env = dict(os.environ, PATH=run_path(git_dir))
     proc = subprocess.run(["claude", *build_argv(ceiling, results, args.case, args.runs)],
                           cwd=ROOT, env=env)
     run_json = results / "run.json"
