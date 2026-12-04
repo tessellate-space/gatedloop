@@ -592,3 +592,19 @@ first reported heuristic miss.
 **Against the rejection test.** Authors nothing and names no stack command, and it makes a stated guarantee enforceable.
 
 **Why not now.** A path-level deny on `Read` would need an allowlist that admits interface reads, since the brief prints no interface text, and still catches body reads inside those same files, which no path can tell apart. Choosing between a path-level refusal, an interface section in the brief and an isolated workspace needs the `interface` and outside counts the `author-reads` rows now collect (author-read-provenance D8). Promote when adopters' rows show how often the author reads outside its brief, and through which class.
+
+## Halt on a credential prefix in any tool output
+
+**What.** Under `loop.secret-scan: refuse`, have the implementer halt with `secret-exposure` when any tool output shows a credential prefix (`ghp_`, `AKIA`, `sk-ant-`, …), not only when one file's content does. This covers output that holds lines from several files (a grep across files, `git diff`, `git show`), command output, and anything else that is not a single file `gates secrets check --file` can judge.
+
+**Why it is a good fit.** A credential the agent has seen has reached its context, wherever it came from. `secret-guard` halts on a single-file read and refuses a committed or merged value, but a value printed by a multi-file command and never written to the repository passes both. Halting on it would make "a credential that reached the agent stops the run" hold for every read, not just file reads.
+
+**Against the rejection test.** Authors nothing and names no stack command, and it makes a stated guarantee enforceable.
+
+**Why not now.** Three edge cases have no settled answer, and each decides whether the rule halts runs it should not:
+
+1. **Allow-covered fixtures in multi-file output.** A grep across files can print a pattern-shaped value from a path an `allow` glob covers. With the prefix alone deciding, it halts on a fixture the commit scan accepts; exempting it needs the agent to match paths against `loop.secret-scan.allow`, or a shim check per named file.
+2. **The rule triggering on its own prompt.** The prompts that state the rule list every trigger prefix, so loading the skill or reading the plan through any command other than a single-file read would trip it, unless prompt and `gates` output are exempted, an exemption that widens what the rule misses.
+3. **Prefix matching.** Short prefixes occur inside ordinary words (`ASIA` in `EURASIA`, `ASIA_PACIFIC`). A substring match halts on them; a token-start, case-sensitive match needs a tokenisation every prompt states identically.
+
+Deferred by the maintainer out of `secret-guard` (2026-12-04). Promote with an answer to all three, preferably one where the shim, not the prompt, decides, without the shim ever taking a value as input (`secret-guard` D4).

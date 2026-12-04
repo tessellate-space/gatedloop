@@ -43,8 +43,8 @@ The shim SHALL never read `.env`, never read a value from its environment, and n
 The scan SHALL apply the shipped pattern set (`rules/secret-patterns.json`) to every scanned line, reporting at most one pattern hit per line: the first pattern in file order that matches. A pattern hit in a path matched by a `loop.secret-scan.allow` glob SHALL be reported as allowed and SHALL NOT refuse; `allow` SHALL never apply to `.gatedloop/runs/**`, commit messages, the acceptance brief, the pull-request body or a secret name.
 
 #### Scenario: The pattern file is unusable
-- **WHEN** `rules/secret-patterns.json` is missing or unparseable under `refuse`
-- **THEN** every scan refuses with `gatedloop: secret scan cannot run — ` naming the file
+- **WHEN** `rules/secret-patterns.json` is missing or unparseable
+- **THEN** every scan that runs (`gates secrets check` and `gates secrets record` under any mode, commit and merge under `refuse`) refuses with `gatedloop: secret scan cannot run — ` naming the file
 
 #### Scenario: A private key block
 - **WHEN** the staged diff adds a line `-----BEGIN OPENSSH PRIVATE KEY-----` under `refuse`
@@ -80,11 +80,15 @@ When `fingerprints` is declared, the scan SHALL hash each candidate of 8 or more
 
 ### Requirement: A declared fingerprint file must be usable
 
-A declared fingerprint file that is missing, unreadable, not JSON, of another version, or holding a malformed entry SHALL refuse every scan under `refuse`, naming the file and the problem and printing none of its content.
+A declared fingerprint file that is missing, unreadable, not JSON, of another version, or holding a malformed entry SHALL refuse every scan that runs, naming the file and the problem and printing none of its content: `gates secrets check` and `gates secrets record` under any mode, the commit and merge scans under `refuse`.
 
 #### Scenario: Declared file missing
 - **WHEN** `fingerprints` names a file that does not exist under `refuse`
 - **THEN** every commit is refused naming the file, until the file exists or the key is changed
+
+#### Scenario: Declared file missing under skip
+- **WHEN** `fingerprints` names a file that does not exist and the mode is `skip`
+- **THEN** `gates secrets check` exits 1 with `gatedloop: secret scan cannot run — ` naming the file, and a commit is not scanned
 
 ### Requirement: Commits are scanned at every grade
 
@@ -140,7 +144,7 @@ Under `refuse`, `gates merge` step 1 SHALL scan the change's added lines against
 
 ### Requirement: The scan can be run by hand
 
-`gates secrets check [--staged | --change <name> | --file <path>]` SHALL run the same scan whatever the mode, defaulting to `--staged`, print each hit as the refusals do and the number of binary files skipped, write no ledger row, and exit 0 when clean, 1 on a hit, a refused input (pattern or fingerprint file), an unknown change or an unreadable file, and 2 on a usage error.
+`gates secrets check [--staged | --change <name> | --file <path>]` SHALL run the same scan whatever the mode, defaulting to `--staged`, print each hit in the refusals' line format, with no remedy, and the number of binary files skipped, write no ledger row, and exit 0 when clean, 1 on a hit, a refused input (pattern or fingerprint file), an unknown change, a change with no merge base against the integration target, or an unreadable file, and 2 on a usage error.
 
 #### Scenario: Checking a file before publishing it
 - **WHEN** `gates secrets check --file body.md` runs on a file holding an Anthropic API key, under `skip`
@@ -178,6 +182,10 @@ Under `refuse`, `gates merge` step 1 SHALL scan the change's added lines against
 - **WHEN** `gates secrets mode` runs in a project with no `loop.secret-scan` key
 - **THEN** it prints `skip` and exits 0, and prints `refuse` once the key says `refuse`
 
+#### Scenario: An invalid mode is not printed
+- **WHEN** `gates secrets mode` runs with `loop.secret-scan: on`
+- **THEN** it exits 1 naming the key's validation error and prints no mode
+
 #### Scenario: Two sources at once
 - **WHEN** `gates secrets check --staged --file x` runs
 - **THEN** it exits 2
@@ -185,6 +193,10 @@ Under `refuse`, `gates merge` step 1 SHALL scan the change's added lines against
 #### Scenario: An unknown change or an unreadable file
 - **WHEN** `gates secrets check --change nosuch` or `gates secrets check --file missing.txt` runs
 - **THEN** it exits 1 with the message naming the branch or the path, and scans nothing
+
+#### Scenario: A change with no merge base
+- **WHEN** `gates secrets check --change <name>` runs on a branch that shares no ancestor with the integration target
+- **THEN** it exits 1 with `gatedloop: secrets check — no merge base for '<name>' (no common ancestor with <target>)` and scans nothing
 
 ### Requirement: Secret events reported by other tools are recorded by name
 
@@ -214,29 +226,29 @@ The implementer (`agents/tdd-implementer.md` and `skills/tdd-apply/SKILL.md`), `
 - **WHEN** the implementer's commit is refused with `gatedloop: secret scan refused (commit):`
 - **THEN** it records a `secret-exposure` halt naming the first refusing hit without the value, commits that halt row alone, discards the rest of the task's work, and reports with a clean tree
 
-#### Scenario: A live credential read under refuse halts
-- **WHEN** `gates secrets mode` prints `refuse` and a tool's output that is not a file's content shows the prefix `ghp_`
-- **THEN** the implementer halts with cause `secret-exposure` and detail `read github-token via <tool>`
-
-#### Scenario: Gate output never triggers the read halt
-- **WHEN** under `refuse` the output of `gates run unit` shows the prefix `ghp_` from a test's fake built from parts
-- **THEN** the implementer goes on and records no halt (maintainer decision, 2026-12-04)
-
-#### Scenario: Multi-file output halts on the prefix alone
-- **WHEN** under `refuse` a grep across several files prints a line showing the prefix `AKIA`
-- **THEN** the implementer halts with cause `secret-exposure` and detail `read aws-access-key-id via <tool>`, without running `gates secrets check --file`
+#### Scenario: Other tool output does not trigger the read halt
+- **WHEN** under `refuse` a grep across several files, the output of `gates run unit`, or a loaded skill prints a line showing the prefix `AKIA`
+- **THEN** the implementer goes on and records no halt (the tool-output prefix halt is deferred, maintainer decision 2026-12-04)
 
 #### Scenario: The same read under skip does not halt
-- **WHEN** `gates secrets mode` prints `skip` and a tool's output shows the prefix `ghp_`
+- **WHEN** `gates secrets mode` prints `skip` and the implementer Reads a file whose content shows the prefix `ghp_`
 - **THEN** the implementer goes on and records no halt
 
 #### Scenario: A single-file read with a live credential halts
-- **WHEN** under `refuse` the implementer Reads `src/settings.py` and `gates secrets check --file src/settings.py` prints `src/settings.py:4 known-value (DB_PASSWORD)`
-- **THEN** it halts with cause `secret-exposure` and detail `read DB_PASSWORD via Read`, commits the halt row alone, and reports with a clean tree
+- **WHEN** under `refuse` the implementer Reads `src/settings.py`, whose content shows the prefix `ghp_`, and `gates secrets check --file src/settings.py` prints `src/settings.py:4 github-token`
+- **THEN** it halts with cause `secret-exposure` and detail `read github-token via Read`, commits the halt row alone, and reports with a clean tree
 
 #### Scenario: A fixture read under an allow glob does not halt
 - **WHEN** under `refuse` the implementer reads a file under `tests/fixtures/` holding a pattern-shaped value, with `allow: ["tests/fixtures/**"]`
 - **THEN** `gates secrets check --file <path>` prints the hit only as `allowed`, and the implementer goes on
+
+#### Scenario: A read check that cannot run halts as environment
+- **WHEN** under `refuse` the implementer Reads a file whose content shows the prefix `ghp_` and `gates secrets check --file <path>` exits 1 printing `gatedloop: secret scan cannot run — ` and no hit line
+- **THEN** it halts with cause `environment` and that message as detail
+
+#### Scenario: The test author never counts an unscanned file as clean
+- **WHEN** `gates secrets check --file <held path>` exits 1 printing no hit line
+- **THEN** the test author stops and reports the message verbatim
 
 #### Scenario: An unusable scan input halts as environment
 - **WHEN** the implementer's commit is refused with `gatedloop: secret scan cannot run — `
@@ -264,7 +276,7 @@ The implementer (`agents/tdd-implementer.md` and `skills/tdd-apply/SKILL.md`), `
 
 #### Scenario: Declined
 - **WHEN** the adopter answers no to the deny-rules question
-- **THEN** no settings file is created or changed by that step
+- **THEN** no settings file is created or changed by that step, and `gates adoption status` no longer lists `credential-deny-rules` as undecided
 
 #### Scenario: Accepted
 - **WHEN** the adopter answers yes and `.claude/settings.json` already denies `Bash(rm -rf *)`
