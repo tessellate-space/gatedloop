@@ -64,8 +64,11 @@ the model-graded suite under `evals/` (seven cases: the implementer halts on a w
 stops before the merge and never edits an authored test, the test author fails by
 asserting, the review cites its rule) and prints one summary line. A full run costs about
 $4 and its default ceiling is $7.50; `--case 'review-*'` runs only the cases an edit can
-move, and `--max-cost-usd` overrides the ceiling. It needs a model credential and a `git`
-the run's sandbox can use (see `evals/README.md`), so it is never part of `ci`.
+move, and `--max-cost-usd` overrides the ceiling. It needs a model credential, so it is
+never part of `ci`. The wrapper gives the runs a `git` the sandbox can use (see
+`evals/README.md`). A case listed `HARNESS` (exit 3) means the host could not judge it
+(a run's `git` or the harness broke), not that the prompt regressed: fix the environment
+and run it again.
 
 The reminder is advisory: `status` prints it, it never changes the suggested level or the
 exit code, and `cut` and `publish` never refuse for it. Running the suite is the
