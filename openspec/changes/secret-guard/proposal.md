@@ -13,7 +13,7 @@ Masking tool output and flagging reads of secrets are useful without gatedloop, 
 - Under `refuse`:
   - **At commit**, `gates discipline check-commit` scans the lines the staged diff adds, at every grade, ledger-only and planning commits included. A hit refuses the commit. The same check runs from both the `PreToolUse` commit hook and the git `pre-commit` hook.
   - **At `gates merge`** step 1, in both modes, the scan covers the lines the change adds against the merge base, its commit messages and, in pull-request mode, the pull-request body. That body is now rendered before the push. A hit halts the merge at step 1, before anything is pushed or integrated.
-  - Every commit requires the git `pre-commit` hook to be installed, because the tool hook can time out open.
+  - Inside an agent session (`gates discipline agent-session`), every commit requires the git `pre-commit` hook to be installed, because the tool hook can time out open; outside one the scan still runs without it (maintainer decision).
   - **At push**, the git `pre-push` hook's check scans every commit the push would publish that no remote-tracking ref holds, plan branches and preflight snapshots included.
   - `/gatedloop:propose` scans each plan pull-request body before publishing it.
   - Each commit or merge refusal appends a `secret-scan` ledger row that lists the hits without their values.
@@ -47,5 +47,5 @@ Rejection test: the scan makes a stated guarantee enforceable ("no secret leaves
   - `secret-exposure` in `HALT_CAUSES`.
 - `rules/secret-patterns.json` (new), `schema/gates.schema.json`, `adoption/catalog.json`, `tests/contract.json`, `tests/parser-structure.json` and `tests/_ledger_fields.py`.
 - `agents/tdd-implementer.md`, `agents/merge-runner.md`, `skills/tdd-apply/SKILL.md`, `agents/test-author.md`, `commands/gates-init.md` and `commands/propose.md`.
-- README.md, SETUP.md, AUTOMATION.md, `docs/status.md` and `docs/candidates.md`.
+- README.md, SETUP.md, AUTOMATION.md and `docs/status.md`. (`docs/candidates.md` already holds the deferred "Halt on a credential prefix in any tool output" entry D9 points to; no task edits it.)
 - One hook script change: `hooks/gate-commit.sh` passes the scan's allowed block through on a pass and gives a secret refusal its own denial line (design D6, a maintainer decision). The git `pre-push` template is unchanged: it already runs `gates discipline check-push` for every ref. Both commit hooks already call `gates discipline check-commit`, so the refusal itself needs no hook edit.

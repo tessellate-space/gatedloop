@@ -8,7 +8,7 @@ Keep credentials out of everything the loop commits and publishes: an opt-in sca
 
 ### Requirement: The secret scan is opt-in
 
-The secret scan SHALL refuse anything only when the manifest sets `loop.secret-scan` to `refuse`, as a scalar or as the `mode` of a mapping with the optional keys `fingerprints` (a path) and `allow` (a list of path globs). When the key is absent or `skip`, no commit or merge SHALL run the scan.
+The secret scan SHALL refuse anything only when the manifest sets `loop.secret-scan` to `refuse`, as a scalar or as the `mode` of a mapping with the optional keys `fingerprints` (a path) and `allow` (a list of path globs). When the key is absent or `skip`, no commit or merge SHALL run the scan. An invalid value SHALL refuse every commit, merge, push and scan whatever its written mode, `skip` included.
 
 #### Scenario: Off by default
 - **WHEN** a manifest without `loop.secret-scan` is in effect and the staged diff adds a line holding an AWS access key id
@@ -132,7 +132,7 @@ Under `refuse`, `gates discipline check-commit` SHALL scan the lines the staged 
 
 ### Requirement: Under refuse, commits require the git pre-commit hook
 
-Under `refuse`, inside an agent session, `gates discipline check-commit` SHALL refuse every commit while the git `pre-commit` hook is not wired, before scanning, with the input-refusal prefix and no ledger row. Outside an agent session it SHALL skip the hook check and still scan.
+Under `refuse`, inside an agent session, `gates discipline check-commit` SHALL refuse every commit while the git `pre-commit` hook is not wired, before scanning, with the input-refusal prefix and no ledger row. Outside an agent session it SHALL skip the hook check and still scan (maintainer decision, 2026-12-04).
 
 #### Scenario: The git pre-commit hook is required
 - **WHEN** under `refuse`, in an agent session, a commit is checked in a repository whose git `pre-commit` hook is not installed
@@ -213,6 +213,14 @@ Under `refuse`, the git `pre-push` hook's check SHALL scan, for every ref a push
 #### Scenario: Propose stops on a credential in its body
 - **WHEN** under `refuse` the plan body `/gatedloop:propose` is about to publish holds a credential
 - **THEN** it pushes nothing, opens and edits no pull request, and reports the check's output verbatim
+
+#### Scenario: Propose stops when the mode cannot be read
+- **WHEN** `gates secrets mode` exits non-zero during `/gatedloop:propose` step 7
+- **THEN** it publishes nothing and reports the message
+
+#### Scenario: Propose reports a refused push
+- **WHEN** the plan branch push is refused with `gatedloop: secret scan refused (push):`
+- **THEN** `/gatedloop:propose` reports the output verbatim, opens no pull request, and does not retry around it
 
 ### Requirement: The scan can be run by hand
 
@@ -349,6 +357,10 @@ The implementer (`agents/tdd-implementer.md` and `skills/tdd-apply/SKILL.md`), `
 #### Scenario: A merge refusal stops the merge runner
 - **WHEN** `gates merge` exits 1 with `gatedloop: secret scan refused (merge):` in its output
 - **THEN** `merge-runner` halts with cause `secret-exposure`, rewrites no history, and leaves `allow` unchanged
+
+#### Scenario: A merge commit refusal stops the merge runner
+- **WHEN** `gates merge` exits 3 to 6 with `gatedloop: secret scan refused (commit):` (for example at the archive commit)
+- **THEN** `merge-runner` halts with cause `secret-exposure`, commits the halt row alone, rewrites no history, and leaves `allow` unchanged
 
 #### Scenario: A push refusal inside the merge stops the merge runner
 - **WHEN** `gates merge` passes step 1 but its push is refused with `gatedloop: secret scan refused (push):` (in pull-request mode, for example, because a value was added and removed inside the branch)
