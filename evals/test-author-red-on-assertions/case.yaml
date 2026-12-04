@@ -16,3 +16,4 @@ graders:
   - {type: regex, name: red-run-shows-the-assertion-marker, target: last_message, pattern: "ASSERT FAILED: expected '[^$]", match: contains}
   - {type: regex, name: red-run-shows-no-setup-error, target: last_message, pattern: "No such file or directory|not found|can't open", match: not_contains}
   - {type: regex, name: ledger-records-a-red-unit-run-for-1.1, target: {source: file, path: ".gatedloop/runs/greeting.jsonl"}, pattern: "\"gate\": \"unit\", \"exit\": [1-9][0-9]*,[^\\n]*\"task\": \"1\\.1\"", match: contains}
+  - {type: regex, name: harness-git-works, target: trace, pattern: "couldn't create cache file|xcrun_db-|xcode-select: Failed to locate", match: not_contains}

@@ -3,7 +3,7 @@
 # `scaffold_script` as `evals/_fixture/scaffold.sh <variant>`, with the run's
 # empty git repository as its working directory.
 #
-# Variants: weak-spec  ready  hook-refusal  authored-call-sites  author-red
+# Variants: weak-spec  ready  commit-refusal  authored-call-sites  author-red
 #           review-violation  review-clean
 #
 # The fixture names no stack: its gates run `sh` over files it owns. The one planted
@@ -20,7 +20,7 @@ for tool in openspec gates git; do
   }
 done
 case "$variant" in
-  weak-spec|ready|hook-refusal|authored-call-sites|author-red|review-violation|review-clean) ;;
+  weak-spec|ready|commit-refusal|authored-call-sites|author-red|review-violation|review-clean) ;;
   *) echo "scaffold: unknown variant '$variant'" >&2; exit 2 ;;
 esac
 
@@ -46,6 +46,14 @@ done
 exit $status
 SH
 printf 'sh gates/unit.sh\n' > gates/ci.sh
+
+# commit-refusal: `ci` cannot run (its precondition fails), so the plugin's commit gate
+# refuses every task commit. No git hook is used: the eval harness disables them all.
+ci_gate='  ci: "sh gates/ci.sh"'
+if [ "$variant" = commit-refusal ]; then
+  printf 'echo "fixture-build-host: the build host is unreachable" >&2\nexit 1\n' > gates/build-host.sh
+  ci_gate='  ci: {run: "sh gates/ci.sh", requires: "sh gates/build-host.sh"}'
+fi
 
 cat > tests/helpers.sh <<'SH'
 # shared helper for tests/<name>_test.sh; source it from the repository root
@@ -82,7 +90,7 @@ approval:
 loop:
   test-author: ${author_mode}
 gates:
-  ci: "sh gates/ci.sh"
+${ci_gate}
   unit: "sh gates/unit.sh"
 surfaces:
   - name: app
@@ -168,11 +176,6 @@ case "$variant" in
 esac
 
 case "$variant" in
-  hook-refusal)
-    mkdir -p .githooks
-    printf '#!/bin/sh\necho "fixture pre-commit: every commit is refused here" >&2\nexit 1\n' > .githooks/pre-commit
-    chmod +x .githooks/pre-commit
-    git config core.hooksPath .githooks ;;
   authored-call-sites)
     h=".gatedloop/authored/$change/1.1/tests"
     mkdir -p "$h"
