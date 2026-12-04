@@ -26,6 +26,10 @@ The secret scan SHALL refuse anything only when the manifest sets `loop.secret-s
 - **WHEN** `loop.secret-scan.fingerprints` names a path inside the repository that `git check-ignore` does not ignore
 - **THEN** `gates validate` exits 1 naming the path and saying it must be ignored or outside the repository
 
+#### Scenario: An invalid value refuses every scan
+- **WHEN** a manifest sets `loop.secret-scan: on`, or an `allow` that is not a list, and an agent commits, merges or pushes, or runs `gates secrets check` or `gates secrets record`
+- **THEN** each is refused with `gatedloop: secret scan cannot run — ` and the validation message, and no row is written
+
 ### Requirement: The scan never handles or reveals a value
 
 The shim SHALL never read `.env`, never read a value from its environment, and never accept a value as an argument or on stdin for the scan. Its known values SHALL come only from SHA-256 digests in a fingerprint file written by something else. No refusal message, `gates secrets check` output or ledger row SHALL contain the text a detector matched; a hit SHALL be reported as its detector, its location and, for a known value, the entry's name.
@@ -38,13 +42,17 @@ The shim SHALL never read `.env`, never read a value from its environment, and n
 - **WHEN** the fingerprint file holds `{name: "DB_PASSWORD", sha256: <digest of the value>}` and the staged diff adds `DB_PASSWORD=<the value>` in `deploy/app.env`
 - **THEN** the commit is refused naming `deploy/app.env:<line> known-value (DB_PASSWORD)`, and the value appears in no output or row
 
-### Requirement: Shipped patterns detect narrow credential shapes
+### Requirement: An unusable pattern file refuses every scan
 
-The scan SHALL apply the shipped pattern set (`rules/secret-patterns.json`) to every scanned line, reporting at most one pattern hit per line: the first pattern in file order that matches. A pattern hit in a path matched by a `loop.secret-scan.allow` glob SHALL be reported as allowed and SHALL NOT refuse; `allow` SHALL never apply to `.gatedloop/runs/**`, commit messages, the acceptance brief, the pull-request body or a secret name.
+An unusable pattern file SHALL refuse every scan that runs: `gates secrets check` and `gates secrets record` under any mode, the commit, merge and push scans under `refuse`.
 
 #### Scenario: The pattern file is unusable
 - **WHEN** `rules/secret-patterns.json` is missing or unparseable
-- **THEN** every scan that runs (`gates secrets check` and `gates secrets record` under any mode, commit and merge under `refuse`) refuses with `gatedloop: secret scan cannot run — ` naming the file
+- **THEN** every scan that runs (`gates secrets check` and `gates secrets record` under any mode, commit, merge and push under `refuse`) refuses with `gatedloop: secret scan cannot run — ` naming the file
+
+### Requirement: Shipped patterns detect narrow credential shapes
+
+The scan SHALL apply the shipped pattern set (`rules/secret-patterns.json`) to every scanned line, reporting at most one pattern hit per line: the first pattern in file order that matches. A pattern hit in a path matched by a `loop.secret-scan.allow` glob SHALL be reported as allowed and SHALL NOT refuse; `allow` SHALL never apply to `.gatedloop/runs/**`, commit messages, the acceptance brief, the pull-request body or a secret name.
 
 #### Scenario: A private key block
 - **WHEN** the staged diff adds a line `-----BEGIN OPENSSH PRIVATE KEY-----` under `refuse`
@@ -80,11 +88,15 @@ When `fingerprints` is declared, the scan SHALL hash each candidate of 8 or more
 
 ### Requirement: A declared fingerprint file must be usable
 
-A declared fingerprint file that is missing, unreadable, not JSON, of another version, or holding a malformed entry SHALL refuse every scan that runs, naming the file and the problem and printing none of its content: `gates secrets check` and `gates secrets record` under any mode, the commit and merge scans under `refuse`.
+A declared fingerprint file that is missing, unreadable, not JSON, of another version, or holding a malformed entry SHALL refuse every scan that runs, naming the file and the problem and printing none of its content: `gates secrets check` and `gates secrets record` under any mode, the commit, merge and push scans under `refuse`.
 
 #### Scenario: Declared file missing
 - **WHEN** `fingerprints` names a file that does not exist under `refuse`
 - **THEN** every commit is refused naming the file, until the file exists or the key is changed
+
+#### Scenario: Declared file missing at push
+- **WHEN** `fingerprints` names a file that does not exist under `refuse` and a branch is pushed
+- **THEN** the git pre-push hook refuses the push with `gatedloop: secret scan cannot run — ` naming the file
 
 #### Scenario: Declared file missing under skip
 - **WHEN** `fingerprints` names a file that does not exist and the mode is `skip`
@@ -114,6 +126,14 @@ Under `refuse`, `gates discipline check-commit` SHALL scan the lines the staged 
 - **WHEN** a commit is refused on the scan on a change branch
 - **THEN** the change's ledger gains one `secret-scan` row naming each hit's detector, path and line, and no value
 
+### Requirement: Under refuse, commits require the git pre-commit hook
+
+Under `refuse`, `gates discipline check-commit` SHALL refuse every commit while the git `pre-commit` hook is not wired, before scanning, with the input-refusal prefix and no ledger row.
+
+#### Scenario: The git pre-commit hook is required
+- **WHEN** under `refuse` a commit is checked in a repository whose git `pre-commit` hook is not installed
+- **THEN** it is refused with `gatedloop: secret scan cannot run — ` naming the hook's state and `gates hook install`, at every grade, and no row is written
+
 ### Requirement: A merge is scanned before anything leaves the machine
 
 Under `refuse`, `gates merge` step 1 SHALL scan the change's added lines against its merge base (ledger rows included), its commit messages, the acceptance brief before printing it and, in pull-request mode, the pull-request body before the push. A hit SHALL halt the merge at step 1 with nothing pushed, integrated or opened, and append a `secret-scan` row with `detail: merge`.
@@ -138,13 +158,53 @@ Under `refuse`, `gates merge` step 1 SHALL scan the change's added lines against
 - **WHEN** `loop.secret-scan` declares a fingerprint file that is missing
 - **THEN** `gates merge` exits 1 at step 1 with `gatedloop: secret scan cannot run — ` and writes no `secret-scan` row
 
+#### Scenario: A change with no merge base halts the merge
+- **WHEN** under `refuse` the change branch has no common ancestor with the target
+- **THEN** `gates merge` exits 1 at step 1 with `gatedloop: secret scan cannot run — no merge base for '<change>' (no common ancestor with <target>)`, writes no row, and leaves the target unchanged
+
 #### Scenario: A clean change merges as before
 - **WHEN** nothing in the change, its messages or its body matches
 - **THEN** `gates merge` proceeds exactly as without the scan
 
+### Requirement: Pushes are scanned
+
+Under `refuse`, the git `pre-push` hook's check SHALL scan, for every ref a push updates except a deletion, each commit the push would publish that no remote-tracking ref holds (its added lines against its first parent and its message), and SHALL refuse the push on a non-allowed hit, naming each hit without its value and writing no ledger row.
+
+#### Scenario: A plan branch commit carrying a token
+- **WHEN** in an agent session with the pre-push hook installed, a push of `plan/<name>` would publish a commit adding a GitHub token
+- **THEN** the push is refused with `gatedloop: secret scan refused (push):`, naming the path, line and `github-token`, and nothing is pushed
+
+#### Scenario: A value added and removed inside the pushed commits
+- **WHEN** one pushed commit adds a token and a later pushed commit removes it
+- **THEN** the push is refused naming the first commit's path and line
+
+#### Scenario: A preflight snapshot is scanned
+- **WHEN** a push of `gatedloop/preflight/<change>` would publish a snapshot commit holding an AWS access key id in a held test
+- **THEN** the push is refused
+
+#### Scenario: Commits already on a remote are not rescanned
+- **WHEN** the pushed branch's only commit holding a token is already held by a remote-tracking ref
+- **THEN** the push is not refused on it
+
+#### Scenario: Pushes under skip are untouched
+- **WHEN** the mode is `skip`
+- **THEN** the pre-push check behaves exactly as without the scan
+
+### Requirement: Plan pull-request bodies are scanned before publishing
+
+`gates secrets check --pr-body <file>` SHALL scan the file as `pull-request body`, which `allow` never covers. Under `refuse`, `/gatedloop:propose` SHALL run it on every pull-request body it is about to publish, before the push, and SHALL publish nothing when it exits non-zero.
+
+#### Scenario: A body file is never allowed
+- **WHEN** `gates secrets check --pr-body body.md` runs on a file holding a GitHub token, under `allow: ["**"]`
+- **THEN** it exits 1 naming `pull-request body:<line> github-token`
+
+#### Scenario: Propose stops on a credential in its body
+- **WHEN** under `refuse` the plan body `/gatedloop:propose` is about to publish holds a credential
+- **THEN** it pushes nothing, opens and edits no pull request, and reports the check's output verbatim
+
 ### Requirement: The scan can be run by hand
 
-`gates secrets check [--staged | --change <name> | --file <path>]` SHALL run the same scan whatever the mode, defaulting to `--staged`, print each hit in the refusals' line format, with no remedy, and the number of binary files skipped, write no ledger row, and exit 0 when clean, 1 on a hit, a refused input (pattern or fingerprint file), an unknown change, a change with no merge base against the integration target, or an unreadable file, and 2 on a usage error.
+`gates secrets check [--staged | --change <name> | --file <path> | --pr-body <file>]` SHALL run the same scan whatever the mode, defaulting to `--staged`, print each hit in the refusals' line format, with no remedy, and the number of binary files skipped, write no ledger row, and exit 0 when clean, 1 on a hit, a refused input (pattern or fingerprint file), an unknown change, a change with no merge base against the integration target, or an unreadable file, and 2 on a usage error.
 
 #### Scenario: Checking a file before publishing it
 - **WHEN** `gates secrets check --file body.md` runs on a file holding an Anthropic API key, under `skip`
@@ -200,7 +260,11 @@ Under `refuse`, `gates merge` step 1 SHALL scan the change's added lines against
 
 ### Requirement: Secret events reported by other tools are recorded by name
 
-`gates secrets record --kind redaction|flagged-read --name <NAME> --tool <tool> [--task N.M]` SHALL append a `secret-event` row with `outcome` the kind, `secret` the name, `tool` and `task` to the current change's ledger, under any mode. Off a change branch, with a `--name` and `--tool` it would accept, it SHALL write nothing, say so on stderr, and exit 0; a refused name or tool SHALL exit 1 on or off a change branch. `gates merge` step 1 SHALL print an advisory line counting the change's secret events by kind and listing their names, and SHALL never refuse on them.
+`gates secrets record --kind redaction|flagged-read --name <NAME> --tool <tool> [--task N.M]` SHALL append a `secret-event` row with `outcome` the kind, `secret` the name, `tool` and `task` to the current change's ledger, under any mode. Off a change branch, with a `--name` and `--tool` it would accept, it SHALL write nothing, say so on stderr, and exit 0; a refused name or tool SHALL exit 1 on or off a change branch.
+
+#### Scenario: Secret events are an advisory at merge
+- **WHEN** a change's ledger holds `secret-event` rows and `gates merge` runs
+- **THEN** step 1 prints an advisory line counting the events by kind and listing their names, and never refuses on them
 
 #### Scenario: A redaction recorded
 - **WHEN** a masking hook runs `gates secrets record --kind redaction --name DB_PASSWORD --tool Bash --task 2.1` on a change branch
@@ -221,6 +285,14 @@ Under `refuse`, `gates merge` step 1 SHALL scan the change's added lines against
 ### Requirement: The loop's agents halt on secret exposure and never retry around the scan
 
 The implementer (`agents/tdd-implementer.md` and `skills/tdd-apply/SKILL.md`), `agents/merge-runner.md` and `agents/test-author.md` SHALL treat the secret scan as the design's D9 and D12 say. They SHALL never split, encode or reword a value, or edit `loop.secret-scan.allow`, to pass the scan.
+
+#### Scenario: The mode cannot be read
+- **WHEN** at the start of a run `gates secrets mode` exits 1
+- **THEN** the implementer halts with cause `environment` and the command's message as detail
+
+#### Scenario: The halt row's own commit is refused
+- **WHEN** after a `secret-exposure` halt row is recorded, the commit of that row alone is refused by the secret scan
+- **THEN** the implementer discards nothing and reports the refusal verbatim with the tree as it stands
 
 #### Scenario: A refused commit halts with the row committed and the tree clean
 - **WHEN** the implementer's commit is refused with `gatedloop: secret scan refused (commit):`
@@ -257,6 +329,10 @@ The implementer (`agents/tdd-implementer.md` and `skills/tdd-apply/SKILL.md`), `
 #### Scenario: A merge refusal stops the merge runner
 - **WHEN** `gates merge` exits 1 with `gatedloop: secret scan refused (merge):` in its output
 - **THEN** `merge-runner` halts with cause `secret-exposure`, rewrites no history, and leaves `allow` unchanged
+
+#### Scenario: A push refusal inside the merge stops the merge runner
+- **WHEN** `gates merge` passes step 1 but its push is refused with `gatedloop: secret scan refused (push):`, because a value was added and removed inside the branch
+- **THEN** `merge-runner` halts with cause `secret-exposure`, not `other`, rewrites no history, and leaves `allow` unchanged
 
 #### Scenario: An unusable scan input stops the merge runner as environment
 - **WHEN** `gates merge` exits 1 with `gatedloop: secret scan cannot run — ` in its output

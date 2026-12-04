@@ -13,8 +13,11 @@ Masking tool output and flagging reads of secrets are useful without gatedloop, 
 - Under `refuse`:
   - **At commit**, `gates discipline check-commit` scans the lines the staged diff adds, at every grade, ledger-only and planning commits included. A hit refuses the commit. The same check runs from both the `PreToolUse` commit hook and the git `pre-commit` hook.
   - **At `gates merge`** step 1, in both modes, the scan covers the lines the change adds against the merge base, its commit messages and, in pull-request mode, the pull-request body. That body is now rendered before the push. A hit halts the merge at step 1, before anything is pushed or integrated.
-  - Each refusal appends a `secret-scan` ledger row that lists the hits without their values.
-- `gates secrets check [--staged | --change <name> | --file <path>]` runs the same scan by hand. It exits 1 on a hit.
+  - Every commit requires the git `pre-commit` hook to be installed, because the tool hook can time out open.
+  - **At push**, the git `pre-push` hook's check scans every commit the push would publish that no remote-tracking ref holds, plan branches and preflight snapshots included.
+  - `/gatedloop:propose` scans each plan pull-request body before publishing it.
+  - Each commit or merge refusal appends a `secret-scan` ledger row that lists the hits without their values.
+- `gates secrets check [--staged | --change <name> | --file <path> | --pr-body <file>]` runs the same scan by hand. It exits 1 on a hit. `gates secrets mode` prints the resolved mode.
 - `gates secrets record --kind redaction|flagged-read --name <NAME> --tool <tool> [--task N.M]` appends a `secret-event` ledger row. It carries the variable name, the tool and the task, never a value, and refuses a name that the scan itself would flag. The companion plugin, or any hook of the adopter's, calls it. `gates merge` step 1 prints an advisory count of these rows.
 - A new halt cause, **`secret-exposure`**. The implementer halts with it when the scan refuses its commit, or when it has read a live credential. It never retries around the scan.
 - `/gatedloop:gates-init` step 9 offers opt-in **deny rules** for `.env` reads, environment dumps and remote shells. `/gatedloop:upgrade` offers them, and the key, through `adoption/catalog.json`.
@@ -39,10 +42,10 @@ Rejection test: the scan makes a stated guarantee enforceable ("no secret leaves
   - the scanner (`_secret_scan`) and the pattern loader;
   - `gates secrets check` and `gates secrets record`;
   - the `secret-scan` and `secret-event` ledger events (in `NON_GATE_EVENTS`) and three new `LEDGER_ROW_FIELDS` (`hits`, `secret`, `tool`), placed before `v`;
-  - a refusal in `_check_commit_verdict` and in `_merge_prove_head`;
+  - a refusal in `_check_commit_verdict` (with the git pre-commit hook requirement), in `_merge_prove_head` and in `_check_push`;
   - the pull-request body rendered before the push in `_merge_pr_steps`;
   - `secret-exposure` in `HALT_CAUSES`.
 - `rules/secret-patterns.json` (new), `schema/gates.schema.json`, `adoption/catalog.json`, `tests/contract.json`, `tests/parser-structure.json` and `tests/_ledger_fields.py`.
-- `agents/tdd-implementer.md`, `agents/merge-runner.md`, `skills/tdd-apply/SKILL.md`, `agents/test-author.md` and `commands/gates-init.md`.
+- `agents/tdd-implementer.md`, `agents/merge-runner.md`, `skills/tdd-apply/SKILL.md`, `agents/test-author.md`, `commands/gates-init.md` and `commands/propose.md`.
 - README.md, SETUP.md, AUTOMATION.md, `docs/status.md` and `docs/candidates.md`.
-- One hook script change: `hooks/gate-commit.sh` passes the scan's allowed block through on a pass and gives a secret refusal its own denial line (design D6). Both commit hooks already call `gates discipline check-commit`, so the refusal itself needs no hook edit.
+- One hook script change: `hooks/gate-commit.sh` passes the scan's allowed block through on a pass and gives a secret refusal its own denial line (design D6, a maintainer decision). The git `pre-push` template is unchanged: it already runs `gates discipline check-push` for every ref. Both commit hooks already call `gates discipline check-commit`, so the refusal itself needs no hook edit.
