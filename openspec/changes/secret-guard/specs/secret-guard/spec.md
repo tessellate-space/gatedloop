@@ -98,6 +98,14 @@ Under `refuse`, `gates discipline check-commit` SHALL scan the lines the staged 
 - **WHEN** a commit carrying a hit is made through a subprocess the `PreToolUse` hook does not see, in an agent session with the git-layer hook installed
 - **THEN** the git `pre-commit` hook refuses it
 
+#### Scenario: The tool hook names the scan on a denial
+- **WHEN** a commit carrying a hit is made through the Bash tool and `hooks/gate-commit.sh` denies it
+- **THEN** it exits 2, its stderr ends with `gatedloop: commit denied in '<repo>' — the secret scan refused; see above.`, and it does not say "run the gate named above"
+
+#### Scenario: The tool hook shows allowed hits on a pass
+- **WHEN** a planning-grade commit through the Bash tool carries only a hit an `allow` glob covers
+- **THEN** `hooks/gate-commit.sh` lets it through and prints `gatedloop: secret scan allowed (commit):` and the hit on stderr
+
 #### Scenario: Refusal recorded
 - **WHEN** a commit is refused on the scan on a change branch
 - **THEN** the change's ledger gains one `secret-scan` row naming each hit's detector, path and line, and no value
@@ -117,6 +125,14 @@ Under `refuse`, `gates merge` step 1 SHALL scan the change's added lines against
 #### Scenario: The pull-request body carries a credential
 - **WHEN** in pull-request mode the body rendered for the pull request holds a credential under `refuse`
 - **THEN** `gates merge` stops naming `pull-request body` before the push, and no pull request is opened or edited
+
+#### Scenario: An allowed hit lets the merge go on
+- **WHEN** under `allow: ["openspec/changes/**"]` the change adds a pattern-shaped value under `openspec/changes/` and nothing else matches
+- **THEN** `gates merge` goes on past step 1 and prints `gatedloop: secret scan allowed (merge):` and the hit on stderr
+
+#### Scenario: An unusable scan input halts the merge
+- **WHEN** `loop.secret-scan` declares a fingerprint file that is missing
+- **THEN** `gates merge` exits 1 at step 1 with `gatedloop: secret scan cannot run — ` and writes no `secret-scan` row
 
 #### Scenario: A clean change merges as before
 - **WHEN** nothing in the change, its messages or its body matches
@@ -146,6 +162,18 @@ Under `refuse`, `gates merge` step 1 SHALL scan the change's added lines against
 - **WHEN** `gates secrets check --file <absolute path>/tests/fixtures/token.txt` runs on a file holding a GitHub token, with `allow: ["tests/fixtures/**"]`
 - **THEN** it prints `tests/fixtures/token.txt:<line> github-token allowed` and exits 0
 
+#### Scenario: A file with a NUL byte is not scanned
+- **WHEN** `gates secrets check --file data.bin` runs on a file holding a NUL byte
+- **THEN** it prints `1 binary file(s) not scanned` and exits 0
+
+#### Scenario: An invalid-UTF-8 staged file is still scanned
+- **WHEN** `gates secrets check` runs and the index holds a text file that is not valid UTF-8 and holds a GitHub token
+- **THEN** it exits 1 naming that file's path, its line and `github-token`, with no traceback
+
+#### Scenario: A quoted path is reported and allowed under its decoded name
+- **WHEN** `gates secrets check` runs and the index holds a GitHub token in a file whose path git quotes (a non-ASCII name, or one holding a double quote)
+- **THEN** the hit names the decoded path, and an `allow` glob written with the decoded path marks it `allowed`
+
 #### Scenario: The mode is printed
 - **WHEN** `gates secrets mode` runs in a project with no `loop.secret-scan` key
 - **THEN** it prints `skip` and exits 0, and prints `refuse` once the key says `refuse`
@@ -160,7 +188,7 @@ Under `refuse`, `gates merge` step 1 SHALL scan the change's added lines against
 
 ### Requirement: Secret events reported by other tools are recorded by name
 
-`gates secrets record --kind redaction|flagged-read --name <NAME> --tool <tool> [--task N.M]` SHALL append a `secret-event` row with `outcome` the kind, `secret` the name, `tool` and `task` to the current change's ledger, under any mode. Off a change branch it SHALL write nothing, say so on stderr, and exit 0. `gates merge` step 1 SHALL print an advisory line counting the change's secret events by kind and listing their names, and SHALL never refuse on them.
+`gates secrets record --kind redaction|flagged-read --name <NAME> --tool <tool> [--task N.M]` SHALL append a `secret-event` row with `outcome` the kind, `secret` the name, `tool` and `task` to the current change's ledger, under any mode. Off a change branch, with a `--name` and `--tool` it would accept, it SHALL write nothing, say so on stderr, and exit 0; a refused name or tool SHALL exit 1 on or off a change branch. `gates merge` step 1 SHALL print an advisory line counting the change's secret events by kind and listing their names, and SHALL never refuse on them.
 
 #### Scenario: A redaction recorded
 - **WHEN** a masking hook runs `gates secrets record --kind redaction --name DB_PASSWORD --tool Bash --task 2.1` on a change branch
@@ -177,6 +205,46 @@ Under `refuse`, `gates merge` step 1 SHALL scan the change's added lines against
 #### Scenario: A value passed as the name
 - **WHEN** `--name` is an AWS access key id
 - **THEN** nothing is written, the command exits 1, and the message says the name looks like a credential without repeating it
+
+### Requirement: The loop's agents halt on secret exposure and never retry around the scan
+
+The implementer (`agents/tdd-implementer.md` and `skills/tdd-apply/SKILL.md`), `agents/merge-runner.md` and `agents/test-author.md` SHALL treat the secret scan as the design's D9 and D12 say. They SHALL never split, encode or reword a value, or edit `loop.secret-scan.allow`, to pass the scan.
+
+#### Scenario: A refused commit halts with the row committed and the tree clean
+- **WHEN** the implementer's commit is refused with `gatedloop: secret scan refused (commit):`
+- **THEN** it records a `secret-exposure` halt naming the first refusing hit without the value, commits that halt row alone, discards the rest of the task's work, and reports with a clean tree
+
+#### Scenario: A live credential read under refuse halts
+- **WHEN** `gates secrets mode` prints `refuse` and a tool's output that is not a file's content shows the prefix `ghp_`
+- **THEN** the implementer halts with cause `secret-exposure` and detail `read github-token via <tool>`
+
+#### Scenario: The same read under skip does not halt
+- **WHEN** `gates secrets mode` prints `skip` and a tool's output shows the prefix `ghp_`
+- **THEN** the implementer goes on and records no halt
+
+#### Scenario: A fixture read under an allow glob does not halt
+- **WHEN** under `refuse` the implementer reads a file under `tests/fixtures/` holding a pattern-shaped value, with `allow: ["tests/fixtures/**"]`
+- **THEN** `gates secrets check --file <path>` prints the hit only as `allowed`, and the implementer goes on
+
+#### Scenario: An unusable scan input halts as environment
+- **WHEN** the implementer's commit is refused with `gatedloop: secret scan cannot run — `
+- **THEN** it records an `environment` halt, commits nothing, and reports that the halt row is uncommitted
+
+#### Scenario: A merge refusal stops the merge runner
+- **WHEN** `gates merge` exits 1 with `gatedloop: secret scan refused (merge):` in its output
+- **THEN** `merge-runner` halts with cause `secret-exposure`, rewrites no history, and leaves `allow` unchanged
+
+#### Scenario: An unusable scan input stops the merge runner as environment
+- **WHEN** `gates merge` exits 1 with `gatedloop: secret scan cannot run — ` in its output
+- **THEN** `merge-runner` records an `environment` halt, leaves the row uncommitted, and says so in its report
+
+#### Scenario: A merge refusal under tdd-apply is reported, not recorded
+- **WHEN** the `tdd-apply` merge step's `gates merge` output holds `gatedloop: secret scan refused (merge):`
+- **THEN** it reports the output as-is, records no halt row, does not re-run or work around it, and leaves rewriting history and rotating the value to the human
+
+#### Scenario: The test author writes no credential literal
+- **WHEN** the test author needs a credential-shaped value in a held test
+- **THEN** it builds the value from parts at run time, and `gates secrets check --file <held path>` prints no hit line for the file
 
 ### Requirement: Onboarding offers credential deny rules
 

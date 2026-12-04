@@ -45,4 +45,4 @@ Rejection test: the scan makes a stated guarantee enforceable ("no secret leaves
 - `rules/secret-patterns.json` (new), `schema/gates.schema.json`, `adoption/catalog.json`, `tests/contract.json`, `tests/parser-structure.json` and `tests/_ledger_fields.py`.
 - `agents/tdd-implementer.md`, `agents/merge-runner.md`, `skills/tdd-apply/SKILL.md`, `agents/test-author.md` and `commands/gates-init.md`.
 - README.md, SETUP.md, AUTOMATION.md, `docs/status.md` and `docs/candidates.md`.
-- No hook script changes. Both commit hooks already call `gates discipline check-commit`.
+- One hook script change: `hooks/gate-commit.sh` passes the scan's allowed block through on a pass and gives a secret refusal its own denial line (design D6). Both commit hooks already call `gates discipline check-commit`, so the refusal itself needs no hook edit.
