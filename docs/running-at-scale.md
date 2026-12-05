@@ -79,8 +79,11 @@ of the sessions it started. Read `.gatedloop/runs/<change>.jsonl` on the branch:
 
 Route a halt by its cause. A `test-defect` detail (cause `oracle-conflict`, detail
 starting `test-defect <N.M>:`) goes back to the `test-author` agent for that task, and
-the lane is resumed at that task once the author re-hands it off. Everything else
-(`weak-spec`, `missing-oracle`, `environment`, `stalled`, `other`) goes to a person.
+the lane is resumed at that task once the author re-hands it off. A `weak-spec` halt whose
+detail begins `re-author` (a sync amended a task not yet placed, or placement refused on the
+task's tag) is routed the same way: the author re-hands off each named task, the authored-set
+review runs over them, and the lane resumes. Everything else (`weak-spec`, `missing-oracle`,
+`environment`, `stalled`, `budget`, `other`) goes to a person.
 
 ## 4. Finishing a lane
 

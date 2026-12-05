@@ -149,8 +149,9 @@ LLM; the *selection* does not.
   red run is enforced after placement (`gates tests …`), on the task's oracle gate: the
   `[oracle: …]` tag ending its `tasks.md` line, `unit` when untagged. The author reads no
   existing test except those a tag's `rewrites: <path>` clause names, which its brief prints
-  from `HEAD` and the lock then holds as authored. `agents/merge-runner.md`
-  (Sonnet) runs `gates merge` for an orchestrator.
+  from `HEAD` and the lock then holds as authored. A `[oracle: <gate> preserve]` task (a
+  refactor) gets no tests, and the lock refuses any change to a test path while it runs.
+  `agents/merge-runner.md` (Sonnet) runs `gates merge` for an orchestrator.
 - `agents/tdd-implementer.md` (Sonnet) runs that same skill autonomously. It differs
   in four load-bearing ways: it cannot ask the user (HALTs instead of guessing), it
   is resumable because **done ⟺ committed** (a task's `[x]` flip is committed with
@@ -164,10 +165,15 @@ LLM; the *selection* does not.
   command, may only raise it. The loop's rows (`plan-round`, `plan-review`) are a record
   and never gate approval, handoff or merge. Its held tests live in the ignored
   `.gatedloop/out/preflight/<change>/`, snapshotted to `gatedloop/preflight/<change>` by
-  `gates plan save`.
+  `gates plan save`, whose tree the approval covers (`x-gatedloop-preflight-tree`); after
+  approval `gates tests adopt` writes them into the holding area instead of authoring them
+  again, and the branch is deleted once the change is archived.
 - `agents/convention-review.md` (Sonnet, read-only) is deliberately cheap: diff →
   `gates rules` → read only those rules → judge. Under ~10 tool calls; every
-  finding cites its rule-id.
+  finding cites its rule-id. It starts without `CLAUDE.md` (`omitClaudeMd`),
+  `hooks/gate-reviewer-bash.sh` holds its Bash to a read-only allowlist, and a
+  `SubagentStop` hook records its provenance, so each `review` row says `via: subagent`
+  or `via: inline`.
 - `skills/verify/SKILL.md` is the pre-archive gate: spec `#### Scenario:` →
   acceptance coverage, then `gates run verify`. It reports; it never fixes.
 - `hooks/session-brief.sh` + `hooks/_session_brief.py` inject a tailored menu at
@@ -250,20 +256,8 @@ it reads back (which is why the contract is an exit code and nothing else), and 
 
 ## In-flight work
 
-`openspec list --json` is the source; this list is a snapshot from 0.13.0. Read a change's
-`design.md` before touching the area it covers:
-
-- `review-provenance`: a `SubagentStop` hook records how each convention review ran, review rows
-  carry `via: subagent|inline`, the reviewer's limits move into agent config and a Bash
-  allowlist hook, and an opt-in `loop.review: isolated` makes `gates merge` refuse inline reviews.
-- `prompt-evals`: an on-demand `claude plugin eval` suite under `evals/` for the implementer, the
-  test author and the convention review, run by `scripts/eval-prompts`; no `eval` gate.
-- `checkable-disputes`: a `setup`/`assertion` defect and the author's new `--defend` reply must
-  `--cite` a path or spec scenario the shim resolves, a `green` defect needs a passing oracle run
-  in the ledger, and `gates tests show` gives the human both sides.
-- `approved-tests`: the tests the plan loop authored before approval are snapshotted into the
-  approval (`x-gatedloop-preflight-tree`), adopted after approval by `gates tests adopt` instead
-  of authored a second time, and the `gatedloop/preflight/<change>` branch is deleted at merge.
+`openspec list --json` is the source; this list is a snapshot from 0.14.0. No change is
+in flight. When one is, read its `design.md` before touching the area it covers.
 
 Ideas that pass the rejection test but aren't scheduled live in `docs/candidates.md`.
 

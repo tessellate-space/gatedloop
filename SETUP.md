@@ -1427,7 +1427,7 @@ for that task and resumes the implementer.
 `{change, tasks_done, tasks_total, branch, gates, outcome, cause, acceptance}` — so a headless caller
 reads the outcome without parsing prose. `cause` is `null` on `READY TO MERGE`; on a halt
 it is one of `missing-oracle`, `weak-spec`, `oracle-conflict`, `stalled`, `environment`,
-`other`, and it echoes the `halt` row the implementer recorded with `gates halt record`
+`budget`, `other`, and it echoes the `halt` row the implementer recorded with `gates halt record`
 *before* reporting — a halt that was never recorded does not take (the `Stop` hook
 re-enters it). `acceptance` is `"required"` when `approval.acceptance` is declared (a
 human must still accept the behaviour before any merge) and `"not-required"` otherwise;
