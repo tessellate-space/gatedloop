@@ -30,16 +30,26 @@ mostly one host: Claude Code, locally and on the web.
 | A task's `rewrites:` clause (`gates tests show --diff`) | not yet | new in 0.11.1; covered by the `unittest` suite only, no real change has declared one |
 | `loop.ci-at: ready` and `loop.ci-scope: union` | not yet | new in 0.12.0; covered by the `unittest` suite only, no real change has run under either |
 | The plan loop (`loop.plan-preflight`, `gates plan …`, the `plan-review` agent) | not yet | new in 0.12.0; the shim side is covered by the `unittest` suite, including an end-to-end fixture loop, and the prompts have not run a real plan; it replaces the interim preflights adopters ran by hand |
-| Recording plan send-backs (`loop.plan-returns`, `gates plan returned`, `gates stats --plans`) | not yet | new, opt-in; the shim side is covered by the `unittest` suite, and the prompts have not run on a real plan |
-| One change's ledger digest (`gates stats --digest`) | not yet | new, opt-in and read-only; the shim side is covered by the `unittest` suite |
+| Adopting the approved preflight tests (`gates tests adopt`) | lightly | new in 0.14.0; five of this repository's own changes adopted their preflight tests after approval |
+| Recording plan send-backs (`loop.plan-returns`, `gates plan returned`, `gates stats --plans`) | not yet | new in 0.14.0, opt-in; the shim side is covered by the `unittest` suite, and the prompts have not run on a real plan |
+| One change's ledger digest (`gates stats --digest`) | not yet | new in 0.14.0, opt-in and read-only; the shim side is covered by the `unittest` suite |
+| Review provenance (`via`, `loop.review`, the reviewer's Bash allowlist) | not yet | new in 0.14.0; the hooks reach a session only on an installed 0.14.0, so this repository's reviews since the change merged all read `via: inline`; the subagent path is covered by the `unittest` suite only |
+| Recording the test author's reads (`loop.author-reads`) | not yet | new in 0.14.0, opt-in; covered by the `unittest` suite only |
+| Cited defects and recorded defences (`--cite`, `--defend`) | not yet | new in 0.14.0, on by default for a change handed off after the upgrade; covered by the `unittest` suite, no real defect has been defended |
+| A preserve task (`[oracle: <gate> preserve]`) | not yet | new in 0.14.0; covered by the `unittest` suite only, no real change has declared one |
+| A surface's own `confirm` (`surfaces[].gates.confirm`) | not yet | new in 0.14.0, opt-in; covered by the `unittest` suite only, and this repository declares no `confirm` |
 | The READY report's gate block (`gates ledger record-ready`) | lightly | this repository's own changes since `loop-hardening` |
 | `/gatedloop:feedback` | barely | built for reports that never came |
 
 The prompts (commands, skills, agents) have no automated oracle. `ci` here says the
 shim still parses, the version fields agree and the plugin still loads. It says
-nothing about whether a prompt is right; running it is the only test the prompt
-surface has. `prompt-evals` (planned) adds an on-demand `claude plugin eval` suite for the
-implementer and the convention review.
+nothing about whether a prompt is right. Since 0.14.0 (`prompt-evals`) seven
+model-graded cases under `evals/` check a few of the prompts' promises: the implementer
+halts rather than guesses, stops before the merge and never edits an authored test, the
+test author's tests fail on their assertions, and the review cites its rule. The
+maintainer runs them on demand and at release, never in `ci`; a case passes on 2 of 3
+runs, and a run whose environment broke is reported as such, not as a failure. They say
+nothing about the rest of the prompt surface, which is still tested only by running it.
 
 ## Sharp edges
 
@@ -115,6 +125,15 @@ were all voided is released from the lock once a re-approved plan tags every tas
 placed it `[oracle: none]` and the author declares them `NO-TESTS`; before that, such a
 path stayed pinned with no route out (#195).
 
+Since 0.14.0 (`preserve-oracle`) `[oracle: <gate> preserve]` marks a refactor: the author
+holds only a `NO-TESTS` reason, the lock refuses any change to a test path while the task
+runs, and the task commit needs a green run of the declared gate on its tree. Under
+`--ref` that green run is matched by gate and task, not yet by tree (#231), and two
+fail-open edges in the `--ref` walk are open as #297. Also since 0.14.0
+(`checkable-disputes`), a `setup` or `assertion` defect is refused without a `--cite` the
+shim resolves, and a `green` defect without a passing oracle run since placement; a change
+handed off before the upgrade keeps the old rules.
+
 ### The plan loop's verdicts are judgements, recorded and never blocking — *shipped, opt-in*
 
 Since 0.12.0 (`plan-preflight`) `gates plan check` runs in every propose path and reports
@@ -130,7 +149,28 @@ external classifier sends the plan digest to that provider. The preflight's held
 are the handed-off ones: the approved plan binds the snapshot's tree, `gates tests adopt`
 writes those tests into the holding area after approval, only tasks whose inputs moved go
 to the author again, and the `gatedloop/preflight/<change>` branch is deleted once the
-change is archived.
+change is archived. Since 0.14.0 the full tier's default round budget is 5, up from 3: a
+manifest that wants the old budget sets `rounds: 3`.
+
+### A review row's `via` says a subagent stopped, not that it gave the verdict — *shipped*
+
+Since 0.14.0 (`review-provenance`) each `review` row records `via: subagent` when the host
+recorded the `convention-review` subagent stopping on the same tree, and `via: inline`
+otherwise; `loop.review: isolated` refuses a merge with an inline review. The record proves
+the subagent ran on that tree. It does not prove that the verdict recorded is the one the
+subagent returned: in one run the review returned no verdict, the implementer judged the
+diff itself and recorded it clean, and the row read `via: subagent` (#309). Until that is
+fixed, read an `isolated` merge as "a reviewer subagent ran on every task's tree", not
+"every verdict is the subagent's".
+
+### The forge's lock check needs the full history — *shipped*
+
+Since 0.14.0 (`lock-parity`) `gates tests check --ref` resolves the merge target from
+`origin/main` or `origin/master` when a CI checkout has no local branch, so it gives the
+verdict a laptop gives. A shallow checkout shares no merge-base with the target, and where
+the lock needs the completion walk it now refuses, naming the cause, instead of reading
+every task as incomplete. A CI job that publishes `gatedloop/tests` fetches the full history
+(on GitHub, `fetch-depth: 0`).
 
 ### A scoped `ci` or `unit` errs full on an unmatched path — *shipped*
 
@@ -152,6 +192,10 @@ runs the full `ci` once before READY and again at the merge; a commit on the mer
 target, a `plan/*` branch or a detached merge head still needs `ci`. `loop.ci-scope:
 union` runs the hot surfaces' own `ci` overrides when every hot surface declares one.
 An adopter on `ready` refreshes a copied git hook with `gates hook install`.
+
+Since 0.14.0 (`confirm-scoping`) a surface may declare its own `confirm`. `gates merge`
+step 5 selects over the merged diff by `ci`'s single-surface rule: anything other than one
+hot surface with an override, and no unmatched path, runs the global `confirm`.
 
 ### The merge rechecks the plan approval, and some commands are now denied — *shipped*
 
