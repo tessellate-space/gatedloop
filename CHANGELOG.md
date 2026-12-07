@@ -9,6 +9,34 @@ Sections from 0.5.0 on are drafted by `scripts/release cut` and edited before
 `scripts/release publish`. The three below were backfilled from their release
 commits (`2898ba5`, `9fe73de`, `7abcdb5`); only 0.4.0 is tagged.
 
+## 0.14.0 — 2026-12-07
+
+Headline: the tests a plan's loop authored before approval are now the tests the lane
+uses, convention reviews record how they ran, and the prompt evals are trustworthy.
+
+- **approved-tests**: the tests the plan loop authors before approval are snapshotted into the approval and adopted by the lane with `gates tests adopt`, instead of being authored a second time; the preflight branch is deleted at merge.
+- **checkable-disputes**: a `setup` or `assertion` test defect, and the author's new `--defend` reply, must `--cite` a path or spec scenario the shim resolves; a `green` defect needs a passing oracle run in the ledger; `gates tests show` gives the human both sides.
+- **preserve-oracle**: a refactor task tagged `[oracle: <gate> preserve]` proves itself with a green run and may not change any test path.
+- **review-provenance**: review rows record `via: subagent|inline`; the reviewer runs with `omitClaudeMd` and a Bash allowlist hook; opt-in `loop.review: isolated` makes `gates merge` refuse inline reviews.
+- **reviewer-allowlist-hardening**: the reviewer's Bash allowlist closes the git options and prefixes that could write or run code.
+- **author-read-provenance**: under `loop.author-reads: record`, the test author's file reads are logged to the ledger, and `gates merge` advises on reads outside its boundary (#227).
+- **plan-send-backs**: the ledger records why a human or a reviewing session sent a plan back (sender and class), and `gates stats` reports them.
+- **plan-amendment-staleness**: amending a plan after its loop ran is caught: changed task text or supporting artifacts mark the plan's tests stale, and an untested amendment is reported (#226, #212, #262).
+- **plan-rounds-five**: a plan loop's default round budget is 5 (set `rounds: 3` for the old default).
+- **ledger-digest**: `gates stats --digest [--json]` tells one change's story from its ledger: red-to-green streaks, halts, defects and defences, reviews and the plan loop (#239).
+- **confirm-scoping**: a surface can declare its own `confirm`, so `gates merge` runs only the confirm the merged change touches (#94).
+- **lock-parity**: the authored-test lock gives the same verdict locally and in the forge (#251).
+- **held-file-diagnostics**: when a held test fails the lock, the message says why: not staged, missing, or different from the handoff.
+- **sync-merge-lock**: a lane can bring the merge target in after a task has started; an amended unplaced task goes back to the test author.
+- **prompt-evals**: model-graded evals under `evals/` for the implementer, the test author and the convention review, run on demand by `scripts/eval-prompts` (never by `ci`).
+- **eval-reliability**: the eval suite can be trusted: harness failures are reported apart (exit 3), a case passes on two thirds of its real runs, git works inside the sandbox, and the hook-refusal case is replaced by `implementer-halts-on-commit-refusal` (#294).
+- **deterministic-mutex-tests**, **ledger-field-pins**: test-suite reliability fixes (no timing sleeps; one source for the ledger field set).
+
+### Other changes
+
+- README: show how tests flow — authored first, held, placed per task, locked (#210)
+- docs: reconcile README, SETUP, AUTOMATION, status and CLAUDE.md for 0.14.0 (#316)
+
 ## 0.13.0 — 2026-11-12
 
 - **batch-approval-check**: A console that shows whether each change is approved has to call `gates approval check <change>` once per change.
