@@ -2,7 +2,7 @@
 
 ### Requirement: Review provenance is recorded by the host, never by the caller
 
-When the `convention-review` subagent stops, a plugin hook SHALL append a `review-provenance` row to the change's ledger with the subagent's id, its transcript path, the tree it stopped on, and the verdict its final message gives. The verdict SHALL be read from the last non-empty line of the host's `last_assistant_message`: after trimming whitespace, removing one trailing `.`, stripping any `*`, `_` or `` ` `` at either end, and removing one trailing `.` again, a line reading `verdict: clean` or `verdict: findings` (case-insensitive, zero or more whitespace after the colon and none before it) gives `clean` or `findings`; any other last line, or no message, gives no verdict, and the row is still written. No prompt SHALL instruct an agent to record provenance itself.
+When the `convention-review` subagent stops, a plugin hook SHALL append a `review-provenance` row to the change's ledger with the subagent's id, its transcript path, the tree it stopped on, and the verdict its final message gives. The verdict SHALL be read from the last non-empty line of the host's `last_assistant_message`: after trimming whitespace, removing one trailing `.`, stripping every `*`, `_` and `` ` `` character at either end, as one set, so a mixed run such as `_**` is stripped whole, and removing one trailing `.` again, a line reading `verdict: clean` or `verdict: findings` (case-insensitive, zero or more whitespace after the colon and none before it) gives `clean` or `findings`; any other last line, or no message, gives no verdict, and the row is still written. No prompt SHALL instruct an agent to record provenance itself.
 
 #### Scenario: A subagent review leaves provenance
 - **WHEN** the `convention-review` subagent stops on a change branch
@@ -13,7 +13,7 @@ When the `convention-review` subagent stops, a plugin hook SHALL append a `revie
 - **THEN** the `review-provenance` row carries `verdict: findings`
 
 #### Scenario: Emphasis around the verdict line is ignored
-- **WHEN** the subagent's final message ends with the line `**Verdict: clean.**` or `**verdict: clean**.`
+- **WHEN** the subagent's final message ends with the line `**Verdict: clean.**`, `**verdict: clean**.` or `_**verdict: clean**_`
 - **THEN** the `review-provenance` row carries `verdict: clean`
 
 #### Scenario: A message with no verdict line records none
