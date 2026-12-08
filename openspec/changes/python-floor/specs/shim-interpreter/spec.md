@@ -95,7 +95,7 @@ Every bundled hook SHALL call the shim by its path, so that the shim's own inter
 
 ### Requirement: The loop halts on a missing interpreter and reports the install line
 
-When a `gates` call exits 78, the tdd-apply loop and the agents it dispatches SHALL treat it as a missing interpreter: not a red gate, not a failed precondition, and not a failed attempt. They SHALL NOT retry the call, edit code or tests in response, or run the shim another way, and SHALL report the message's `install one:` line verbatim. An unattended agent SHALL halt with a clean tree and cause `environment`, and SHALL NOT try to record the halt or commit, since both need the same interpreter.
+When a `gates` call exits 78, the tdd-apply skill and the tdd-implementer agent SHALL treat it as a missing interpreter: not a red gate, not a failed precondition, and not a failed attempt. They SHALL NOT retry the call, edit code or tests in response, or run the shim another way, and SHALL report the message's `install one:` line verbatim. The tdd-implementer SHALL halt with a clean tree and cause `environment`, and SHALL NOT try to record the halt or commit, since both need the same interpreter.
 
 #### Scenario: An unattended implementer meets exit 78
 
@@ -106,8 +106,3 @@ When a `gates` call exits 78, the tdd-apply loop and the agents it dispatches SH
 
 - **WHEN** the tdd-apply skill runs a `gates` command that exits 78
 - **THEN** it stops, shows the user the `install one:` line, and re-runs the command only after the user says an interpreter is installed
-
-#### Scenario: The merge runner meets exit 78
-
-- **WHEN** the merge runner runs `gates merge <change>` and it exits 78
-- **THEN** it halts with cause `environment`, quoting the `install one:` line, without re-running the merge
