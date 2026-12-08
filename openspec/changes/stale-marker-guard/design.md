@@ -46,7 +46,7 @@ The report lists the present evidence in the order `ci`, `verify`, `live-check`,
 
 ### D3. Opt-in refusal: `loop.stale-markers: allow | refuse`, default `allow`
 
-New adopter-facing refusals ship opt-in unless the plan says otherwise. Under `allow` (or the key absent) the report is printed and the commit allowed, so upgrading refuses nothing that was allowed. Under `refuse` the commit is denied unless acknowledged (D4). The key's description in `schema/gates.schema.json` says what each value does; `gates validate` rejects any other value, naming `allow` and `refuse`, as `loop.review` does. `adoption/catalog.json` gains a `stale-markers` item (`since: 0.15.0`, detector and action `manifest-key` on `loop.stale-markers`, `applies_when: null`) shaped like `review`, with declining (Recommended, `allow` applies), `allow` and `refuse` as options.
+New adopter-facing refusals ship opt-in unless the plan says otherwise. Under `allow` (or the key absent) the report is printed and the commit allowed, so upgrading refuses nothing that was allowed. Under `refuse` the commit is denied unless acknowledged (D4). The key's description in `schema/gates.schema.json` says what each value does; `gates validate` rejects any other value, naming `allow` and `refuse`, as `loop.review` does. `adoption/catalog.json` gains a `stale-markers` item (`since: 0.15.0`, detector and action `manifest-key` on `loop.stale-markers`, `applies_when: null`) shaped like `review`, with declining (Recommended, `allow` applies), `allow` and `refuse` as options. Its question states both values, as the upgrade-adoption spec requires; task 4.1 gives the question and the three labels verbatim.
 
 Whether 1.0 should flip the default to `refuse` is the maintainer's call; this change does not take it.
 
@@ -56,12 +56,16 @@ Where the advisory is seen: `gates discipline check-commit` prints it on stdout 
 
 `gates ledger ack-stale --reason "<why>"` (public; the `discipline` group is internal per `tests/contract.json`, and `ledger record-ready` is the public precedent for a row an operator records):
 
-1. Refuses (exit 1, no row) with a blank reason, off a branch naming an active change, when the staged tree normalizes to the head's (`nothing to acknowledge: the staged diff changes only ledger rows`), or when the head carries no completion evidence (`nothing to acknowledge: the head's tree has no green verify and no live-check`).
+1. Refuses (exit 1, no row), checking in this order and printing exactly one line on stderr:
+   - a blank or missing reason: `gatedloop: ack-stale needs a non-blank --reason saying why this commit must land after the final gates.`
+   - the current branch names no active change (a detached HEAD reads as `HEAD`): `gatedloop: nothing to acknowledge: the branch '<branch>' names no active change.`
+   - the staged tree normalizes to the head's: `gatedloop: nothing to acknowledge: the staged diff changes only ledger rows.`
+   - the head carries no completion evidence (D2): `gatedloop: nothing to acknowledge: the head's tree has no green verify and no live-check.`
 2. Appends `{gate: "stale-ack", exit: null, change, tree: <normalized staged tree>, sha: <head sha>, detail: <reason>}` through `_append_ledger_row` (no new field), and adds `stale-ack` to `NON_GATE_EVENTS`.
 3. Stages the change's ledger file (`git add -- <ledger>`), so the row lands in the commit it acknowledges. Staging it changes the raw staged tree but not the normalized one, so the row still matches.
 4. Prints the D5 report's first two lines and `gatedloop: acknowledged — commit, then re-run the gates above.`
 
-`_stale_evidence_check` allows under `refuse` when a `stale-ack` row in the working ledger has `sha` equal to the head commit and `tree` equal to the normalized staged tree. Keying on both makes it single-use by construction: the commit moves the head, so the row can never cover a second commit, and staging anything more after it changes the tree.
+`_stale_evidence_check` allows under `refuse` when a `stale-ack` row in the working ledger has `sha` equal to the head commit and `tree` equal to the normalized staged tree. Keying on both makes it single-use by construction: the commit moves the head, so the row can never cover a second commit, and staging anything more after it changes the tree. A repeat `ack-stale` for the same head and staged tree is not refused: it appends another row, and the check's acknowledged line names the `detail` of the latest matching row in ledger order, so a corrected reason replaces the earlier one in the report while both stay on record.
 
 Alternatives:
 - **A commit-message trailer** (the issue's suggestion). Rejected: the git `pre-commit` hook runs before the message exists, so the git layer could not see it and the two layers would disagree; the tool layer would have to parse `-m`, `-F` and heredoc messages out of a command string; and the squash merge drops branch commit messages, so the record would not survive.
@@ -83,13 +87,19 @@ On an allow, lines 1–4 go to stdout after the grade's own allow line; on the d
 
 ### D6. Prompts and docs
 
-- `skills/tdd-apply/SKILL.md` §7.5 gains one paragraph before step 0: record every task output (task notes, eval results, walkthrough notes in `tasks.md`) and commit it before the final gates; a commit after them that changes more than ledger rows stales their evidence, and the merge refuses until they re-run; a commit that stages only ledger rows is safe; under `loop.stale-markers: refuse` a commit that must land after them (a fix after a red `verify` or `live-check`) needs `gates ledger ack-stale --reason "<why>"` first, and the gates it names re-run after it.
-- `agents/tdd-implementer.md` gains the same rule as one bullet in §5 ("Gates still block — never force"), adding that an acknowledgement never replaces the re-runs before READY.
+- `skills/tdd-apply/SKILL.md` §7.5 gains one paragraph before step 0: record every task output (task notes, eval results, walkthrough notes in `tasks.md`) and commit it before the final gates; a commit after them that changes more than ledger rows stales their evidence, and the merge refuses until they re-run; a commit that stages only ledger rows is safe; under `loop.stale-markers: refuse` a commit that must land after them (a fix after a red `verify` or `live-check`) needs `gates ledger ack-stale --reason "<why>"` first, and the gates it names re-run after it. Any other commit the check refuses is the user's call: the skill asks before acknowledging it.
+- `agents/tdd-implementer.md` gains the ordering rule as one bullet in §5 ("Gates still block — never force"), with the acknowledgement rule the maintainer decided (2026-12-08, option (c) of the plan loop's question). The implementer cannot ask, so the rule leaves it nothing to decide:
+  - **It may acknowledge only its own fix after a red change-level gate.** It runs `gates ledger ack-stale` only when the refused commit is its fix for a `gates run verify` or `gates run live-check` that it ran itself, in this run, on the current head, and that exited non-zero. The `--reason` names that gate and what failed. Each such fix counts toward that gate's two focused fix attempts (§5), so `refuse` costs it one command per fix and never more fixes.
+  - **Any other refused commit halts.** A record commit (task outputs, walkthrough notes, eval results) or anything else the check refuses is never acknowledged by the agent: such content belongs before the final gates. It discards the staged change (§3) and HALTs with cause `other`, detail `stale-markers: <staged paths> stale <evidence>; record them before the final gates or a human runs gates ledger ack-stale`. The halt-cause table gains that row.
+  - **An acknowledgement never replaces the re-runs** before READY: after the acknowledged commit it re-runs every gate the refusal named.
+  Why not let it acknowledge anything (option (a)): `refuse` would then slow the agent but never stop it. Why not never (option (b)): the fix after a red `live-check` is the one commit that must land after the gates, and halting on it would make `refuse` cost every red probe a human round-trip.
 - SETUP.md documents the key, the subcommand and the `stale-ack` row; AUTOMATION.md's commit-check text says what the check reports and when it refuses; README.md's completion step names the ordering rule. These touch `skills/tdd-apply/SKILL.md` §7.5 and a new implementer bullet, not the 5f review bullet that `preserve-oracle-gaps` and `review-verdict-binding` edit.
 
 ### D7. Public contract
 
 `tests/contract.json` gains `ledger ack-stale` (public, options `["--reason"]`, no positionals), regenerated with `python3 tests/test_contract.py --write`. No ledger field, exit code, status context or top-level manifest key changes. Several 0.15 plans regenerate the same file; whichever lands later regenerates it after rebasing.
+
+Task 2.1 also regenerates `tests/parser-structure.json` (`python3 tests/test_parser_characterization.py --write`). Neither snapshot is an authored test, so task 2.1 declares no `rewrites:` for them: both are generated by the shim's own `--write` from the parser, the test author never writes them, and the authored-test lock holds only the paths a change places (and every test path only during a `preserve` task, which 2.1 is not). The implementer regenerates both as part of 2.1 and commits them with it; hand-authoring them through `rewrites:` would make the author reproduce a generated dump.
 
 ## Risks / Trade-offs
 
