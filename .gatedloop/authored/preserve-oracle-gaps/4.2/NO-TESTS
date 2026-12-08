@@ -1,0 +1,1 @@
+docs and prompt wording only (tdd-apply 5f, the implementer's review bullet and halt table, SETUP, README, the schema description); the behaviour they describe is tested under 3.1 and 3.2, and the contract and release-docs checks the task names are existing gates
