@@ -542,6 +542,28 @@ Under `recorded`, neither refuses; the merge prints `gatedloop: merge — N tick
 
 Choose `isolated` on a host with nested subagents, where an inline review is a degraded fallback you want to see go away. On a host without them every review is inline and `isolated` would refuse every merge, so leave it at `recorded`. `/gatedloop:upgrade` offers the key once.
 
+### `loop.stale-markers` — refuse a commit that stales the final gates' evidence
+```yaml
+loop:
+  stale-markers: refuse   # default: allow
+```
+A gate's evidence is bound to a tree. `gates run live-check` writes a marker for the head's tree and `gates run verify` leaves a green ledger row naming it; `gates merge` step 1 refuses a head that has neither. A commit made after those gates that changes more than ledger rows (a `tasks.md` edit recording notes, say) moves the tree and leaves the head without its evidence, so the merge refuses until the gates re-run.
+
+From 0.15.0 `gates discipline check-commit`, which both commit hooks run, reports such a commit on a branch naming an active change, once the head carries a green `verify` or a `live-check` marker. It prints, each line prefixed `gatedloop: `: that the commit stales the evidence (an unscoped `ci` marker on the head is named too, but is never the trigger), the re-runs (`gates run ci` with nothing staged, `gates run verify`, `gates run live-check`), the ordering rule (record task outputs before the final gates; a commit that stages only ledger rows, `.gatedloop/runs/**`, is safe), and the key's verdict. Nothing is reported on the merge target, on a `plan/*` branch or on a detached HEAD, and a ledger-only commit never reaches the check.
+
+- **`allow`** (the default, and what an absent key means): the report is printed on stdout and the commit is allowed.
+- **`refuse`**: the report goes to stderr and the commit is denied, by both hooks, unless the change's ledger holds an acknowledgement for exactly this head and staged tree.
+
+To acknowledge a commit that must land after the final gates (a fix after a red `verify` or `live-check`), stage it and run:
+
+```
+gates ledger ack-stale --reason "fix after a red live-check"
+```
+
+It appends a `stale-ack` row to the change's ledger (`sha` the head commit, `tree` the staged tree with the ledger stripped, `detail` the reason), stages the ledger file so the row lands in the commit it acknowledges, and prints the report's first two lines. It refuses, writing no row, for a blank reason, on a branch that names no active change, when the staged diff changes only ledger rows, and when the head has no green `verify` and no `live-check`. The row is keyed on the head and the tree, so it covers one commit: the commit moves the head, and staging anything more changes the tree. A repeat acknowledgement adds another row, and the check shows the latest reason. `gates stats` does not count a `stale-ack` row as a gate run. After the acknowledged commit, re-run every gate the report names before READY.
+
+The autonomous implementer acknowledges only its own fix after a red `verify` or `live-check` that it ran; for any other refused commit it halts with cause `other`. `/gatedloop:upgrade` offers the key once.
+
 ### `loop.author-reads` — record which files the test author reads
 ```yaml
 loop:
