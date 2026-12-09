@@ -245,5 +245,145 @@ class WritersAgreeWithTheCheck(unittest.TestCase):
         self.assertFalse((repo.change_dir / ".openspec.yaml").exists())
 
 
+WIDGET_TEST = "from widget import widget\n\n\ndef test_widget():\n    assert widget() == 1\n"
+GADGET_REWRITE = "def test_gadget():\n    assert True\n\n\ndef test_gadget_again():\n    assert True\n"
+
+
+def full_tier_repo(root: Path, manifest: str = MANIFEST + RUN) -> PreflightRepo:
+    """A full-tier plan (a modified requirement) whose preflight store holds
+    a held file for every task, and the preflight brief written, so its dry
+    run is clean (`DryRunCheckerReadsTheRequirement.test_the_fixtures_dry_run_is_clean`)."""
+    repo = PreflightRepo(root, manifest=manifest, specs={"widget": MODIFIED_SPEC})
+    repo.hold("1.1", "tests/test_widget.py.authored", WIDGET_TEST)
+    repo.hold("1.2", "tests/test_gadget.py.authored", GADGET_REWRITE)
+    repo.hold("2.1", "NO-TESTS", "documentation only\n")
+    brief = repo.gates("tests", "brief", repo.change, "--preflight")
+    assert brief.returncode == 0, combined(brief)
+    return repo
+
+
+def dry_run_reviews(repo: PreflightRepo) -> list[dict]:
+    return [r for r in repo.rows()
+            if r.get("gate") == "plan-review" and r.get("checker") == "dry-run"]
+
+
+def stamp(path: Path):
+    return path.stat().st_mtime_ns if path.exists() else None
+
+
+class DryRunCheckerReadsTheRequirement(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def open_round(self, name: str = "repo") -> PreflightRepo:
+        repo = full_tier_repo(self.tmp / name)
+        r = repo.gates("plan", "round", repo.change)
+        self.assertEqual(r.returncode, 0, combined(r))
+        return repo
+
+    def record(self, repo: PreflightRepo, *extra):
+        return repo.gates("plan", "record", repo.change, "--checker", "dry-run", *extra)
+
+    def report_text(self, repo: PreflightRepo, row: dict) -> str:
+        return (repo.store / "reports" / f"{row['loop']}.{row['round']}-dry-run.md").read_text()
+
+    def test_the_fixtures_dry_run_is_clean(self):
+        # The precondition the digests.json check below rests on: on the
+        # complete fixture the dry run passes and writes digests.json, so an
+        # unchanged digests.json means the dry run did not run.
+        repo = full_tier_repo(self.tmp / "precondition")
+        digests = repo.store / "digests.json"
+        if digests.exists():
+            digests.unlink()
+        r = repo.gates("tests", "handoff", repo.change, "--dry-run")
+        self.assertEqual(r.returncode, 0, combined(r))
+        self.assertTrue(digests.exists())
+
+    def test_missing_yaml_mid_round_records_findings_without_the_dry_run(self):
+        repo = self.open_round()
+        remove(repo, ".openspec.yaml")
+        _, doc = check_json(repo)
+        (expected,) = [f for f in attest_absent(doc)
+                       if f["path"] == f"{repo.rel_dir}/.openspec.yaml"]
+        digests = repo.store / "digests.json"
+        before = stamp(digests)
+
+        r = self.record(repo)
+        self.assertEqual(r.returncode, 1, combined(r))
+        (row,) = dry_run_reviews(repo)
+        self.assertEqual(row["verdict"], "findings")
+        self.assertEqual(row.get("exit"), 1, row)
+        self.assertIn(".openspec.yaml", self.report_text(repo, row))
+
+        lines = r.stdout.splitlines()
+        line = f"attest-absent: {expected['path']}: {expected['detail']}"
+        self.assertIn(line, lines, r.stdout)
+        recorded = [i for i, x in enumerate(lines) if "recorded dry-run: findings" in x]
+        self.assertTrue(recorded, r.stdout)
+        self.assertLess(lines.index(line), recorded[0])
+        # The dry run itself did not run: a passing one would rewrite digests.json.
+        self.assertEqual(stamp(digests), before)
+
+    def test_a_given_verdict_is_still_refused_first(self):
+        repo = self.open_round()
+        today = self.record(repo, "--verdict", "clean")
+        self.assertNotEqual(today.returncode, 0, combined(today))
+        rows = repo.rows()
+
+        remove(repo, ".openspec.yaml")
+        r = self.record(repo, "--verdict", "clean")
+        self.assertEqual((r.returncode, r.stdout, r.stderr),
+                         (today.returncode, today.stdout, today.stderr))
+        self.assertEqual(repo.rows(), rows)
+
+    def test_no_open_round_is_still_refused_first(self):
+        # Before any `gates plan round`: today's refusal on the complete plan.
+        repo = full_tier_repo(self.tmp / "no-round")
+        today = self.record(repo)
+        self.assertNotEqual(today.returncode, 0, combined(today))
+        rows = repo.rows()
+
+        remove(repo, ".openspec.yaml")
+        r = self.record(repo)
+        self.assertEqual((r.returncode, r.stdout, r.stderr),
+                         (today.returncode, today.stdout, today.stderr))
+        self.assertNotIn("attest-absent", combined(r))
+        self.assertEqual(repo.rows(), rows)
+
+    def test_a_given_report_still_wins(self):
+        repo = self.open_round()
+        remove(repo, ".openspec.yaml")
+        mine = write(self.tmp, "my-report.md", "the planner's own report\n")
+
+        r = self.record(repo, "--report", str(mine))
+        self.assertEqual(r.returncode, 1, combined(r))
+        (row,) = dry_run_reviews(repo)
+        self.assertEqual(row["verdict"], "findings")
+        self.assertEqual(self.report_text(repo, row), "the planner's own report\n")
+
+    def test_complete_plan_records_the_dry_runs_own_verdict(self):
+        repo = self.open_round()
+
+        r = self.record(repo)
+        self.assertEqual(r.returncode, 0, combined(r))
+        self.assertNotIn("attest-absent", r.stdout)
+        (row,) = dry_run_reviews(repo)
+        self.assertEqual(row["verdict"], "clean")
+        self.assertEqual(row.get("exit"), 0, row)
+
+    def test_handoff_dry_run_alone_is_unchanged_by_a_missing_yaml(self):
+        present = full_tier_repo(self.tmp / "present")
+        absent = full_tier_repo(self.tmp / "absent")
+        remove(absent, ".openspec.yaml")
+        a = present.gates("tests", "handoff", present.change, "--dry-run")
+        b = absent.gates("tests", "handoff", absent.change, "--dry-run")
+        self.assertEqual(a.returncode, 0, combined(a))
+        self.assertEqual(b.returncode, a.returncode, combined(b))
+
+
 if __name__ == "__main__":
     unittest.main()
