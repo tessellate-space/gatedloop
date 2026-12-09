@@ -588,7 +588,7 @@ A null-count row never moves the window, so the next readable flush still covers
 
 ```bash
 gates usage record [--task N.M] [--transcript <path>] [--change <name>] [--stage]   # what the hooks run; the task defaults to the one in flight
-gates usage show [--change <name>] [--json]                      # the change's usage rows and tokens per task
+gates usage show [--change <name>] [--json]                      # unstable (docs/stability.md): the change's usage rows and tokens per task
 gates stats --cost                                               # price the recorded tokens with economics.prices
 ```
 
@@ -761,7 +761,7 @@ gates epics [--json]           # every epic (named by children in x-gatedloop-ep
 gates stats --epic <name>      # an epic's per-child economics and totals: state, tasks, gate runs, gate time, red runs, tokens, halts
 gates stats --cost             # tokens priced with economics.prices; unpriced models named; tokens alone without prices
 gates usage record [--task N.M] [--transcript <path>] [--change <name>] [--stage]   # append a `usage` row (the commit and Stop hooks run it); exit 0 whatever the source
-gates usage show [--change <name>] [--json]                      # a change's usage rows and tokens per task
+gates usage show [--change <name>] [--json]                      # unstable (docs/stability.md): a change's usage rows and tokens per task
 gates halt record stalled --task 2.3 --detail "attempt budget used"   # record why the loop stopped (closed cause set)
 gates intervention record ask --task 2.3 --detail "which port?"          # record a human turn the question-tool hook did not see
 gates attempt note 2.3 --hypothesis … --changed … --oracle … --next …   # the lesson of a failed attempt (four one-line fields)
@@ -777,7 +777,7 @@ gates acceptance check <tree>                    # the merge gate's acceptance c
 gates integration                                # print the declared integration process: mode=… requireApproval=…
 gates merge <change>                             # local-squash-merge in six gated steps, or (pull-request mode) prove, push, publish statuses, open/update the PR; exits with the number of the step that refused
 gates marker publish <gate> [--sha <sha>]        # post a `gatedloop/<gate>` success status carrying the tree, from a green local marker (needs `gh`); `tests` is computed from the lock at the commit
-gates marker check-remote <gate> <sha>           # exit 0 only if the latest `gatedloop/<gate>` status on <sha> is a success naming that sha's tree
+gates marker check-remote <gate> <sha>           # unstable (docs/stability.md): exit 0 only if the latest `gatedloop/<gate>` status on <sha> is a success naming that sha's tree
 gates record-merged <sha>                        # for a forge squash commit: record the change's merge row (under acceptance: self, its accept row first), archive it, one local commit; never pushes (a plan/<change> PR under self: attest it from the merge)
 gates approval attest <change> --merged <pr>     # under approval.plan: self, the plan PR's merge is the approval (merger, merge time; sha over the merge commit)
 gates handoff <change> [--json]                  # the planner-to-orchestrator payload, printed only when the plan is approved on the merge target; reads only
@@ -884,12 +884,12 @@ This is definition only. OpenSpec ignores the keys: a change carrying them passe
 **The earlier spelling.** gatedloop 0.5.0 wrote the keys without the prefix. From OpenSpec 1.14, `status`, `validate` and `archive` warn about them as unrecognized keys, and `validate --strict` fails on them.
 - **Reading.** Every gatedloop reader accepts either spelling, field by field, and prefers the new one. That includes `check-implement`'s read of the merge target, so a plan approved under 0.5.0 still opens implementation.
 - **Writing.** `gates approval attest` writes the new keys and removes the old ones, so a re-attest migrates the file.
-- **Migrating.** `gates approval migrate [<change>]` renames the keys in place in every active change, or in the one you name, and prints each file it changed. Values and order are kept, and the approval sha covers no `.openspec.yaml`, so every approval still checks. It doesn't commit; commit the files at planning grade. Archived changes are left alone.
+- **Migrating.** `gates approval migrate [<change>]` (deprecated and removed in 1.0.0, with nothing replacing it; see `docs/stability.md`) renames the keys in place in every active change, or in the one you name, and prints each file it changed. Values and order are kept, and the approval sha covers no `.openspec.yaml`, so every approval still checks. It doesn't commit; commit the files at planning grade. Archived changes are left alone.
 - **Diagnosing.** `gates doctor`'s `approval-keys` row warns while an active change still carries the earlier spelling, and `/gatedloop:upgrade` offers the migration (see "Upgrading").
 
 | Was (0.5.0) | Now (0.6.0) |
 |---|---|
-| `approved_by`, `approved_at`, `approved_sha` | `x-gatedloop-approved-by`, `x-gatedloop-approved-at`, `x-gatedloop-approved-sha`; run `gates approval migrate` |
+| `approved_by`, `approved_at`, `approved_sha` | `x-gatedloop-approved-by`, `x-gatedloop-approved-at`, `x-gatedloop-approved-sha`; run `gates approval migrate` (deprecated; removed in 1.0.0, nothing replaces it) |
 
 **Populating and enforcing the keys** — `/gatedloop:propose` ends the authoring flow by opening a pull request for the plan (never leaving it on a branch for someone to notice). Once that PR carries an `APPROVED` review, `gates approval attest <change> --pr <n>` reads it — via `gh pr view <n> --json reviews`, taking the first `APPROVED` review — and writes the three approval keys from it; the model never supplies the value directly, and the gate fails closed (no write) if `gh` is missing, unauthenticated, offline, or the PR has no approving review. `gates discipline check-implement <change>` — hook-enforced at `git checkout -b <change-name>` — then refuses to let implementation start unless the plan is present on the resolved merge target AND its `approved_sha` still matches the plan's current content (`gates approval sha <change>` computes that hash, over `proposal.md`/`design.md`/`specs/**`, in that lexical order, plus the `tasks.md` tag digest when the plan carries a tag — never the rest of `tasks.md`, which is derived from the plan rather than independently approved, and never `.openspec.yaml` itself).
 
@@ -1297,7 +1297,7 @@ skipped with a note, exit 0, so it is safe to run on every push to the target. I
 refuses (exit 1) a sha the checkout's HEAD does not contain, and a checkout with
 uncommitted changes to tracked files.
 
-### Markers as commit statuses: `gates marker publish` / `check-remote`
+### Markers as commit statuses: `gates marker publish`
 
 A marker lives under `.git/` on the machine that ran the gate. `gates marker publish
 <gate> [--sha <sha>]` (default HEAD) turns one into a commit status the forge and CI can
@@ -1305,7 +1305,8 @@ read: it requires a green local marker for the commit's ledger-normalized tree (
 `ci`, from an unscoped run), then posts `gatedloop/<gate>`, `state=success`, description
 `tree <hash>` — `tree <hash> (skip: no hot surface)` for a skip verdict — with
 `target_url` set to the Actions run when `GITHUB_RUN_ID` is present. With no such
-marker it refuses and posts nothing. `gates marker check-remote <gate> <sha>` exits 0
+marker it refuses and posts nothing. `gates marker check-remote <gate> <sha>` (unstable;
+see `docs/stability.md`) exits 0
 only when the latest `gatedloop/<gate>` status on `<sha>` is a success naming `<sha>`'s
 own normalized tree, and names both trees when they differ.
 
@@ -1766,7 +1767,7 @@ reference above describes `adoption status` and `adoption record`.
 
 ## Migrating from Specloop
 
-The plugin was called Specloop until 0.7.0. Every name it owned changed with it. `gates`, `.gates.yaml` and the gate names didn't change: they are the contract, and they never carried the product name.
+The plugin was called Specloop until 0.7.0. `gates migrate-name` and `gates approval migrate` are deprecated and removed in 1.0.0, with nothing replacing them (`docs/stability.md`). Every name it owned changed with it. `gates`, `.gates.yaml` and the gate names didn't change: they are the contract, and they never carried the product name.
 
 | Was | Now |
 |---|---|
