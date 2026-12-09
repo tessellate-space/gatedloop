@@ -7538,8 +7538,10 @@ class _Completion:
     ran (preserve-oracle D5): a fallback to the ref alone records no tick."""
 
     def __init__(self, tick_at: dict[str, int], row_at: list[int], checked_at_ref: set[str],
-                 commits: list[str] | None = None, walked: bool = False):
+                 commits: list[str] | None = None, walked: bool = False,
+                 checked_at_seed: set[str] | None = None):
         self.tick_at, self.row_at, self.checked_at_ref = tick_at, row_at, checked_at_ref
+        self.checked_at_seed = set(checked_at_seed or ())
         self.commits, self.walked = list(commits or []), walked
 
     def completed(self, task: str, row: int) -> bool:
@@ -7610,6 +7612,7 @@ def _task_completion(root: Path, change: str, ref: str, strict: bool = True) -> 
     tick_at: dict[str, int] = {}
     row_at: list[int] = []
     checked: set[str] = set()
+    seed_checked: set[str] = set()
     for k, commit in enumerate(commits):
         text = _blob_at(root, commit, ledger_rel)
         count = len(_parse_jsonl_rows(text, f"{commit[:12]}:{ledger_rel}")) if text else 0
@@ -7625,7 +7628,10 @@ def _task_completion(root: Path, change: str, ref: str, strict: bool = True) -> 
             for task in now - checked:
                 tick_at.setdefault(task, k)
         checked = now
-    return _Completion(tick_at, row_at, checked, commits, ran)
+        if k == 0:
+            seed_checked = now
+    return _Completion(tick_at, row_at, checked, commits, ran,
+                       checked_at_seed=seed_checked if ran else set())
 
 
 def _lock_completion(root: Path, change: str, rows: list[dict], ref: str,
@@ -8227,9 +8233,20 @@ def _preserve_test_paths(root: Path, task: str, oracle: dict, rows: list[dict],
     return ledger_paths, _acceptance_patterns(m["acceptance"]["match"]), []
 
 
-def _path_state(root: Path, tree_ish: str, path: str) -> str | None:
-    out = _git(root, "rev-parse", "--verify", "--quiet", f"{tree_ish}:{path}")
-    return out.stdout.strip() if out.returncode == 0 else None
+def _tree_path_state(root: Path, tree_ish: str, path: str) -> tuple[str | None, bool]:
+    """preserve-oracle-gaps D3: `(object id or None, readable)` for `path` in
+    `tree_ish`. `(None, True)` is a path that is absent; `(None, False)` is a
+    tree git could not read on the way, which is never read as absence."""
+    out = subprocess.run(["git", "--literal-pathspecs", "ls-tree", "-z", tree_ish, "--", path],
+                         cwd=root, capture_output=True)
+    if out.returncode != 0:
+        return None, False
+    for entry in out.stdout.split(b"\0"):
+        meta, sep, name = entry.partition(b"\t")
+        parts = meta.split()
+        if sep and len(parts) == 3 and name.decode() == path:
+            return parts[2].decode(), True
+    return None, True
 
 
 def _commit_test_changes(root: Path, commit: str, counts) -> tuple[list[tuple[str, str]], bool]:
@@ -8269,9 +8286,13 @@ def _commit_test_changes(root: Path, commit: str, counts) -> tuple[list[tuple[st
         merged_tree = mt.stdout.splitlines()[0].strip()
     own = []
     for path, kind in changed:
-        here = _path_state(root, commit, path)
-        if here == _path_state(root, second, path) or (
-                merged_tree is not None and here == _path_state(root, merged_tree, path)):
+        here, ok = _tree_path_state(root, commit, path)
+        there, ok2 = _tree_path_state(root, second, path)
+        merged, ok3 = (_tree_path_state(root, merged_tree, path)
+                       if merged_tree is not None else (None, True))
+        if not (ok and ok2 and ok3):
+            return [], False
+        if here == there or (merged_tree is not None and here == merged):
             continue
         own.append((path, kind))
     return own, True
@@ -8409,6 +8430,12 @@ def _preserve_ref_problems(root: Path, ref: str, rows: list[dict], preserve: dic
             continue
         k = completion.tick_at.get(task)
         if k is None or k >= len(completion.commits):
+            if task in completion.checked_at_ref and task not in completion.checked_at_seed:
+                problems.append(
+                    f"{label} and checked at {ref}, but no commit the lock walked up to "
+                    f"{ref} ticks it, and it was not checked at the walk's seed — "
+                    "refusing rather than skipping it"
+                )
             continue
         c = completion.commits[k]
         carried = [r for i, r in enumerate(rows)
@@ -15483,9 +15510,10 @@ def _sync_own_paths(root: Path, change: str, staged_paths: list[str]) -> set[str
         if sep and len(parts) == 3 and parts[2] == b"0":
             staged[path.decode()] = parts[1].decode()
 
-    def state_in(tree_ish: str, path: str) -> str | None:
-        out = git("rev-parse", "--verify", "--quiet", f"{tree_ish}:{path}", text=True)
-        return out.stdout.strip() if out.returncode == 0 else None
+    def state_in(tree_ish: str, path: str) -> object:
+        # An unreadable state never matches, not even another unreadable one.
+        state, readable = _tree_path_state(root, tree_ish, path)
+        return state if readable else object()
 
     merged_tree = None
     mt = git("merge-tree", "--write-tree", "HEAD", merge_head, text=True)
@@ -16157,7 +16185,67 @@ def cmd_discipline(m: dict, root: Path, args) -> int:
 
 def _check_commit_verdict(m: dict, root: Path, tree: str) -> tuple[int, str | None]:
     """`discipline check-commit`'s verdict: `(exit, token)`, the token naming
-    the grade that allowed the commit (`None` on a denial)."""
+    the grade that allowed the commit (`None` on a denial). A grade that
+    allows a commit then meets the review condition (preserve-oracle-gaps
+    D4); a ledger-grade commit ticks nothing, so it is exempt."""
+    rc, token = _commit_grade_verdict(m, root, tree)
+    if rc != 0 or token == "ledger":
+        return rc, token
+    refusal = _review_at_commit_refusal(m, root, tree)
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return 1, None
+    return rc, token
+
+
+def _review_at_commit_refusal(m: dict, root: Path, tree: str) -> str | None:
+    """preserve-oracle-gaps D4: under `loop.review: isolated`, on a branch
+    naming an active change, each task the staged tree ticks against `HEAD`
+    needs its latest non-authored review row clean, `via: subagent`, and on
+    the staged tree. The refusal text, or `None` when the commit may go on."""
+    if (m.get("loop") or {}).get("review") != "isolated":
+        return None
+    # Intended scoping, not a silent skip: off a change branch, or with no
+    # change `tasks.md` in the staged tree, no task can be ticked here.
+    branch = _current_branch(root)
+    if not branch or not _is_active_change(root, branch):
+        return None
+    tasks_rel = f"openspec/changes/{branch}/tasks.md"
+    now = _blob_at(root, tree, tasks_rel)
+    if now is None:
+        return None
+    ticked = sorted(_checked_task_ids(now) - _checked_task_ids(_blob_at(root, "HEAD", tasks_rel)),
+                    key=lambda t: [int(x) if x.isdigit() else 0 for x in t.split(".")])
+    if not ticked:
+        return None
+    rows = _read_ledger_rows(root, branch)
+    want = _normalize_tree(root, tree)
+    failing: list[tuple[str, str]] = []
+    for task in ticked:
+        latest = None
+        for r in rows:
+            if r.get("gate") == "review" and r.get("task") == task and r.get("scope") != "authored":
+                latest = r
+        if latest is None:
+            failing.append((task, "no review recorded"))
+        elif latest.get("exit") != 0:
+            failing.append((task, "findings"))
+        elif latest.get("via") != "subagent":
+            failing.append((task, "ran inline"))
+        elif _normalize_tree(root, latest.get("tree") or "") != want:
+            failing.append((task, "another tree"))
+    if not failing:
+        return None
+    lines = ["gatedloop: `loop.review: isolated` refuses a commit that ticks a task "
+             "without its clean isolated review:"]
+    lines += [f"  - {t}: {why}" for t, why in failing]
+    lines.append("  -> stage the task's changes and its tick, dispatch the `convention-review` "
+                 "subagent, run `gates review record clean --task <N.M>`, then commit; stage "
+                 "nothing after the review but the ledger row.")
+    return "\n".join(lines)
+
+
+def _commit_grade_verdict(m: dict, root: Path, tree: str) -> tuple[int, str | None]:
     staged = _staged_diff_paths(root)
     # A non-empty planning-only diff earns the lighter gate; an EMPTY
     # diff is deliberately not treated as vacuously planning-only (design
@@ -18002,6 +18090,31 @@ def _merge_prove_head(m: dict, root: Path, change: str, require_acceptance: bool
     elif inline:
         print(
             f"gatedloop: merge — {len(inline)} review(s) ran inline "
+            "(loop.review: recorded; set isolated to refuse them)"
+        )
+
+    # preserve-oracle-gaps D4: a task ticked on the branch (checked at its
+    # head, not in the merge target's copy; every checked task when the
+    # target's copy cannot be read) needs a clean review row. No tree is
+    # compared here: the commit hook is where the tree is exact.
+    tasks_rel = f"openspec/changes/{change}/tasks.md"
+    at_head = _checked_task_ids(_blob_at(root, f"refs/heads/{change}", tasks_rel))
+    target, _why = _resolve_merge_target(root)
+    at_target = _checked_task_ids(_blob_at(root, target, tasks_rel)) if target else set()
+    reviewed = {r.get("task") for r in rows
+                if r.get("gate") == "review" and r.get("exit") == 0
+                and r.get("scope") != "authored" and r.get("task")}
+    unreviewed = sorted(at_head - at_target - reviewed,
+                        key=lambda t: [int(x) if x.isdigit() else 0 for x in t.split(".")])
+    if unreviewed and ((m.get("loop") or {}).get("review") == "isolated"):
+        problems.append(
+            "gatedloop: `loop.review: isolated` refuses a ticked task with no clean review: "
+            f"{', '.join(unreviewed)}\n  -> run each as the `convention-review` subagent "
+            "(staged index, then `gates review record clean --task <N.M>`), then merge."
+        )
+    elif unreviewed:
+        print(
+            f"gatedloop: merge — {len(unreviewed)} ticked task(s) have no clean review "
             "(loop.review: recorded; set isolated to refuse them)"
         )
 

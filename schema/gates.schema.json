@@ -222,7 +222,7 @@
           "default": "task"
         },
         "review": {
-          "description": "Whether `gates merge` refuses a change whose convention reviews ran inline (review-provenance D4). recorded (default): every review row says `via: subagent` or `via: inline`, and the merge reports how many ran inline without refusing. isolated: the merge refuses until each task's latest clean review, and the authored set's, ran as the `convention-review` subagent; needs a host with nested subagents.",
+          "description": "Whether `gates merge` refuses a change whose convention reviews ran inline (review-provenance D4). recorded (default): every review row says `via: subagent` or `via: inline`, and the merge reports how many ran inline without refusing. isolated: the merge refuses until each task's latest clean review, and the authored set's, ran as the `convention-review` subagent, and also refuses a ticked task with no clean review; a commit that ticks a task is refused until that task's clean `via: subagent` review is on the staged tree; needs a host with nested subagents.",
           "type": "string",
           "enum": ["recorded", "isolated"],
           "default": "recorded"

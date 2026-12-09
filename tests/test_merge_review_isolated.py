@@ -4,8 +4,8 @@
 Under `isolated`, step 1 refuses a change whose latest clean review row, for
 any task or for the authored set, is not `via: subagent` (a row with no `via`
 counts as inline). Under `recorded` (the default) it prints the inline count
-and refuses nothing. A task with no clean review row is not this check's
-concern. Built on `MergeRepo`: real repositories, a bare origin, the real shim.
+and refuses nothing. A task not ticked on the branch with no clean review row
+is not refused. Built on `MergeRepo`: real repositories, a bare origin, the real shim.
 
 Stdlib only, per `zero-dep-shim`. Run with:  python3 -m unittest discover -s tests
 """
@@ -122,8 +122,8 @@ class TestIsolatedPasses(unittest.TestCase):
             r = lane.repo.merge()
             self.assertEqual(r.returncode, 0, combined(r))
 
-    def test_a_task_with_no_clean_review_is_not_this_checks_concern(self):
-        # Fails if a missing review is refused here: review never gates a commit.
+    def test_an_unticked_task_with_no_clean_review_is_not_refused(self):
+        # Fails if a task not ticked on the branch is refused for a missing review.
         with tempfile.TemporaryDirectory() as tmp:
             lane = _Lane(tmp, ISOLATED)
             r = lane.repo.merge()
