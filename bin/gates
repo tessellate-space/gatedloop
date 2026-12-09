@@ -16101,6 +16101,8 @@ def _review_at_commit_refusal(m: dict, root: Path, tree: str) -> str | None:
     the staged tree. The refusal text, or `None` when the commit may go on."""
     if (m.get("loop") or {}).get("review") != "isolated":
         return None
+    # Intended scoping, not a silent skip: off a change branch, or with no
+    # change `tasks.md` in the staged tree, no task can be ticked here.
     branch = _current_branch(root)
     if not branch or not _is_active_change(root, branch):
         return None
