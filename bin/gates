@@ -4507,7 +4507,10 @@ def _publish_tests_status(m: dict, root: Path, ref: str) -> str:
         description = f"lock broken in {first.change}: {where}"[:STATUS_DESCRIPTION_MAX]
         _post_status(root, repo, sha, TESTS_STATUS_GATE, "failure", description)
         raise _ForgeRefusal("\n".join(r.refusal() for r in broken))
-    authored = [r for r in results if r.handoff]
+    authored = [r for r in results if r.handoff and r.released is None]
+    for r in results:
+        if r.released is not None:
+            print(r.summary())
     for r in authored:
         print(r.summary())
     suffix = "" if authored else " (no authored tests)"
@@ -8454,8 +8457,15 @@ class _LockAtCommit:
                  placed: list[str], held: list[str]):
         self.change, self.sha, self.handoff = change, sha, handoff
         self.problems, self.placed, self.held = problems, placed, held
+        # lock-after-merge D1: set when the change is merged as of this commit
+        self.released: tuple[str, str] | None = None
 
     def summary(self) -> str:
+        if self.released is not None:
+            target, base = self.released
+            return (f"gatedloop: tests check — '{self.change}' is merged into '{target}' "
+                    f"as of {base[:12]} (its handoff is on the target): the lock held on "
+                    f"its branch and ends at the merge; nothing to verify at {self.sha[:12]}")
         if not self.handoff:
             return (f"gatedloop: tests check — no authored tests for '{self.change}' at "
                     f"{self.sha[:12]}, nothing to verify")
@@ -8467,6 +8477,24 @@ class _LockAtCommit:
     def refusal(self) -> str:
         return (f"gatedloop: authored tests check failed for '{self.change}' at "
                 f"{self.sha[:12]}:\n  - " + "\n  - ".join(self.problems))
+
+
+def _merged_as_of(root: Path, change: str, sha: str) -> tuple[str, str] | None:
+    """(target, merge-base) when `change` is merged as of `sha` (lock-after-merge
+    D1): the merge target resolves, shares a merge-base with `sha`, and that
+    base's tree carries the change's handoff. None otherwise (D2: no target or
+    no merge-base releases nothing)."""
+    target, _reason = _resolve_merge_target(root)
+    if target is None:
+        return None
+    base = subprocess.run(["git", "merge-base", target, sha],
+                          cwd=root, capture_output=True, text=True)
+    b = base.stdout.strip()
+    if base.returncode != 0 or not b:
+        return None
+    if _authoring_state(_change_ledger_rows(root, change, b)) is None:
+        return None
+    return target, b
 
 
 def _lock_at_commit(root: Path, change: str, ref: str, m: dict | None = None) -> _LockAtCommit:
@@ -8483,6 +8511,11 @@ def _lock_at_commit(root: Path, change: str, ref: str, m: dict | None = None) ->
     state = _authoring_state(rows)
     if state is None:
         return _LockAtCommit(change, sha, False, [], [], [])
+    released = _merged_as_of(root, change, sha)
+    if released is not None:
+        result = _LockAtCommit(change, sha, True, [], [], [])
+        result.released = released
+        return result
     blobs = _tree_blobs(root, sha)
     if blobs is None:
         raise _ForgeRefusal(

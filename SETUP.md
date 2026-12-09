@@ -1325,7 +1325,11 @@ placed content where a defect reopened a completed task), the holding area must 
 latest handoff, and every placed task with tests must have a red `unit` run recorded after
 its placement (after its first placement, for a reopened task), all read from the commit's tree and the ledger it carries. It checks every
 task and names the path, the task and the commit on a failure. The change comes from
-`--change`, else from the branch the ref names. `gates merge` step 1 runs it on the
+`--change`, else from the branch the ref names. The lock ends where a change's
+implementation reaches the merge target: a commit whose merge-base with the target holds the
+change's handoff passes, and the check names the release (`'<change>' is merged into '<target>'
+as of <sha> ... nothing to verify`), so `gatedloop/tests` stays green on the squash and on later
+commits; with no merge target, or no merge-base, nothing is released. `gates merge` step 1 runs it on the
 branch head in both modes, so a placed test edited past the commit hooks refuses the
 merge.
 
