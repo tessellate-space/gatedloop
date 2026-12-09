@@ -10589,6 +10589,37 @@ def _plan_finding(kind: str, task: str | None, path: str | None, detail: str) ->
 _PLAN_ADVISORY_SUFFIX = "does not look like a test path — the test author will read its content"
 
 
+def _attest_absent_findings(m: dict, root: Path, change: str) -> list[dict]:
+    """`attest-absent` (plan-check-attest-files D2): one finding per file an
+    approval writer legitimate under the declared `approval.plan` policy
+    requires of the change directory and the working tree lacks."""
+    change_dir = root / "openspec" / "changes" / change
+    present = set()
+    if change_dir.is_dir():
+        present = {f.relative_to(change_dir).as_posix()
+                   for f in change_dir.rglob("*") if f.is_file()}
+    base = f"openspec/changes/{change}/"
+    out = []
+    for name, _writers in _approval_unmet(_approval_policy(m), present):
+        if name == ".openspec.yaml":
+            detail = (".openspec.yaml is absent — every approval writer (`gates approval "
+                      f"attest {change} --local | --merged <pr>` under self, `--pr <n>` under "
+                      "review) records the approval there; restore it (`openspec new change` "
+                      "writes it)")
+        elif name == "proposal.md":
+            detail = ("proposal.md is absent — under approval.plan: self, `gates approval "
+                      f"attest {change} --merged <pr>` refuses a plan PR whose merge commit "
+                      "lacks it, so this plan could merge and never be approved; add "
+                      "proposal.md to the change, whatever its schema generates")
+        else:
+            name = ""
+            detail = ("no plan artifact (proposal.md, design.md or specs/**/*.md) — `gates "
+                      f"approval attest {change} --pr <n>` has nothing to hash and refuses; "
+                      "add one")
+        out.append(_plan_finding("attest-absent", None, base + name, detail))
+    return out
+
+
 def _plan_check_findings(m: dict, root: Path, change: str,
                          at: str = "HEAD", *, against: str | None = None
                          ) -> tuple[list[dict], list[dict]]:
@@ -10652,6 +10683,7 @@ def _plan_check_findings(m: dict, root: Path, change: str,
         findings += _plan_amendment_findings(
             m, root, change, [(tid, oracle) for tid, _raw, _text, oracle, _tag in lines],
             against)
+    findings += _attest_absent_findings(m, root, change)
     return findings, advisories
 
 
@@ -11520,12 +11552,20 @@ def _plan_record(m: dict, root: Path, args) -> int:
             print("gatedloop: the shim records the dry-run checker from its own run — drop "
                   "--verdict.", file=sys.stderr)
             return 1
-        run = subprocess.run([sys.executable, str(Path(__file__).resolve()), "tests", "handoff",
-                              change, "--dry-run"], cwd=root, capture_output=True, text=True)
-        sys.stdout.write(run.stdout)
-        sys.stderr.write(run.stderr)
-        verdict, exit_code = ("clean" if run.returncode == 0 else "findings"), run.returncode
-        report_text = run.stdout + run.stderr
+        absent = _attest_absent_findings(m, root, change)
+        if absent:
+            lines = [f"attest-absent: {f['path']}: {f['detail']}\n" for f in absent]
+            sys.stdout.write("".join(lines))
+            verdict, exit_code = "findings", 1
+            report_text = "".join(lines)
+        else:
+            run = subprocess.run([sys.executable, str(Path(__file__).resolve()), "tests",
+                                  "handoff", change, "--dry-run"], cwd=root,
+                                 capture_output=True, text=True)
+            sys.stdout.write(run.stdout)
+            sys.stderr.write(run.stderr)
+            verdict, exit_code = ("clean" if run.returncode == 0 else "findings"), run.returncode
+            report_text = run.stdout + run.stderr
     else:
         if not args.verdict:
             print(f"gatedloop: --verdict clean|findings|question is required for '{checker}'.",
@@ -13452,6 +13492,36 @@ def _is_plan_artifact_relpath(rel: str) -> bool:
     return rel.startswith("specs/") and rel.endswith(".md")
 
 
+# plan-check-attest-files D1: what each approval writer requires of the change
+# directory, in one place -- `_merged_plan_approval` and the plan check read it.
+APPROVAL_PLAN_ARTIFACT = "<plan artifact>"
+APPROVAL_COMMON_REQUIRES = (".openspec.yaml", APPROVAL_PLAN_ARTIFACT)
+APPROVAL_WRITER_REQUIRES = {"local": (), "pr": (), "merged": ("proposal.md",)}
+APPROVAL_POLICY_WRITERS = {"self": ("local", "merged"), "review": ("pr",)}
+
+
+def _approval_unmet(policy: str, present) -> list[tuple[str, tuple]]:
+    """`(path, writers)` for each requirement of the policy's writers that
+    `present` (POSIX paths relative to the change directory) leaves unmet:
+    `.openspec.yaml`, then `proposal.md`, then the plan artifact (reported
+    only when no `proposal.md` requirement fired)."""
+    writers = APPROVAL_POLICY_WRITERS.get(policy, ())
+    wanted: dict[str, list[str]] = {}
+    for w in writers:
+        for req in APPROVAL_COMMON_REQUIRES + APPROVAL_WRITER_REQUIRES[w]:
+            wanted.setdefault(req, []).append(w)
+    present = set(present)
+    out = []
+    for req in [".openspec.yaml"] + sorted(
+            r for r in wanted if r not in (".openspec.yaml", APPROVAL_PLAN_ARTIFACT)):
+        if req in wanted and req not in present:
+            out.append((req, tuple(wanted[req])))
+    if not any(path != ".openspec.yaml" for path, _w in out):
+        if not any(_is_plan_artifact_relpath(r) for r in present):
+            out.append((APPROVAL_PLAN_ARTIFACT, tuple(wanted[APPROVAL_PLAN_ARTIFACT])))
+    return out
+
+
 def _oracle_tag_pairs(text: str | None) -> list[tuple[str, str]]:
     """task-oracle D9: `(task id, tag)` for every tagged task line of a
     `tasks.md`'s text, in file order -- checkbox state and task text left
@@ -14336,12 +14406,13 @@ def _merged_plan_approval(m: dict, root: Path, change: str, pr: int) -> tuple[tu
     if rec is None:
         return None, reason
     commit = rec["commit"]
-    proposal = f"openspec/changes/{change}/proposal.md"
-    if _git(root, "cat-file", "-e", f"{commit}:{proposal}").returncode != 0:
-        return None, (
-            f"gatedloop: {proposal} is absent from PR #{pr}'s merge commit {commit[:12]} — "
-            f"that PR did not merge this change's plan. {nothing}"
-        )
+    for required in APPROVAL_WRITER_REQUIRES["merged"]:
+        path = f"openspec/changes/{change}/{required}"
+        if _git(root, "cat-file", "-e", f"{commit}:{path}").returncode != 0:
+            return None, (
+                f"gatedloop: {path} is absent from PR #{pr}'s merge commit {commit[:12]} — "
+                f"that PR did not merge this change's plan. {nothing}"
+            )
     sha = _approval_sha_ref(root, change, commit)
     if sha is None:
         return None, (
