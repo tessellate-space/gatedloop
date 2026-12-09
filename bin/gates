@@ -16081,7 +16081,65 @@ def cmd_discipline(m: dict, root: Path, args) -> int:
 
 def _check_commit_verdict(m: dict, root: Path, tree: str) -> tuple[int, str | None]:
     """`discipline check-commit`'s verdict: `(exit, token)`, the token naming
-    the grade that allowed the commit (`None` on a denial)."""
+    the grade that allowed the commit (`None` on a denial). A grade that
+    allows a commit then meets the review condition (preserve-oracle-gaps
+    D4); a ledger-grade commit ticks nothing, so it is exempt."""
+    rc, token = _commit_grade_verdict(m, root, tree)
+    if rc != 0 or token == "ledger":
+        return rc, token
+    refusal = _review_at_commit_refusal(m, root, tree)
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return 1, None
+    return rc, token
+
+
+def _review_at_commit_refusal(m: dict, root: Path, tree: str) -> str | None:
+    """preserve-oracle-gaps D4: under `loop.review: isolated`, on a branch
+    naming an active change, each task the staged tree ticks against `HEAD`
+    needs its latest non-authored review row clean, `via: subagent`, and on
+    the staged tree. The refusal text, or `None` when the commit may go on."""
+    if (m.get("loop") or {}).get("review") != "isolated":
+        return None
+    branch = _current_branch(root)
+    if not branch or not _is_active_change(root, branch):
+        return None
+    tasks_rel = f"openspec/changes/{branch}/tasks.md"
+    now = _blob_at(root, tree, tasks_rel)
+    if now is None:
+        return None
+    ticked = sorted(_checked_task_ids(now) - _checked_task_ids(_blob_at(root, "HEAD", tasks_rel)),
+                    key=lambda t: [int(x) if x.isdigit() else 0 for x in t.split(".")])
+    if not ticked:
+        return None
+    rows = _read_ledger_rows(root, branch)
+    want = _normalize_tree(root, tree)
+    failing: list[tuple[str, str]] = []
+    for task in ticked:
+        latest = None
+        for r in rows:
+            if r.get("gate") == "review" and r.get("task") == task and r.get("scope") != "authored":
+                latest = r
+        if latest is None:
+            failing.append((task, "no review recorded"))
+        elif latest.get("exit") != 0:
+            failing.append((task, "findings"))
+        elif latest.get("via") != "subagent":
+            failing.append((task, "ran inline"))
+        elif _normalize_tree(root, latest.get("tree") or "") != want:
+            failing.append((task, "another tree"))
+    if not failing:
+        return None
+    lines = ["gatedloop: `loop.review: isolated` refuses a commit that ticks a task "
+             "without its clean isolated review:"]
+    lines += [f"  - {t}: {why}" for t, why in failing]
+    lines.append("  -> stage the task's changes and its tick, dispatch the `convention-review` "
+                 "subagent, run `gates review record clean --task <N.M>`, then commit; stage "
+                 "nothing after the review but the ledger row.")
+    return "\n".join(lines)
+
+
+def _commit_grade_verdict(m: dict, root: Path, tree: str) -> tuple[int, str | None]:
     staged = _staged_diff_paths(root)
     # A non-empty planning-only diff earns the lighter gate; an EMPTY
     # diff is deliberately not treated as vacuously planning-only (design
