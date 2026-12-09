@@ -30,7 +30,7 @@ None.
 - `bin/gates`: `_review_provenance` (the verdict from `last_assistant_message`) and `cmd_review` (the join on verdict, the refusal).
 - `agents/convention-review.md`, `agents/tdd-implementer.md`, `skills/tdd-apply/SKILL.md`.
 - `evals/review-clean-diff/case.yaml`, `evals/review-cites-stack-agnostic-prompts/case.yaml`.
-- Tests: `tests/_provenance_fixture.py` (its payload carries a verdict), `tests/test_review_via.py` (a `findings` record now needs a `findings` provenance), and new test modules.
+- Tests: `tests/_provenance_fixture.py` (its payload carries a verdict), `tests/test_review_via.py` (a `findings` record now needs a `findings` provenance), `tests/_review_at_commit_fixture.py` (its subagent's payload carries the verdict it records), and new test modules.
 - README.md, SETUP.md, AUTOMATION.md, `docs/status.md`.
 - Public contract: `tests/contract.json` does not change. No subcommand, option, exit code or ledger field is added; `verdict` is already a ledger field and is now also set on `review-provenance` rows. `gates review record` gains a refusal (exit 1) that it did not have, which is a behaviour change in a public command.
 - Related, divided with #297: see design.md D6.
