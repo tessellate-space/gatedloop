@@ -17987,6 +17987,31 @@ def _merge_prove_head(m: dict, root: Path, change: str, require_acceptance: bool
             "(loop.review: recorded; set isolated to refuse them)"
         )
 
+    # preserve-oracle-gaps D4: a task ticked on the branch (checked at its
+    # head, not in the merge target's copy; every checked task when the
+    # target's copy cannot be read) needs a clean review row. No tree is
+    # compared here: the commit hook is where the tree is exact.
+    tasks_rel = f"openspec/changes/{change}/tasks.md"
+    at_head = _checked_task_ids(_blob_at(root, f"refs/heads/{change}", tasks_rel))
+    target, _why = _resolve_merge_target(root)
+    at_target = _checked_task_ids(_blob_at(root, target, tasks_rel)) if target else set()
+    reviewed = {r.get("task") for r in rows
+                if r.get("gate") == "review" and r.get("exit") == 0
+                and r.get("scope") != "authored" and r.get("task")}
+    unreviewed = sorted(at_head - at_target - reviewed,
+                        key=lambda t: [int(x) if x.isdigit() else 0 for x in t.split(".")])
+    if unreviewed and ((m.get("loop") or {}).get("review") == "isolated"):
+        problems.append(
+            "gatedloop: `loop.review: isolated` refuses a ticked task with no clean review: "
+            f"{', '.join(unreviewed)}\n  -> run each as the `convention-review` subagent "
+            "(staged index, then `gates review record clean --task <N.M>`), then merge."
+        )
+    elif unreviewed:
+        print(
+            f"gatedloop: merge — {len(unreviewed)} ticked task(s) have no clean review "
+            "(loop.review: recorded; set isolated to refuse them)"
+        )
+
     # author-read-provenance D7: the test author's real-run reads outside
     # its brief, as an advisory only -- never a problem, under any setting.
     outside = _author_reads_outside_count(
