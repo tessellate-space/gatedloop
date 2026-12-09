@@ -16310,11 +16310,33 @@ def _stale_evidence_check(m: dict, root: Path, tree: str) -> int:
     names, trigger = _completion_evidence(m, root, branch, head_tree)
     if not trigger:
         return 0
-    for line in _stale_report_lines(names):
-        print(line)
-    print("gatedloop: loop.stale-markers: allow — committing anyway; set "
-          "loop.stale-markers: refuse to require gates ledger ack-stale.")
-    return 0
+    report = _stale_report_lines(names)
+    if _stale_markers_mode(m) != "refuse":
+        for line in report:
+            print(line)
+        print("gatedloop: loop.stale-markers: allow — committing anyway; set "
+              "loop.stale-markers: refuse to require gates ledger ack-stale.")
+        return 0
+    # D4: an acknowledgement is keyed on the head commit and the normalized
+    # staged tree; the latest matching row's reason is the one shown.
+    head_sha = _rev(root, "HEAD")
+    norm_staged = _normalize_tree(root, tree)
+    ack = None
+    for r in _read_ledger_rows(root, branch):
+        if (r.get("gate") == STALE_ACK_EVENT and r.get("sha") == head_sha
+                and r.get("tree") == norm_staged):
+            ack = r
+    if ack is not None:
+        for line in report:
+            print(line)
+        print(f"gatedloop: acknowledged (stale-ack: {ack.get('detail')}) — committing.")
+        return 0
+    for line in report:
+        print(line, file=sys.stderr)
+    print("gatedloop: commit denied — loop.stale-markers: refuse. If this commit must land "
+          "now (a fix after a red verify or live-check), run gates ledger ack-stale "
+          "--reason \"<why>\" with it staged, then commit again.", file=sys.stderr)
+    return 1
 
 
 def _check_commit_verdict(m: dict, root: Path, tree: str) -> tuple[int, str | None]:
