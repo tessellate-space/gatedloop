@@ -7535,8 +7535,10 @@ class _Completion:
     ran (preserve-oracle D5): a fallback to the ref alone records no tick."""
 
     def __init__(self, tick_at: dict[str, int], row_at: list[int], checked_at_ref: set[str],
-                 commits: list[str] | None = None, walked: bool = False):
+                 commits: list[str] | None = None, walked: bool = False,
+                 checked_at_seed: set[str] | None = None):
         self.tick_at, self.row_at, self.checked_at_ref = tick_at, row_at, checked_at_ref
+        self.checked_at_seed = set(checked_at_seed or ())
         self.commits, self.walked = list(commits or []), walked
 
     def completed(self, task: str, row: int) -> bool:
@@ -7607,6 +7609,7 @@ def _task_completion(root: Path, change: str, ref: str, strict: bool = True) -> 
     tick_at: dict[str, int] = {}
     row_at: list[int] = []
     checked: set[str] = set()
+    seed_checked: set[str] = set()
     for k, commit in enumerate(commits):
         text = _blob_at(root, commit, ledger_rel)
         count = len(_parse_jsonl_rows(text, f"{commit[:12]}:{ledger_rel}")) if text else 0
@@ -7622,7 +7625,10 @@ def _task_completion(root: Path, change: str, ref: str, strict: bool = True) -> 
             for task in now - checked:
                 tick_at.setdefault(task, k)
         checked = now
-    return _Completion(tick_at, row_at, checked, commits, ran)
+        if k == 0:
+            seed_checked = now
+    return _Completion(tick_at, row_at, checked, commits, ran,
+                       checked_at_seed=seed_checked if ran else set())
 
 
 def _lock_completion(root: Path, change: str, rows: list[dict], ref: str,
@@ -8406,6 +8412,12 @@ def _preserve_ref_problems(root: Path, ref: str, rows: list[dict], preserve: dic
             continue
         k = completion.tick_at.get(task)
         if k is None or k >= len(completion.commits):
+            if task in completion.checked_at_ref and task not in completion.checked_at_seed:
+                problems.append(
+                    f"{label} and checked at {ref}, but no commit the lock walked up to "
+                    f"{ref} ticks it, and it was not checked at the walk's seed — "
+                    "refusing rather than skipping it"
+                )
             continue
         c = completion.commits[k]
         carried = [r for i, r in enumerate(rows)
