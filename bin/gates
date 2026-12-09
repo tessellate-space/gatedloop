@@ -8230,9 +8230,20 @@ def _preserve_test_paths(root: Path, task: str, oracle: dict, rows: list[dict],
     return ledger_paths, _acceptance_patterns(m["acceptance"]["match"]), []
 
 
-def _path_state(root: Path, tree_ish: str, path: str) -> str | None:
-    out = _git(root, "rev-parse", "--verify", "--quiet", f"{tree_ish}:{path}")
-    return out.stdout.strip() if out.returncode == 0 else None
+def _tree_path_state(root: Path, tree_ish: str, path: str) -> tuple[str | None, bool]:
+    """preserve-oracle-gaps D3: `(object id or None, readable)` for `path` in
+    `tree_ish`. `(None, True)` is a path that is absent; `(None, False)` is a
+    tree git could not read on the way, which is never read as absence."""
+    out = subprocess.run(["git", "--literal-pathspecs", "ls-tree", "-z", tree_ish, "--", path],
+                         cwd=root, capture_output=True)
+    if out.returncode != 0:
+        return None, False
+    for entry in out.stdout.split(b"\0"):
+        meta, sep, name = entry.partition(b"\t")
+        parts = meta.split()
+        if sep and len(parts) == 3 and name.decode() == path:
+            return parts[2].decode(), True
+    return None, True
 
 
 def _commit_test_changes(root: Path, commit: str, counts) -> tuple[list[tuple[str, str]], bool]:
@@ -8272,9 +8283,13 @@ def _commit_test_changes(root: Path, commit: str, counts) -> tuple[list[tuple[st
         merged_tree = mt.stdout.splitlines()[0].strip()
     own = []
     for path, kind in changed:
-        here = _path_state(root, commit, path)
-        if here == _path_state(root, second, path) or (
-                merged_tree is not None and here == _path_state(root, merged_tree, path)):
+        here, ok = _tree_path_state(root, commit, path)
+        there, ok2 = _tree_path_state(root, second, path)
+        merged, ok3 = (_tree_path_state(root, merged_tree, path)
+                       if merged_tree is not None else (None, True))
+        if not (ok and ok2 and ok3):
+            return [], False
+        if here == there or (merged_tree is not None and here == merged):
             continue
         own.append((path, kind))
     return own, True
@@ -15391,9 +15406,10 @@ def _sync_own_paths(root: Path, change: str, staged_paths: list[str]) -> set[str
         if sep and len(parts) == 3 and parts[2] == b"0":
             staged[path.decode()] = parts[1].decode()
 
-    def state_in(tree_ish: str, path: str) -> str | None:
-        out = git("rev-parse", "--verify", "--quiet", f"{tree_ish}:{path}", text=True)
-        return out.stdout.strip() if out.returncode == 0 else None
+    def state_in(tree_ish: str, path: str) -> object:
+        # An unreadable state never matches, not even another unreadable one.
+        state, readable = _tree_path_state(root, tree_ish, path)
+        return state if readable else object()
 
     merged_tree = None
     mt = git("merge-tree", "--write-tree", "HEAD", merge_head, text=True)
