@@ -10,8 +10,18 @@ shows the change in `tests/contract.json`.
 
 What the snapshot records:
 - every `gates` subcommand, from `_build_parser()`, with its flags and
-  positionals, marked `public` or `internal` (D4: `internal` only when
-  listed in CONTRACT_INTERNAL with its reason);
+  positionals, in one of three classes:
+  - `public`, covered by the contract: every subcommand no map below lists;
+  - `internal`, listed in CONTRACT_INTERNAL with its reason: called only by
+    the bundled hooks or prompts, so its shape changes with them (D4);
+  - `unstable`, listed in CONTRACT_UNSTABLE with its reason: it works and an
+    adopter may run it, but nothing bundled calls it and no release promises
+    its flags, output or exit codes (surface-trim D1).
+  A subcommand takes the class of the longest listed path, across both maps,
+  that is it or a parent of it; a path listed in both maps is an error.
+  An entry whose path is a key of the shim's `DEPRECATED_SUBCOMMANDS` also
+  records `"deprecated": "<release>"`, the release that removes it
+  (surface-trim D3); it stays `public` until then;
 - the exit codes, the `gatedloop/<gate>` status contexts and the manifest's
   top-level keys;
 - the top-level keys of `gates handoff --json` and `gates stats --json`,
@@ -51,17 +61,28 @@ CONTRACT_PATH = TESTS / "contract.json"
 REWRITE = "python3 tests/test_contract.py --write"
 
 # D4: a subcommand is `internal` only when it is listed here, with the
-# reason; every subcommand beneath a listed one is internal too. Adding an
-# entry is a reviewed edit, the same as `DOCS_EXEMPT` in `scripts/release`.
+# reason; every subcommand beneath a listed one is internal too, unless a
+# longer path is listed in CONTRACT_UNSTABLE. Adding an entry is a reviewed
+# edit, the same as `DOCS_EXEMPT` in `scripts/release`.
 CONTRACT_INTERNAL = {
     "discipline": "called only by the bundled hooks (hooks/*.sh, templates/git-hooks/*)",
     "gate-marker": "called only by the bundled commit hooks, which check the ci marker",
     "hook git-cwd": "called only by the bundled hooks, to resolve a guarded command's directory",
     "taint": "called only by the bundled commit hooks and the merge",
-    "audit": "called only by the bundled Stop hook (hooks/continue-loop.sh)",
+    "audit": "called only by the bundled hooks hooks/continue-loop.sh and hooks/gate-merge.sh",
     "ledger record-merge": "called only by the bundled merge (gates merge step 4)",
     "review provenance": "called only by the bundled SubagentStop hook (hooks/record-review-provenance.sh)",
     "tests reads": "called only by the bundled hook (hooks/record-author-reads.sh)",
+}
+
+# surface-trim D1: a subcommand is `unstable` only when it is listed here,
+# with the reason: it works, but nothing bundled calls it and it changes
+# without a deprecation (docs/stability.md). This map is the list of record.
+CONTRACT_UNSTABLE = {
+    "marker check-remote": "no bundled caller; the CI workflows call `marker publish` only",
+    "usage show": "no bundled caller; the hooks call `usage record` only",
+    "approval policy": "no bundled caller",
+    "gate-marker clear": "no bundled caller; the hooks call `gate-marker check` only",
 }
 
 # Exit codes every subcommand shares; PRECONDITION_EXIT_CODE is read from the
@@ -89,16 +110,35 @@ def _shim():
     return module
 
 
-def _internal_reason(path: str) -> str | None:
+def _classes(internal: dict, unstable: dict) -> dict:
+    """Every listed path, to its `(visibility, reason)`. A path in both maps
+    is an error naming it, never a silent pick."""
+    both = sorted(set(internal) & set(unstable))
+    if both:
+        raise ValueError("listed as both internal and unstable: " + ", ".join(both))
+    return {**{p: ("internal", r) for p, r in internal.items()},
+            **{p: ("unstable", r) for p, r in unstable.items()}}
+
+
+def _classify(path: str, classes: dict) -> tuple:
+    """The class of the longest listed path that is `path` or a parent of
+    it: `(visibility, reason)`, or `("public", None)` when none is listed."""
     words = path.split()
     for n in range(len(words), 0, -1):
-        reason = CONTRACT_INTERNAL.get(" ".join(words[:n]))
-        if reason:
-            return reason
-    return None
+        hit = classes.get(" ".join(words[:n]))
+        if hit:
+            return hit
+    return ("public", None)
+
+
+def _internal_reason(path: str) -> str | None:
+    visibility, reason = _classify(path, _classes(CONTRACT_INTERNAL, CONTRACT_UNSTABLE))
+    return reason if visibility == "internal" else None
 
 
 def _subcommands(parser: argparse.ArgumentParser, path: str = "") -> dict:
+    """Every subcommand path under `parser`, with its flags and positionals
+    (unclassified; `subcommand_entries` classifies them)."""
     out = {}
     for action in parser._actions:
         if not isinstance(action, argparse._SubParsersAction):
@@ -109,13 +149,31 @@ def _subcommands(parser: argparse.ArgumentParser, path: str = "") -> dict:
                              if not isinstance(a, argparse._HelpAction))
             positionals = [a.dest for a in child._actions
                            if not a.option_strings and not isinstance(a, argparse._SubParsersAction)]
-            entry = {"options": options, "positionals": positionals}
-            reason = _internal_reason(child_path)
-            entry["visibility"] = "internal" if reason else "public"
-            if reason:
-                entry["reason"] = reason
-            out[child_path] = entry
+            out[child_path] = {"options": options, "positionals": positionals}
             out.update(_subcommands(child, child_path))
+    return out
+
+
+def subcommand_entries(parser: argparse.ArgumentParser, internal: dict | None = None,
+                       unstable: dict | None = None, deprecated: dict | None = None) -> dict:
+    """The snapshot's `subcommands` map: every subcommand of `parser`,
+    classified by `internal` and `unstable` (CONTRACT_INTERNAL and
+    CONTRACT_UNSTABLE by default), and marked with the removing release when
+    `deprecated` (the shim's DEPRECATED_SUBCOMMANDS by default) lists it.
+    Raises ValueError, naming the path, when a path is in both maps."""
+    classes = _classes(CONTRACT_INTERNAL if internal is None else internal,
+                       CONTRACT_UNSTABLE if unstable is None else unstable)
+    if deprecated is None:
+        deprecated = _shim().DEPRECATED_SUBCOMMANDS
+    out = {}
+    for path, entry in _subcommands(parser).items():
+        visibility, reason = _classify(path, classes)
+        entry = {**entry, "visibility": visibility}
+        if reason:
+            entry["reason"] = reason
+        if path in deprecated:
+            entry["deprecated"] = deprecated[path]
+        out[path] = entry
     return out
 
 
@@ -147,7 +205,7 @@ def _document_keys() -> dict:
 def _generate() -> str:
     shim = _shim()
     snapshot = {
-        "subcommands": _subcommands(shim._build_parser()),
+        "subcommands": subcommand_entries(shim._build_parser()),
         "exit_codes": {**SHARED_EXIT_CODES,
                        str(shim.PRECONDITION_EXIT_CODE): "a precondition failed; the gate did not run"},
         "merge_exit_codes": MERGE_EXIT_CODES,

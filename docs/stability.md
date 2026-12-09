@@ -58,6 +58,13 @@ or removing one, or changing what a value means, raises it.
   few outputs they parse come from `internal` subcommands that ship with them);
 - an `internal` subcommand: one the bundled hooks or skills call, listed with its
   reason in `tests/test_contract.py`;
+- an `unstable` subcommand: one that works but that nothing bundled calls, so no
+  release promises its flags, output or exit codes. They change without a
+  deprecation. `CONTRACT_UNSTABLE` in `tests/test_contract.py` is the list of record:
+  `gates marker check-remote` (no bundled caller; the CI workflows call `marker
+  publish` only), `gates usage show` (no bundled caller; the hooks call `usage record`
+  only), `gates approval policy` (no bundled caller) and `gates gate-marker clear` (no
+  bundled caller; the hooks call `gate-marker check` only);
 - any `--json` document other than `handoff`, `stats` and `approval check`.
 
 These change without a deprecation.
@@ -75,3 +82,11 @@ since the latest tag, and a raised row version, as breaking. `cut` drafts the
 
 While the version is 0.x, a removal may ship in a minor release. From 1.0, a removal
 may ship only in a major release.
+
+### Deprecated
+
+These subcommands still work and stay in the contract until the release that removes
+them. Each prints a warning on stderr on every use.
+
+- `gates migrate-name`: removed in 1.0.0; nothing replaces it.
+- `gates approval migrate`: removed in 1.0.0; nothing replaces it.

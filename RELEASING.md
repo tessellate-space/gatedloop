@@ -245,6 +245,12 @@ covered surface takes three steps:
 3. Remove it, regenerate the snapshot (`python3 tests/test_contract.py --write`), and
    ship the removal under `### Breaking` with a migration step.
 
+To take a surface out of the contract without removing it, list it in
+`CONTRACT_UNSTABLE` in `tests/test_contract.py` with its reason and regenerate the
+snapshot. At the cut, `status` reports the entry as leaving the public contract; write
+"still works; no longer covered by the contract (docs/stability.md); nothing to
+migrate" as its migration step.
+
 `status` lists each public entry removed from the snapshot since the latest tag, and a
 raised ledger row version, under breaking (in text and in `--json`). It still suggests
 only `minor` or `patch`: while the version is 0.x a removal may ship in a minor, and

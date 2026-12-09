@@ -214,6 +214,7 @@
    "visibility": "public"
   },
   "approval migrate": {
+   "deprecated": "1.0.0",
    "options": [],
    "positionals": [
     "change"
@@ -223,7 +224,8 @@
   "approval policy": {
    "options": [],
    "positionals": [],
-   "visibility": "public"
+   "reason": "no bundled caller",
+   "visibility": "unstable"
   },
   "approval sha": {
    "options": [],
@@ -275,7 +277,7 @@
     "--ref"
    ],
    "positionals": [],
-   "reason": "called only by the bundled Stop hook (hooks/continue-loop.sh)",
+   "reason": "called only by the bundled hooks hooks/continue-loop.sh and hooks/gate-merge.sh",
    "visibility": "internal"
   },
   "conventions": {
@@ -407,8 +409,8 @@
    "positionals": [
     "gate"
    ],
-   "reason": "called only by the bundled commit hooks, which check the ci marker",
-   "visibility": "internal"
+   "reason": "no bundled caller; the hooks call `gate-marker check` only",
+   "visibility": "unstable"
   },
   "halt": {
    "options": [],
@@ -527,7 +529,8 @@
     "gate",
     "sha"
    ],
-   "visibility": "public"
+   "reason": "no bundled caller; the CI workflows call `marker publish` only",
+   "visibility": "unstable"
   },
   "marker publish": {
    "options": [
@@ -546,6 +549,7 @@
    "visibility": "public"
   },
   "migrate-name": {
+   "deprecated": "1.0.0",
    "options": [],
    "positionals": [],
    "visibility": "public"
@@ -920,7 +924,8 @@
     "--json"
    ],
    "positionals": [],
-   "visibility": "public"
+   "reason": "no bundled caller; the hooks call `usage record` only",
+   "visibility": "unstable"
   },
   "validate": {
    "options": [],

@@ -17,7 +17,7 @@ primitive:
 | one implementer per lane | the `tdd-implementer` agent, one `git worktree` each | the dispatcher |
 | to see what each lane is doing | `ready`, `halt` and `merge` rows in the committed ledger | the poller or console |
 | integration | `gates merge <change>` (local or pull-request mode) | when to call it |
-| evidence a forge can read | `gates marker publish` / `gates marker check-remote` | the CI job that calls them |
+| evidence a forge can read | `gates marker publish`; `gates marker check-remote` is an unstable convenience (`docs/stability.md`) | the CI job that calls them |
 | ledger facts for forge merges | `gates record-merged <sha>` | the CI job that calls it, and how its commit lands |
 | to watch it all | `gates stats --outcomes` | where you look at it |
 | a story of several changes, in order | `x-gatedloop-epic`, `gates epics`, `gates stats --epic` | the drain loop (§7) |

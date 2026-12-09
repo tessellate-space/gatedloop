@@ -1,0 +1,1 @@
+docs only: docs/stability.md and RELEASING.md gain the unstable bullet, the Deprecated subsection and the out-of-contract route; no code or behaviour changes
