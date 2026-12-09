@@ -19280,8 +19280,26 @@ def _build_parser() -> argparse.ArgumentParser:
     return p
 
 
+DEPRECATED_SUBCOMMANDS = {"migrate-name": "1.0.0", "approval migrate": "1.0.0"}
+
+
+def _warn_deprecated(path: str) -> None:
+    """Print the one-line deprecation notice on stderr for a listed subcommand."""
+    release = DEPRECATED_SUBCOMMANDS[path]
+    print(
+        f"gatedloop: warning: `gates {path}` is deprecated and is removed in "
+        f"{release}; nothing replaces it (its migration window has closed).",
+        file=sys.stderr,
+    )
+
+
 def main() -> int:
     args = _build_parser().parse_args()
+    _dep_path = args.cmd
+    if args.cmd == "approval":
+        _dep_path = f"approval {getattr(args, 'approval_cmd', None)}"
+    if _dep_path in DEPRECATED_SUBCOMMANDS:
+        _warn_deprecated(_dep_path)
     if args.cmd == "discipline" and args.discipline_cmd == "agent-session":
         # Special-cased ahead of everything (git-layer-enforcement D1): the
         # git hooks ask it first, in any repository, with or without a
