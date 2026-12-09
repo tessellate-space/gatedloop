@@ -991,6 +991,12 @@ def _errors(m: dict, root: Path) -> list[str]:
                     f"{' or '.join(repr(x) for x in REVIEW_MODES)} "
                     f"(got {loop.get('review')!r})"
                 )
+            if "stale-markers" in loop and loop.get("stale-markers") not in STALE_MARKERS_MODES:
+                errs.append(
+                    "loop.stale-markers must be "
+                    f"{' or '.join(repr(x) for x in STALE_MARKERS_MODES)} "
+                    f"(got {loop.get('stale-markers')!r})"
+                )
             if "plan-returns" in loop and loop.get("plan-returns") not in PLAN_RETURNS_MODES:
                 errs.append(
                     "loop.plan-returns must be "
@@ -1076,6 +1082,9 @@ CI_SCOPE_MODES = ("single", "union")
 # review-provenance D4: whether `gates merge` refuses a change whose
 # convention reviews ran inline.
 REVIEW_MODES = ("recorded", "isolated")
+# stale-marker-guard D3: whether a commit that stales the head's `verify` or
+# `live-check` evidence is refused until `gates ledger ack-stale` records why.
+STALE_MARKERS_MODES = ("allow", "refuse")
 # plan-send-backs D8: whether the propose path's prompts record a plan's
 # send-backs. `record`/`skip`, never `on`/`off`, for plan-preflight's reason.
 PLAN_RETURNS_MODES = ("record", "skip")
@@ -1083,7 +1092,18 @@ PLAN_RETURNS_MODES = ("record", "skip")
 # classified against its brief. `record`/`skip`, for plan-preflight's reason.
 AUTHOR_READS_MODES = ("record", "skip")
 LOOP_KEYS = ("test-author", "attempts", "fresh-restarts", "token-budget", "task-oracle", "ci-at",
-             "ci-scope", "plan-preflight", "review", "plan-returns", "author-reads")
+             "ci-scope", "plan-preflight", "review", "plan-returns", "author-reads",
+             "stale-markers")
+
+
+def _stale_markers_mode(m):
+    """`refuse` only when `loop.stale-markers` declares it; `allow` otherwise."""
+    loop = (m or {}).get("loop")
+    if isinstance(loop, dict) and loop.get("stale-markers") == "refuse":
+        return "refuse"
+    return "allow"
+
+
 DEFAULT_LOOP_ATTEMPTS = 2
 DEFAULT_LOOP_FRESH_RESTARTS = 1
 
