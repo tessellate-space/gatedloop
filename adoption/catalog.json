@@ -309,6 +309,22 @@
       "detector": {"kind": "manifest-key", "key": "loop.author-reads"},
       "applies_when": null,
       "action": {"kind": "manifest-key", "key": "loop.author-reads"}
+    },
+    {
+      "id": "review-at-commit",
+      "since": "0.15.0",
+      "what": "From 0.15.0 `loop.review: isolated` also refuses a commit that ticks a task unless that task's latest review is clean, `via: subagent`, and on the staged tree, and refuses a merge of a ticked task that has no clean review. Before 0.15.0 it only refused a review that ran inline.",
+      "question": "You set `loop.review: isolated`. Do you accept that it now also refuses a ticking commit without the task's isolated clean review, and a merge of a ticked task with no clean review?",
+      "options": [
+        {"answer": "adopted", "label": "Yes, I know what `isolated` now refuses (Recommended)"},
+        {"answer": "declined", "label": "No, and don't ask again: I will review the setting myself"}
+      ],
+      "detector": {"kind": "decision-only"},
+      "applies_when": {"kind": "manifest-key", "key": "loop.review"},
+      "action": {
+        "kind": "confirm",
+        "detail": "From 0.15.0, `loop.review: isolated` also refuses a commit that ticks a task without that task's clean `via: subagent` review on the staged tree, and a merge of a ticked task with no clean review. Record the verdict before the commit and stage nothing after the review but the ledger row. `recorded` refuses neither: it reports ticked tasks with no clean review at the merge. A session still on 0.14.0 does not check it."
+      }
     }
   ]
 }
