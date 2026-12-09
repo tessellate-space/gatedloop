@@ -6,4 +6,4 @@
 
 ## 2. Docs
 
-- [ ] 2.1 SETUP's `gates tests check --ref` paragraph and its `gatedloop/tests` text say the lock ends where a change's implementation reaches the merge target: a commit whose merge-base with the target holds the change's handoff passes it and names the release, and with no target nothing is released. AUTOMATION's "A locked test edited past the commit hooks never merges" row says the same in one clause. Documentation only. Verify: `python3 scripts/release docs` reports no gap [oracle: none]
+- [x] 2.1 SETUP's `gates tests check --ref` paragraph and its `gatedloop/tests` text say the lock ends where a change's implementation reaches the merge target: a commit whose merge-base with the target holds the change's handoff passes it and names the release, and with no target nothing is released. AUTOMATION's "A locked test edited past the commit hooks never merges" row says the same in one clause. Documentation only. Verify: `python3 scripts/release docs` reports no gap [oracle: none]
