@@ -325,6 +325,20 @@
         "kind": "confirm",
         "detail": "From 0.15.0, `loop.review: isolated` also refuses a commit that ticks a task without that task's clean `via: subagent` review on the staged tree, and a merge of a ticked task with no clean review. Record the verdict before the commit and stage nothing after the review but the ledger row. `recorded` refuses neither: it reports ticked tasks with no clean review at the merge. A session still on 0.14.0 does not check it."
       }
+    },
+    {
+      "id": "stale-markers",
+      "since": "0.15.0",
+      "what": "A commit made after the final gates that changes more than ledger rows stales the head's `verify` and `live-check` evidence, and `gates merge` then refuses the head until they re-run. The commit check now reports such a commit. `loop.stale-markers` chooses what else it does. `allow` (the default) reports it and allows it. `refuse` denies it until `gates ledger ack-stale --reason \"<why>\"` records why it must land.",
+      "question": "Refuse a commit after the final gates that changes more than ledger rows? Under `refuse` it is denied until `gates ledger ack-stale` records why; under `allow` it is reported and allowed.",
+      "options": [
+        {"answer": "declined", "label": "Leave `loop.stale-markers` unset: `allow` applies, such a commit is reported and allowed (Recommended)"},
+        {"answer": "adopted", "value": "allow", "label": "Set `stale-markers: allow` explicitly: report such a commit and allow it, never refuse"},
+        {"answer": "adopted", "value": "refuse", "label": "Set `stale-markers: refuse`: deny such a commit until `gates ledger ack-stale` records why it must land"}
+      ],
+      "detector": {"kind": "manifest-key", "key": "loop.stale-markers"},
+      "applies_when": null,
+      "action": {"kind": "manifest-key", "key": "loop.stale-markers"}
     }
   ]
 }

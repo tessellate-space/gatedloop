@@ -227,6 +227,12 @@
           "enum": ["recorded", "isolated"],
           "default": "recorded"
         },
+        "stale-markers": {
+          "description": "Whether a commit that stales the head's `verify` or `live-check` evidence is refused (stale-marker-guard D3). allow (default): the commit check reports such a commit and allows it. refuse: it denies the commit until `gates ledger ack-stale` records why it must land.",
+          "type": "string",
+          "enum": ["allow", "refuse"],
+          "default": "allow"
+        },
         "plan-returns": {
           "description": "Whether the propose path's prompts record why a plan went back (plan-send-backs design D8). skip (default): nothing is recorded. record: each send-back by a human or a non-checker session is recorded with `gates plan returned` before the plan is amended, and the sender's exact words land in the ledger, which is committed with the plan. The values are record/skip, never on/off, which PyYAML and the fallback parser read differently.",
           "type": "string",

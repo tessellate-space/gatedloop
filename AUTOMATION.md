@@ -96,6 +96,15 @@ wall with one clearly-marked door that is then reported."
   `ci` marker compare). A planning diff that also carries ledger rows stays
   planning-grade (merge-pull-request D3): the ledger is invisible to every marker, so it
   neither earns nor costs the discount.
+  **A commit after the final gates** (`stale-marker-guard`): once either layer allows a
+  commit that is not ledger-grade, on a branch naming an active change whose head
+  carries a green `verify` or a `live-check` marker, `check-commit` reports that the
+  commit stales that evidence (and the head's unscoped `ci` marker, which it names but
+  never counts as the trigger), the re-runs, and the rule that task outputs are recorded
+  before the final gates. Under `loop.stale-markers: allow` (the default) it prints the
+  report and allows the commit; under `refuse` it denies the commit, on both layers,
+  unless `gates ledger ack-stale --reason "<why>"` recorded a `stale-ack` row for this
+  head and staged tree.
   **What each layer requires under each `loop.ci-at` mode** (`ci-at` D2, D3): under
   `task` (the default) both layers need the `ci` marker for a code commit. Under `ready`,
   on a branch naming an active change, both also accept a `unit` marker for the staged

@@ -164,6 +164,16 @@ After all implementation tasks, derive integration tests from `openspec/changes/
 If this change produced acceptance features (e.g. `.feature` files) and the project has a `verify`/`live-check` for them, wire the missing step definitions, run `gates run verify`, fix loop (pause after 2 attempts), commit. An undefined step is a failure to fix, never a skip: a scenario with a missing definition is failing until its definition is written, and a skipped scenario never counts as passing. Hold every definition to `gatedloop.test-quality` items 10–12: state why no cheaper layer can observe the behaviour, keep any verdict that depends on a model's reply under `eval` rather than a blocking gate, and use no fixed sleep and no application logic re-derived to aim an action. The pause is recorded as an `ask` intervention by the question-tool hook; a pause that does not go through the question tool is recorded with `gates intervention record ask --task <N.M>`. Skip if not applicable.
 
 ### 7.5 Change-completion gate and merge
+**Ordering.** Record every task output (task notes, eval results, walkthrough notes in
+`tasks.md`) and commit it before the final gates. A commit after them that changes more
+than ledger rows stales their `verify` and `live-check` evidence, and `gates merge`
+refuses the head until they re-run; the commit check reports it, naming the evidence and
+the re-runs. A commit that stages only ledger rows (`.gatedloop/runs/**`) is safe. Under
+`loop.stale-markers: refuse` a commit that must land after them (a fix after a red
+`verify` or `live-check`) is denied until `gates ledger ack-stale --reason "<why>"`
+records why; re-run every gate the report names after it. For any refused commit other
+than such a fix, ask the user before running `gates ledger ack-stale`.
+
 All tasks done → run change-level gates on the branch, then integrate — **how** depends
 on the project's declared integration process (`onboarding-asks-first` §5), never
 assumed:
