@@ -16286,10 +16286,35 @@ def _write_verdict_token(args, token: str) -> None:
 def cmd_discipline(m: dict, root: Path, args) -> int:
     if args.discipline_cmd == "check-commit":
         rc, token = _check_commit_verdict(m, root, args.tree)
+        if rc == 0 and token and token != "ledger":
+            rc = _stale_evidence_check(m, root, args.tree)
         if rc == 0 and token:
             _write_verdict_token(args, token)
         return rc
     return _cmd_discipline_other(m, root, args)
+
+
+def _stale_evidence_check(m: dict, root: Path, tree: str) -> int:
+    """stale-marker-guard D1/D5: on a branch naming an active change, a commit
+    whose normalized staged tree differs from the head's stales the head's
+    `verify` / `live-check` evidence. Report it; the exit code is 0 (nothing to
+    report, or an advisory), the report goes to stdout."""
+    branch = _current_branch(root)
+    if not branch or not _is_active_change(root, branch):
+        return 0
+    head_tree = _head_tree(root)
+    if not head_tree:
+        return 0
+    if _normalize_tree(root, tree) == _normalize_tree(root, head_tree):
+        return 0
+    names, trigger = _completion_evidence(m, root, branch, head_tree)
+    if not trigger:
+        return 0
+    for line in _stale_report_lines(names):
+        print(line)
+    print("gatedloop: loop.stale-markers: allow — committing anyway; set "
+          "loop.stale-markers: refuse to require gates ledger ack-stale.")
+    return 0
 
 
 def _check_commit_verdict(m: dict, root: Path, tree: str) -> tuple[int, str | None]:
