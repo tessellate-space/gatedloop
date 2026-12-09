@@ -489,6 +489,13 @@
    "positionals": [],
    "visibility": "public"
   },
+  "ledger ack-stale": {
+   "options": [
+    "--reason"
+   ],
+   "positionals": [],
+   "visibility": "public"
+  },
   "ledger record-merge": {
    "options": [
     "--sha"

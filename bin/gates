@@ -5548,6 +5548,9 @@ def _append_ledger_row(root: Path, row: dict) -> None:
         f.write(json.dumps(full) + "\n")
 
 
+STALE_ACK_EVENT = "stale-ack"
+
+
 def cmd_ledger(m: dict, root: Path, args) -> int:
     if args.ledger_cmd == "record-merge":
         change = args.change
@@ -5606,7 +5609,91 @@ def cmd_ledger(m: dict, root: Path, args) -> int:
         # choosing a value the schema happens to allow.
         print(f"gatedloop: gates {json.dumps(_ready_gates(m, root, change, head))}")
         return 0
+    if args.ledger_cmd == "ack-stale":
+        return _cmd_ack_stale(m, root, args)
     sys.exit(f"gatedloop: unknown ledger subcommand '{args.ledger_cmd}'")
+
+
+def _completion_evidence(m: dict, root: Path, change: str, head_tree: str) -> tuple[list[str], bool]:
+    """stale-marker-guard D2: the completion evidence the head's ledger-normalized
+    tree carries, in the order `ci`, `verify`, `live-check`, and whether any
+    trigger (`verify` or `live-check`) is among it. An unscoped `ci` marker is
+    named but never a trigger: every task commit's head carries one."""
+    norm = _normalize_tree(root, head_tree)
+    names: list[str] = []
+    trigger = False
+    ci = _read_marker(root, "ci", norm)
+    if ci is not None and (ci.get("scope") or "full") == "full":
+        names.append("ci")
+    verified = False
+    for r in _read_ledger_rows(root, change):
+        if (r.get("gate") == "verify" and r.get("exit") == 0 and r.get("tree")
+                and _normalize_tree(root, r["tree"]) == norm):
+            verified = True
+            break
+    if verified:
+        names.append("verify")
+        trigger = True
+    if _read_marker(root, "live-check", norm) is not None:
+        names.append("live-check")
+        trigger = True
+    return names, trigger
+
+
+_STALE_RERUNS = {
+    "ci": "gates run ci (nothing staged)",
+    "verify": "gates run verify",
+    "live-check": "gates run live-check",
+}
+
+
+def _stale_report_lines(names: list[str]) -> list[str]:
+    """stale-marker-guard D5's lines 1-3, each prefixed `gatedloop: `."""
+    return [
+        "gatedloop: this commit changes the tree the final gates passed on; "
+        f"it stales: {', '.join(names)}.",
+        f"gatedloop: re-run after it: {', '.join(_STALE_RERUNS[n] for n in names)}.",
+        "gatedloop: record task outputs before the final gates; a commit that stages "
+        "only ledger rows (.gatedloop/runs/**) is safe.",
+    ]
+
+
+def _cmd_ack_stale(m: dict, root: Path, args) -> int:
+    """stale-marker-guard D4: record why a commit that stales the head's
+    evidence must land, keyed on the head commit and the normalized staged tree."""
+    def refuse(line: str) -> int:
+        print(f"gatedloop: {line}", file=sys.stderr)
+        return 1
+
+    reason = (getattr(args, "reason", None) or "").strip()
+    if not reason:
+        return refuse("ack-stale needs a non-blank --reason saying why this commit "
+                      "must land after the final gates.")
+    branch = _current_branch(root) or "HEAD"
+    if not _is_active_change(root, branch):
+        return refuse(f"nothing to acknowledge: the branch '{branch}' names no active change.")
+    head_tree = _head_tree(root)
+    staged = _write_tree(root)
+    if not head_tree or not staged:
+        return refuse("nothing to acknowledge: could not compute the head's or the staged tree.")
+    norm_staged = _normalize_tree(root, staged)
+    if norm_staged == _normalize_tree(root, head_tree):
+        return refuse("nothing to acknowledge: the staged diff changes only ledger rows.")
+    names, trigger = _completion_evidence(m, root, branch, head_tree)
+    if not trigger:
+        return refuse("nothing to acknowledge: the head's tree has no green verify and no live-check.")
+    _append_ledger_row(root, {
+        "ts": _now_iso(), "gate": STALE_ACK_EVENT, "exit": None, "duration_ms": None,
+        "change": branch, "task": None, "tree": norm_staged, "attempt": None,
+        "approved_by": _read_approved_by(root, branch), "sha": _rev(root, "HEAD"),
+        "detail": reason,
+    })
+    subprocess.run(["git", "add", "--", str(_ledger_path(root, branch).relative_to(root))],
+                   cwd=root, capture_output=True, text=True)
+    for line in _stale_report_lines(names)[:2]:
+        print(line)
+    print("gatedloop: acknowledged — commit, then re-run the gates above.")
+    return 0
 
 
 def _ready_gates(m: dict, root: Path, change: str, head: str | None) -> dict:
@@ -12313,6 +12400,8 @@ NON_GATE_EVENTS = frozenset({
     READY_EVENT,
     # retry-budget D3/D4: a lesson and a fresh restart, never a gate run.
     "attempt-note", "restart",
+    # stale-marker-guard D4: why a commit after the final gates must land.
+    "stale-ack",
     # token-ledger D1: what the session spent on a task, never a gate run.
     USAGE_EVENT,
     # plan-preflight D5: the plan loop's record-only rows, never a gate run.
@@ -19118,6 +19207,9 @@ def _build_parser() -> argparse.ArgumentParser:
     sp_ready = ledger_sub.add_parser("record-ready", help="append the `ready` row an implementer commits before reporting READY TO MERGE")
     sp_ready.add_argument("change")
     sp_ready.set_defaults(fn=cmd_ledger)
+    sp_ack = ledger_sub.add_parser("ack-stale", help="record why a commit that stales the head's verify/live-check evidence must land (loop.stale-markers: refuse)")
+    sp_ack.add_argument("--reason", help="why this commit must land after the final gates")
+    sp_ack.set_defaults(fn=cmd_ledger)
 
     sp = sub.add_parser("review", help="record a convention review's invocation and verdict")
     review_sub = sp.add_subparsers(dest="review_cmd", required=True)
