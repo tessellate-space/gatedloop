@@ -5688,8 +5688,12 @@ def _cmd_ack_stale(m: dict, root: Path, args) -> int:
         "approved_by": _read_approved_by(root, branch), "sha": _rev(root, "HEAD"),
         "detail": reason,
     })
-    subprocess.run(["git", "add", "--", str(_ledger_path(root, branch).relative_to(root))],
-                   cwd=root, capture_output=True, text=True)
+    ledger_rel = str(_ledger_path(root, branch).relative_to(root))
+    added = subprocess.run(["git", "add", "--", ledger_rel],
+                           cwd=root, capture_output=True, text=True)
+    if added.returncode != 0:
+        return refuse(f"ack-stale recorded the row but could not stage {ledger_rel}: "
+                      f"{added.stderr.strip()}")
     for line in _stale_report_lines(names)[:2]:
         print(line)
     print("gatedloop: acknowledged — commit, then re-run the gates above.")
