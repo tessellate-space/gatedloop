@@ -1,1 +1,0 @@
-A preserve refactor (oracle: preserve on unit): the requirement table, the helper and _merged_plan_approval's loop change no observable behaviour; every existing test stays unchanged and green, and task 2.1's tests pin the helper's results through gates plan check and the writers.
