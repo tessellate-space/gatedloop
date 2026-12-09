@@ -10556,6 +10556,37 @@ def _plan_finding(kind: str, task: str | None, path: str | None, detail: str) ->
 _PLAN_ADVISORY_SUFFIX = "does not look like a test path — the test author will read its content"
 
 
+def _attest_absent_findings(m: dict, root: Path, change: str) -> list[dict]:
+    """`attest-absent` (plan-check-attest-files D2): one finding per file an
+    approval writer legitimate under the declared `approval.plan` policy
+    requires of the change directory and the working tree lacks."""
+    change_dir = root / "openspec" / "changes" / change
+    present = set()
+    if change_dir.is_dir():
+        present = {f.relative_to(change_dir).as_posix()
+                   for f in change_dir.rglob("*") if f.is_file()}
+    base = f"openspec/changes/{change}/"
+    out = []
+    for name, _writers in _approval_unmet(_approval_policy(m), present):
+        if name == ".openspec.yaml":
+            detail = (".openspec.yaml is absent — every approval writer (`gates approval "
+                      f"attest {change} --local | --merged <pr>` under self, `--pr <n>` under "
+                      "review) records the approval there; restore it (`openspec new change` "
+                      "writes it)")
+        elif name == "proposal.md":
+            detail = ("proposal.md is absent — under approval.plan: self, `gates approval "
+                      f"attest {change} --merged <pr>` refuses a plan PR whose merge commit "
+                      "lacks it, so this plan could merge and never be approved; add "
+                      "proposal.md to the change, whatever its schema generates")
+        else:
+            name = ""
+            detail = ("no plan artifact (proposal.md, design.md or specs/**/*.md) — `gates "
+                      f"approval attest {change} --pr <n>` has nothing to hash and refuses; "
+                      "add one")
+        out.append(_plan_finding("attest-absent", None, base + name, detail))
+    return out
+
+
 def _plan_check_findings(m: dict, root: Path, change: str,
                          at: str = "HEAD", *, against: str | None = None
                          ) -> tuple[list[dict], list[dict]]:
@@ -10619,6 +10650,7 @@ def _plan_check_findings(m: dict, root: Path, change: str,
         findings += _plan_amendment_findings(
             m, root, change, [(tid, oracle) for tid, _raw, _text, oracle, _tag in lines],
             against)
+    findings += _attest_absent_findings(m, root, change)
     return findings, advisories
 
 
