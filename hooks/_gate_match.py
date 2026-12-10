@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# This file must parse and run on Python 3.9 (python-floor D4): the hooks run it under
+# any `python3`, and a machine with no interpreter at the shim's floor must still have its
+# guarded commands matched, then denied by the shim, never let through ungated.
 """Shared command matcher for Bash `PreToolUse` gate hooks (design D1-D3 of
 `harden-hook-matching`). One entry point answers "does this hook's command
 input contain a guarded invocation, and what are its arguments?" for all of
