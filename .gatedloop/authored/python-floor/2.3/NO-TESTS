@@ -1,1 +1,0 @@
-prompt wording in skills/tdd-apply/SKILL.md and agents/tdd-implementer.md; prompts are not unit-tested (CLAUDE.md), the task's verification is greps, git diff --stat and tests.test_contract
