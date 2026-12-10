@@ -19,7 +19,26 @@ session can be half-wired before onboarding trips over one:
 ```bash
 gates doctor
 ```
-It is **advisory** (design D3/D4): it reports the OpenSpec CLI's presence and version
+If `gates doctor` **exits 78**, the shim found no interpreter at or above its floor and
+nothing ran. Quote its message to the user, then:
+
+- When `command -v uv` succeeds, offer via the **AskUserQuestion tool** to run the command
+  on the message's `install one:` line, taking the version only from that line, and
+  **wait for explicit confirmation** before running anything. Naming `uv` here is an
+  offer, never an invocation of a project command: the same `stack-agnostic-prompts`
+  carve-out that lets step 1 offer the OpenSpec CLI's install. After a confirmed
+  install, re-run `gates doctor` and continue.
+- When it fails, run no downloaded installer. Show the two pages on the message's
+  `without uv:` line and ask via AskUserQuestion with two options, `Installed — check
+  again` and `Stop`. `Stop` is a decline. `Installed — check again` re-runs
+  `gates doctor`: if that exits 78 and `command -v uv` now succeeds, make the
+  `install one:` offer above; if it does not exit 78, continue with its result as when
+  `gates doctor` first succeeds.
+- On a decline, or an exit 78 with no install left to offer (after the `install one:`
+  command ran, or with `uv` still absent), say that gatedloop cannot run without it and
+  stop without writing anything, as step 1 does for a declined OpenSpec install.
+
+Otherwise `gates doctor` is **advisory** (design D3/D4): it reports the OpenSpec CLI's presence and version
 (against the contract version the shim was tested with — F5), whether any existing
 `.gates.yaml`'s `gatesVersion` is current, and whether the plugin looks registered
 for this session — and it **never blocks**. A version-drift warning is a heads-up,

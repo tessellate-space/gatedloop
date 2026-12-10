@@ -51,7 +51,7 @@ The tests come first and stay out of the implementer's hands from start to finis
 
 ## Quickstart
 
-You need Claude Code, the OpenSpec CLI (1.14.3 to 1.16.0, the range [`docs/stability.md`](./docs/stability.md) declares), Python 3.15+, and `gh` for the pull-request steps. In Claude Code:
+You need Claude Code, the OpenSpec CLI (1.14.3 to 1.16.0, the range [`docs/stability.md`](./docs/stability.md) declares), Python 3.15+ ([SETUP.md](./SETUP.md#how-the-shim-finds-its-python) says how `gates` finds it, and `/gatedloop:gates-init` offers to install one), and `gh` for the pull-request steps. In Claude Code:
 
 ```bash
 /plugin marketplace add tessellate-space/gatedloop

@@ -1,1 +1,0 @@
-docs and command-prompt edits only (gates-init step 0, SETUP, README, AUTOMATION); the specs' behaviour is carried by the shim tests of tasks 1.2-1.4 and the doc-sync checks in test_stability_doc, and the task's own greps and release docs verification are not unit tests

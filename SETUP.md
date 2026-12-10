@@ -16,7 +16,18 @@ gatedloop does not author artifacts — OpenSpec does, through its own `/opsx:` 
 
    Non-negotiable — the workflow is built around it. `openspec list --json` working proves the first half; `.claude/commands/opsx/` existing proves the second. Without the `--tools claude` half you get the CLI but no way to author a change, and the loop has nothing to consume. `/gatedloop:gates-init` checks both and offers to fix the second.
 2. **A task runner** — any of `just` / `npm` / `make` / `cargo` / … You write the recipe bodies; gatedloop only calls their names.
-3. **Python 3.15+** on PATH for the `gates` shim. No required third-party dependencies; PyYAML is optional and enables full schema inspection. Every gate, hook and the loop's dispatch decision (`gates schema dispatch`) work without it — the shim falls back to a built-in minimal parser for the manifest (a `.gates.json` manifest needs nothing either way) and to a scoped reader for the two schema keys dispatch needs. Only `gates schema inspect`, which parses a whole third-party `schema.yaml`, requires it. `gates doctor` reports whether it is importable. To install: `python3 -m pip install --user pyyaml`, or `pipx`/`uv` if your Python is externally managed (PEP 668), where a plain `pip install` is refused.
+3. **Python 3.15+** for the `gates` shim; [How the shim finds its Python](#how-the-shim-finds-its-python) says where it looks. No required third-party dependencies; PyYAML is optional and enables full schema inspection. Every gate, hook and the loop's dispatch decision (`gates schema dispatch`) work without it — the shim falls back to a built-in minimal parser for the manifest (a `.gates.json` manifest needs nothing either way) and to a scoped reader for the two schema keys dispatch needs. Only `gates schema inspect`, which parses a whole third-party `schema.yaml`, requires it. `gates doctor` reports whether it is importable. To install: `python3 -m pip install --user pyyaml`, or `pipx`/`uv` if your Python is externally managed (PEP 668), where a plain `pip install` is refused.
+
+#### How the shim finds its Python
+
+`bin/gates` starts with a small `sh` launcher that picks the interpreter, in this order, and uses the first match:
+
+1. `GATEDLOOP_PYTHON`, when set and non-empty: a path to an executable, never looked up on `PATH`. A value that is not an executable file is an error, not skipped.
+2. `python3.15`, then `python3.16` to `python3.20`, on `PATH`.
+3. `python3`, when it is at or above the floor.
+4. `uv python find --system '>=3.15'`, when `uv` is on `PATH`.
+
+`gates doctor` names the one it found. The quickest install is `uv python install 3.15`; python.org and Homebrew work too. macOS's `/usr/bin/python3` is older than the floor, so a Mac with no other Python needs one of these. If none is found, the shim exits `78` with a message that says where it looked and how to install one; `/gatedloop:gates-init` offers the install.
 
 The `gates` command itself needs no setup: the plugin's `bin/` directory is added to the Bash tool's PATH automatically while gatedloop is enabled, so `gates …` just works once the plugin is installed. Where that injection is missing, gatedloop's SessionStart hook adds a fallback PATH entry (see "Troubleshooting: the plugin is active but `gates` is not found" below).
 
@@ -101,8 +112,8 @@ Optional gates that are absent are **skipped cleanly** — not an error. A missi
 Only your runner's configuration can honour this. gatedloop documents it and does not enforce it: `gates validate` can't inspect a command string for runner flags without naming a stack.
 
 **The exit codes `gates run` owns.** A gate exits with its command's own code — 0 is
-green, anything else is red — except for one reserved code the shim itself uses when the
-gate body **never ran**: **75**. It has two causes, told apart by the first line the
+green, anything else is red — except for two reserved codes. **75** is the one the shim itself uses when the
+gate body **never ran**. It has two causes, told apart by the first line the
 shim prints and by the ledger row's `precondition` field:
 
 | First line begins | Cause | Ledger row | What the loop does |
@@ -111,6 +122,8 @@ shim prints and by the ledger row's `precondition` field:
 | `gatedloop: lock busy` | a serialized gate's lock stayed held past `concurrency.max-wait-seconds` (below) | `precondition: "lock-busy"` | re-runs the identical command, at most three times, then halts with cause `environment` |
 
 Both prefixes are stable. `gates lock status` shows who holds a serialized gate's lock.
+
+The second reserved code, **78**, comes from the launcher before any Python runs, writes no ledger row, and means no interpreter at or above the floor was found, so nothing ran.
 
 ### Preconditions: a gate/live-check value can declare `requires`
 
