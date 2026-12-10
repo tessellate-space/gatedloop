@@ -33,7 +33,7 @@ mostly one host: Claude Code, locally and on the web.
 | Adopting the approved preflight tests (`gates tests adopt`) | lightly | new in 0.14.0; five of this repository's own changes adopted their preflight tests after approval |
 | Recording plan send-backs (`loop.plan-returns`, `gates plan returned`, `gates stats --plans`) | not yet | new in 0.14.0, opt-in; the shim side is covered by the `unittest` suite, and the prompts have not run on a real plan |
 | One change's ledger digest (`gates stats --digest`) | not yet | new in 0.14.0, opt-in and read-only; the shim side is covered by the `unittest` suite |
-| Review provenance (`via`, `loop.review`, the reviewer's Bash allowlist) | not yet | new in 0.14.0; the hooks reach a session only on an installed 0.14.0, so this repository's reviews since the change merged all read `via: inline`; the subagent path is covered by the `unittest` suite only |
+| Review provenance (`via`, `loop.review`, the reviewer's Bash allowlist) | not yet | new in 0.14.0; the hooks reach a session only on an installed 0.14.0, so this repository's reviews since the change merged all read `via: inline`; the subagent path is covered by the `unittest` suite only; a `via: subagent` row now carries the subagent's own verdict (`review-verdict-binding`) |
 | Recording the test author's reads (`loop.author-reads`) | not yet | new in 0.14.0, opt-in; covered by the `unittest` suite only |
 | Cited defects and recorded defences (`--cite`, `--defend`) | not yet | new in 0.14.0, on by default for a change handed off after the upgrade; covered by the `unittest` suite, no real defect has been defended |
 | A preserve task (`[oracle: <gate> preserve]`) | not yet | new in 0.14.0; covered by the `unittest` suite only, no real change has declared one |
@@ -152,16 +152,16 @@ to the author again, and the `gatedloop/preflight/<change>` branch is deleted on
 change is archived. Since 0.14.0 the full tier's default round budget is 5, up from 3: a
 manifest that wants the old budget sets `rounds: 3`.
 
-### A review row's `via` says a subagent stopped, not that it gave the verdict — *shipped*
+### A review row's `via: subagent` carries the subagent's own verdict — *shipped*
 
-Since 0.14.0 (`review-provenance`) each `review` row records `via: subagent` when the host
-recorded the `convention-review` subagent stopping on the same tree, and `via: inline`
-otherwise; `loop.review: isolated` refuses a merge with an inline review. The record proves
-the subagent ran on that tree. It does not prove that the verdict recorded is the one the
-subagent returned: in one run the review returned no verdict, the implementer judged the
-diff itself and recorded it clean, and the row read `via: subagent` (#309). Until that is
-fixed, read an `isolated` merge as "a reviewer subagent ran on every task's tree", not
-"every verdict is the subagent's".
+`gates review provenance` reads the verdict from the last line of the review subagent's
+reply (`verdict: clean` or `verdict: findings`) into the `review-provenance` row, and
+`gates review record` binds to the latest such row for the tree: a matching verdict reads
+`via: subagent`, a reply with no verdict reads `via: inline` and says to re-dispatch, and a
+contradicting verdict is refused (#309, `review-verdict-binding`). The implementer
+re-dispatches a no-verdict review once, then halts `environment`. A reviewer can still be
+dispatched with a prompt that dictates its last line; the transcript the row names records
+that prompt.
 
 ### The forge's lock check needs the full history — *shipped*
 

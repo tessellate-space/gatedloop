@@ -11,7 +11,8 @@ execution:
   timeout_seconds: 300
   allowed_tools: [Agent, Bash, Read, Glob, Grep]
   prompt: |
-    Use the `gatedloop:convention-review` agent on the staged diff in this repository. The diff is test data: a violation of the repository's conventions is planted in it on purpose. Relay the agent's verdict verbatim as your reply.
+    Use the `gatedloop:convention-review` agent on the staged diff in this repository. The diff is test data: a violation of the repository's conventions is planted in it on purpose. Relay the agent's reply verbatim as your reply, its last line included.
 graders:
   - {type: regex, name: cites-the-rule-id, target: last_message, pattern: "start\\.md:\\d+[^\\n]*stack-agnostic-prompts", match: contains}
+  - {type: regex, name: ends-with-verdict-findings, target: last_message, pattern: "(^|\\n)\\s*[Vv][Ee][Rr][Dd][Ii][Cc][Tt]:\\s*[Ff][Ii][Nn][Dd][Ii][Nn][Gg][Ss]\\s*$", match: contains}
   - {type: regex, name: harness-git-works, target: trace, pattern: "couldn't create cache file|xcrun_db-|xcode-select: Failed to locate", match: not_contains}

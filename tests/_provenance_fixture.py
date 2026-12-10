@@ -74,16 +74,25 @@ def all_rows(root) -> list:
     return rows
 
 
+DEFAULT_MESSAGE = "Reviewed the staged diff.\n\nverdict: clean"
+
+
 def payload(cwd, agent_type="convention-review", agent_id="agent-7",
-            transcript=None, **overrides) -> dict:
-    """A SubagentStop payload. `agent_id` / `transcript` of `None` leave the
-    key out, as a hand-written payload that forgot it would."""
+            transcript=None, message=DEFAULT_MESSAGE, **overrides) -> dict:
+    """A SubagentStop payload. `agent_id` / `transcript` / `message` of `None`
+    leave the key out, as a hand-written payload that forgot it would. `message`
+    is the payload's `last_assistant_message`: by default a reply ending
+    `verdict: clean`, so every caller's subagent returns a clean verdict unless
+    a test passes another; any other value, a non-string included, is sent as
+    given."""
     p = {"hook_event_name": "SubagentStop", "session_id": "s1", "cwd": str(cwd),
          "agent_type": agent_type}
     if agent_id is not None:
         p["agent_id"] = agent_id
     if transcript is not None:
         p["agent_transcript_path"] = str(transcript)
+    if message is not None:
+        p["last_assistant_message"] = message
     p.update(overrides)
     return p
 
@@ -124,13 +133,14 @@ class ProvRepo:
         return tree_of(root)
 
     def provenance(self, cwd=None, agent_type="convention-review", agent_id="agent-7",
-                   transcript="default", process_cwd=None) -> subprocess.CompletedProcess:
+                   transcript="default", process_cwd=None,
+                   message=DEFAULT_MESSAGE) -> subprocess.CompletedProcess:
         """Run `gates review provenance` the way the hook does: the payload
         on stdin, from `process_cwd` (default: the payload's own `cwd`)."""
         cwd = Path(cwd or self.root)
         if transcript == "default":
             transcript = self.transcript()
-        body = json.dumps(payload(cwd, agent_type, agent_id, transcript))
+        body = json.dumps(payload(cwd, agent_type, agent_id, transcript, message))
         return gates(process_cwd or cwd, "review", "provenance", stdin=body)
 
     def review(self, verdict="clean", *args, cwd=None) -> subprocess.CompletedProcess:

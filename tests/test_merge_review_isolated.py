@@ -53,6 +53,17 @@ class _Lane:
         assert r.returncode == 0, r.stdout + r.stderr
         self.inline(*args)
 
+    def stop_without_verdict(self):
+        """The reviewer subagent stops again on the same tree, its last message
+        carrying no verdict (the payload's key left out)."""
+        self.n += 1
+        transcript = self.tmp / f"agent-{self.n}.jsonl"
+        transcript.write_text("{}\n")
+        r = gates(self.lane, "review", "provenance",
+                  stdin=json.dumps(payload(self.lane, "convention-review", f"agent-{self.n}",
+                                           transcript, message=None)))
+        assert r.returncode == 0, r.stdout + r.stderr
+
     def legacy_row(self, task=None, scope=None):
         """A clean review row written before `via` existed: no such key."""
         self.repo.append_lane_row({"ts": "2026-11-01T00:00:00+00:00", "gate": "review", "exit": 0,
@@ -134,8 +145,10 @@ class TestIsolatedPasses(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             lane = _Lane(tmp, ISOLATED)
             lane.subagent("--task", "1.1")
+            lane.stop_without_verdict()        # same tree, no verdict: findings stays inline
             r = lane.repo.gates("review", "record", "findings", "--task", "1.1", cwd=lane.lane)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("returned no verdict", r.stderr)
             # The latest *clean* row (the subagent's) is what is judged.
             m = lane.repo.merge()
             self.assertEqual(m.returncode, 0, combined(m))

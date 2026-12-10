@@ -6502,6 +6502,27 @@ HALT_CAUSES = (
 REVIEW_SUBAGENT_TYPES = ("convention-review", "gatedloop:convention-review")
 
 
+def _reviewer_verdict(message) -> str | None:
+    """review-verdict-binding D2: the verdict a review subagent's reply ends
+    with. The last non-empty line, whitespace trimmed, one trailing `.`
+    removed, `*`, `_` and backtick stripped at either end as one set, one
+    trailing `.` removed again; then `verdict: clean|findings`, any case, no
+    whitespace before the colon. Anything else reads as `None`."""
+    if not isinstance(message, str):
+        return None
+    lines = [ln.strip() for ln in message.splitlines() if ln.strip()]
+    if not lines:
+        return None
+    line = lines[-1]
+    if line.endswith("."):
+        line = line[:-1]
+    line = line.strip().strip("*_`").strip()
+    if line.endswith("."):
+        line = line[:-1]
+    m = re.fullmatch(r"verdict:\s*(clean|findings)", line.strip(), re.IGNORECASE)
+    return m.group(1).lower() if m else None
+
+
 def _review_provenance(root: Path) -> int:
     """`gates review provenance` (review-provenance D1): read the host's
     SubagentStop payload on stdin and append a `review-provenance` row naming
@@ -6549,6 +6570,7 @@ def _review_provenance(root: Path) -> int:
         "ts": _now_iso(), "gate": PROVENANCE_EVENT, "exit": 0, "change": change,
         "tree": tree, "approved_by": _read_approved_by(root, change),
         "agent_id": agent_id, "transcript": transcript,
+        "verdict": _reviewer_verdict(payload.get("last_assistant_message")),
     })
     return 0
 
@@ -6589,13 +6611,36 @@ def cmd_review(m: dict, root: Path, args) -> int:
         return 1
 
     clean = args.verdict == "clean"
-    # review-provenance D2: `subagent` only when the host recorded the review
-    # subagent's stop on exactly this tree; every other review (no record, or
-    # the index moved on since) is `inline`.
-    via = "subagent" if any(
-        r.get("gate") == PROVENANCE_EVENT and r.get("tree") == tree
-        for r in _read_ledger_rows(root, change)
-    ) else "inline"
+    # review-verdict-binding D3: bind to the latest provenance row for this
+    # tree. `subagent` only when the verdict it carries is the one recorded;
+    # no row, or a row with no verdict, is `inline`; a contradiction is
+    # refused outright, writing no row and no marker.
+    prov = [
+        r for r in _read_ledger_rows(root, change)
+        if r.get("gate") == PROVENANCE_EVENT and r.get("tree") == tree
+    ]
+    via = "inline"
+    if prov:
+        last = prov[-1]
+        seen = last.get("verdict")
+        if seen == args.verdict:
+            via = "subagent"
+        elif seen is None:
+            print(
+                f"gatedloop: the review subagent which stopped on tree {tree} "
+                "returned no verdict, so the verdict recorded is the caller's "
+                "own (via: inline); re-dispatch the review to get one.",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                f"gatedloop: refusing to record a {args.verdict} review on tree "
+                f"{tree}: the review subagent (agent_id {last.get('agent_id')}) "
+                f"returned verdict: {seen}. Record the verdict the subagent "
+                "returned. Nothing was written.",
+                file=sys.stderr,
+            )
+            return 1
     _append_ledger_row(root, {
         "ts": _now_iso(), "gate": "review", "exit": 0 if clean else 1,
         "duration_ms": None, "change": change, "task": getattr(args, "task", None),

@@ -42,3 +42,5 @@ Judge every test against those rules, and every `no behaviour change` claim agai
 
 ## Output
 A short list. For each finding: `file:line` — the rule-id it violates (quote or paraphrase the rule) — the fix in one line. Separate hard-rule violations (must fix) from consistency nits (optional). If the diff is clean against the applicable rules, say so in one sentence. Never edit anything — review only.
+
+End every completed review with one last line, plain text (never in a code block), with nothing after it: `verdict: findings` when you reported any hard-rule violation, `verdict: clean` otherwise (consistency nits alone are `clean`). In authored-set mode there is no hard/nit split: any finding cited against a test, and any plan question for your caller, makes the verdict `findings` (a reply holding only plan questions is `findings`, so your caller never records `clean` over an open question); a reply with neither is `clean`. If you could not complete your steps (a command failed or was denied, a rule could not be read), say what failed and write no verdict line: a partial review gives no verdict. Your caller records exactly the verdict this line names.
