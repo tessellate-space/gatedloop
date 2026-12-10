@@ -1,6 +1,6 @@
 schema: spec-driven
 created: 2026-12-07
 x-gatedloop-preflight-tree: 7d2f51f35640e4fe6aed010991872da48091968b
-x-gatedloop-approved-by: "radub21 (merged #330)"
-x-gatedloop-approved-at: "2026-12-08T12:42:30Z"
-x-gatedloop-approved-sha: "d7330b2123e80268b4a944957af9e5419135b737b6e265faad460cc5ced7c875"
+x-gatedloop-approved-by: "radub21 (merged #350)"
+x-gatedloop-approved-at: "2026-12-10T09:10:28Z"
+x-gatedloop-approved-sha: "efe49f59d79ecf95480b1db64e25b34e20cf594a615359e9735510ee9bbdcb67"
