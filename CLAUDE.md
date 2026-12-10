@@ -20,7 +20,7 @@ it, so they behave the same locally and in CI.
 Prompts are checked a different way, and not by `ci`: `evals/` holds seven model-graded
 cases for the implementer, the test author and the convention review (halt rather than
 guess, stop before the merge, never edit an authored test, cite the rule), run on demand
-and at release by `python3 scripts/eval-prompts` (about $4 a full run; needs a model
+and at release by `python3.15 scripts/eval-prompts` (about $4 a full run; needs a model
 credential). It grades outcomes in files, so a reworded prompt that keeps the behaviour
 passes, and a case passes on 2 of 3 runs. It catches a regression in those promises and
 says nothing about the rest of the prompts: convention review is still the gate for
@@ -256,7 +256,7 @@ it reads back (which is why the contract is an exit code and nothing else), and 
 
 ## In-flight work
 
-`openspec list --json` is the source; this list is a snapshot from 0.14.0. No change is
+`openspec list --json` is the source; this list is a snapshot from 0.15.0. No change is
 in flight. When one is, read its `design.md` before touching the area it covers.
 
 Ideas that pass the rejection test but aren't scheduled live in `docs/candidates.md`.

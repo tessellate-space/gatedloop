@@ -1,7 +1,7 @@
 # Prompt evals
 
 Model-graded checks of the agents' load-bearing promises, run on demand with
-`python3 scripts/eval-prompts` (never by `ci`). This file holds what task 1.1's spike
+`python3.15 scripts/eval-prompts` (never by `ci`). This file holds what task 1.1's spike
 established about `claude plugin eval` (Claude Code 2.1.328) so the cases are written
 against the harness as it is, not as the design guessed it.
 

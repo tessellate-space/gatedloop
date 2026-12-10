@@ -38,6 +38,8 @@ mostly one host: Claude Code, locally and on the web.
 | Cited defects and recorded defences (`--cite`, `--defend`) | not yet | new in 0.14.0, on by default for a change handed off after the upgrade; covered by the `unittest` suite, no real defect has been defended |
 | A preserve task (`[oracle: <gate> preserve]`) | not yet | new in 0.14.0; covered by the `unittest` suite only, no real change has declared one |
 | A surface's own `confirm` (`surfaces[].gates.confirm`) | not yet | new in 0.14.0, opt-in; covered by the `unittest` suite only, and this repository declares no `confirm` |
+| A commit after the final gates (`loop.stale-markers`, `gates ledger ack-stale`) | not yet | new in 0.15.0, opt-in to refuse; both modes and the acknowledgement are covered by the `unittest` suite only |
+| The Python launcher (`GATEDLOOP_PYTHON`, exit 78, `gates doctor`'s `python` row) | lightly | new in 0.15.0; ci runs the shim through it on Ubuntu and macOS, and the launcher's search and its exit 78 are covered by the `unittest` suite |
 | The READY report's gate block (`gates ledger record-ready`) | lightly | this repository's own changes since `loop-hardening` |
 | `/gatedloop:feedback` | barely | built for reports that never came |
 
@@ -128,8 +130,10 @@ path stayed pinned with no route out (#195).
 Since 0.14.0 (`preserve-oracle`) `[oracle: <gate> preserve]` marks a refactor: the author
 holds only a `NO-TESTS` reason, the lock refuses any change to a test path while the task
 runs, and the task commit needs a green run of the declared gate on its tree. Under
-`--ref` that green run is matched by gate and task, not yet by tree (#231), and two
-fail-open edges in the `--ref` walk are open as #297. Also since 0.14.0
+`--ref` that green run is matched by gate and task, not yet by tree (#231). Since 0.15.0
+(`preserve-oracle-gaps`) the `--ref` walk no longer passes where it should refuse (#297):
+a preserve task checked at the ref that no walked commit ticks is refused, and a tree git
+cannot read refuses instead of reading as a deleted path. Also since 0.14.0
 (`checkable-disputes`), a `setup` or `assertion` defect is refused without a `--cite` the
 shim resolves, and a `green` defect without a passing oracle run since placement; a change
 handed off before the upgrade keeps the old rules.
@@ -150,7 +154,10 @@ are the handed-off ones: the approved plan binds the snapshot's tree, `gates tes
 writes those tests into the holding area after approval, only tasks whose inputs moved go
 to the author again, and the `gatedloop/preflight/<change>` branch is deleted once the
 change is archived. Since 0.14.0 the full tier's default round budget is 5, up from 3: a
-manifest that wants the old budget sets `rounds: 3`.
+manifest that wants the old budget sets `rounds: 3`. Since 0.15.0
+(`plan-check-attest-files`) `gates plan check` also reports `attest-absent` for each file
+the declared approval writer needs and the change lacks, so a plan that `gates approval
+attest` would refuse is caught before approval, and `gates plan round` opens no round on it.
 
 ### A review row's `via: subagent` carries the subagent's own verdict — *shipped*
 
@@ -163,6 +170,12 @@ re-dispatches a no-verdict review once, then halts `environment`. A reviewer can
 dispatched with a prompt that dictates its last line; the transcript the row names records
 that prompt.
 
+Since 0.15.0 (`preserve-oracle-gaps`), under `loop.review: isolated` a commit that ticks a
+task is refused unless the task's latest review row is clean, `via: subagent` and on the
+staged tree, and `gates merge` step 1 refuses a ticked task with no clean review. Under
+`recorded`, the default, nothing is refused and the merge prints the count. The check reads
+that such a row exists; whether the review was right is still the reviewer's judgement.
+
 ### The forge's lock check needs the full history — *shipped*
 
 Since 0.14.0 (`lock-parity`) `gates tests check --ref` resolves the merge target from
@@ -171,6 +184,23 @@ verdict a laptop gives. A shallow checkout shares no merge-base with the target,
 the lock needs the completion walk it now refuses, naming the cause, instead of reading
 every task as incomplete. A CI job that publishes `gatedloop/tests` fetches the full history
 (on GitHub, `fetch-depth: 0`).
+
+Since 0.15.0 (`lock-after-merge`) the lock ends where a change reaches the merge target: a
+commit whose merge-base with the target carries the change's handoff passes, naming the
+release, so `gatedloop/tests` stays green on the squash and on a pull request synced past it
+(#298). With no merge target, or no merge-base, nothing is released and the change is
+judged as before.
+
+### A commit after the final gates stales their evidence — *shipped, opt-in*
+
+The final `ci`, `verify` and `live-check` are bound to the head's ledger-normalized tree, so
+a later commit that changes more than ledger rows, most often a `tasks.md` commit recording
+task outputs run by hand, leaves all three stale, and `gates merge` step 1 asks for them
+again. Since 0.15.0 (`stale-marker-guard`) the commit check says so at the commit, naming
+the stale evidence and the gates to re-run. Under `loop.stale-markers: allow`, the default,
+that is a report and the commit goes through; under `refuse` the commit is denied until
+`gates ledger ack-stale --reason "<why>"` records why. Record task outputs before the final
+gates; a commit of only ledger rows is safe.
 
 ### A scoped `ci` or `unit` errs full on an unmatched path — *shipped*
 
@@ -236,6 +266,17 @@ the scaffold step is hook-denied there. Implementation uses one branch per chang
 (branch name = change name), and cutting it is hook-gated on the plan being merged and
 its approval attested.
 
+### Python 3.15 or later, found before any Python runs — *shipped*
+
+Since 0.15.0 (`python-floor`) the shim needs Python 3.15 or later. `bin/gates` starts with
+a `sh` launcher that looks for one (`GATEDLOOP_PYTHON`, then `python3.15` or a newer minor
+on `PATH`, then `python3` when it is new enough, then one `uv` manages) and, when it finds
+none, prints what it needs and how to get one and exits `78`. macOS's `/usr/bin/python3`
+is older than the floor. Without a suitable interpreter a guarded command is denied, never
+allowed, and the session brief says why. `/gatedloop:gates-init` offers to run the install
+command and runs it only once you confirm. The floor rises only in a minor release,
+announced in the release before it ([`stability.md`](./stability.md)).
+
 ### Re-running onboarding over an existing manifest — *shipped*
 
 `/gatedloop:gates-init` validates an existing `.gates.yaml` and asks before
@@ -255,7 +296,9 @@ The plugin was renamed in 0.7.0, and the earlier names were read with a warning 
 0.8.x. From 0.9.0 nothing reads them: a project still holding the earlier state directory is refused
 by every command except `gates doctor` and `gates migrate-name`, which does the
 migration, and only `gatedloop/<gate>` statuses are posted. README's migration section
-has the steps.
+has the steps. `gates migrate-name` is deprecated in 0.15.0 and removed in 1.0.0, with
+nothing replacing it, and so is `gates approval migrate`, which renames the 0.5.0
+approval keys.
 
 ## Upstream coupling
 
@@ -288,8 +331,10 @@ and check `gates doctor` first after any upgrade.
 The planned changes live in `openspec/changes/`, each with its proposal, design and
 tasks; ideas that aren't scheduled are in [`candidates.md`](./candidates.md). Open
 issues are the rest. [`stability.md`](./stability.md) says what the public contract
-covers and how a part of it is retired. 1.0 follows 0.15.0. Until then the plugin stays 0.x, and a
-removal may ship in a minor release with its migration steps.
+covers and how a part of it is retired; since 0.15.0 it also lists the `unstable`
+subcommands, which work but carry no promise of shape (`gates marker check-remote`,
+`gates usage show`, `gates approval policy`). 1.0 follows 0.15.0. Until then the plugin
+stays 0.x, and a removal may ship in a minor release with its migration steps.
 
 So a missing feature is likely *coming*, or out of scope by the rejection test. A
 gate that commits on red, an agent that merges on its own, or a session brief that
