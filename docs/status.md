@@ -152,7 +152,7 @@ to the author again, and the `gatedloop/preflight/<change>` branch is deleted on
 change is archived. Since 0.14.0 the full tier's default round budget is 5, up from 3: a
 manifest that wants the old budget sets `rounds: 3`.
 
-### A review row's `via: subagent` carries the subagent's own verdict — *in flight*
+### A review row's `via: subagent` carries the subagent's own verdict — *shipped*
 
 `gates review provenance` reads the verdict from the last line of the review subagent's
 reply (`verdict: clean` or `verdict: findings`) into the `review-provenance` row, and
