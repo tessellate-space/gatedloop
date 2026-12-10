@@ -6347,6 +6347,27 @@ HALT_CAUSES = (
 REVIEW_SUBAGENT_TYPES = ("convention-review", "gatedloop:convention-review")
 
 
+def _reviewer_verdict(message) -> str | None:
+    """review-verdict-binding D2: the verdict a review subagent's reply ends
+    with. The last non-empty line, whitespace trimmed, one trailing `.`
+    removed, `*`, `_` and backtick stripped at either end as one set, one
+    trailing `.` removed again; then `verdict: clean|findings`, any case, no
+    whitespace before the colon. Anything else reads as `None`."""
+    if not isinstance(message, str):
+        return None
+    lines = [ln.strip() for ln in message.splitlines() if ln.strip()]
+    if not lines:
+        return None
+    line = lines[-1]
+    if line.endswith("."):
+        line = line[:-1]
+    line = line.strip().strip("*_`").strip()
+    if line.endswith("."):
+        line = line[:-1]
+    m = re.fullmatch(r"verdict:\s*(clean|findings)", line.strip(), re.IGNORECASE)
+    return m.group(1).lower() if m else None
+
+
 def _review_provenance(root: Path) -> int:
     """`gates review provenance` (review-provenance D1): read the host's
     SubagentStop payload on stdin and append a `review-provenance` row naming
@@ -6394,6 +6415,7 @@ def _review_provenance(root: Path) -> int:
         "ts": _now_iso(), "gate": PROVENANCE_EVENT, "exit": 0, "change": change,
         "tree": tree, "approved_by": _read_approved_by(root, change),
         "agent_id": agent_id, "transcript": transcript,
+        "verdict": _reviewer_verdict(payload.get("last_assistant_message")),
     })
     return 0
 
