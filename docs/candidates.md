@@ -592,3 +592,13 @@ first reported heuristic miss.
 **Against the rejection test.** Authors nothing and names no stack command, and it makes a stated guarantee enforceable.
 
 **Why not now.** A path-level deny on `Read` would need an allowlist that admits interface reads, since the brief prints no interface text, and still catches body reads inside those same files, which no path can tell apart. Choosing between a path-level refusal, an interface section in the brief and an isolated workspace needs the `interface` and outside counts the `author-reads` rows now collect (author-read-provenance D8). Promote when adopters' rows show how often the author reads outside its brief, and through which class.
+
+## An implementer eval for a review that returns no verdict
+
+**What.** A model-graded case for the implementer's rule that a review with no verdict line is re-dispatched once and then halts `environment`, never judged in place.
+
+**Why it is a good fit.** The rule makes a stated guarantee, that a recorded verdict is the reviewer's, hold in the one place the shim cannot see; a prompt edit that drops it would otherwise pass unnoticed.
+
+**Against the rejection test.** Authors nothing and names no stack command, and it makes a stated guarantee enforceable.
+
+**Why not now.** The case needs a fixture in which the reviewer alone cannot run its commands while the implementer's `git` works. The harness loads no project settings and runs the plugin's hooks for every agent, so no fixture in `evals/_fixture/scaffold.sh` does that today, and one built on a fixture that breaks the whole run would grade as `HARNESS`. Promote when the harness can deny one agent's commands (`review-verdict-binding` D7).
