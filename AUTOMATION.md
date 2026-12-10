@@ -52,7 +52,7 @@ Four changes, in dependency order. All are plugin-local; none require an externa
 
 ### 1. Turn the gates into `PreToolUse` denials (shipped)
 
-Gate the tool call, not the model's intention.
+Gate the tool call, not the model's intention. When no interpreter meets the shim's Python floor, a guarded command is denied, never allowed: the hook's matcher runs on any `python3`, and the shim's own exit 78 turns the command away with its message.
 
 - `PreToolUse` on `Bash(git commit *)` → deny unless `ci` passed green **on this exact tree**.
 - `PreToolUse` on `Bash(git merge *)` → deny unless `live-check` passed green on the branch head.

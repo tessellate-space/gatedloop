@@ -8,6 +8,8 @@ are what `gates doctor` compares against. The regressions:
   drift" scenario);
 - README.md or SETUP.md state a different minimum Python or OpenSpec range
   from the page;
+- the declared Python floor (python-floor D1, D7, D11) drifts between the
+  shim, the page, the workflows and the gates that run the suite;
 
 The page states the range on one line of this form, which the test reads:
 
@@ -38,6 +40,9 @@ RANGE_LINE = re.compile(
     re.MULTILINE,
 )
 PYTHON_LINE = re.compile(r"^- \*\*Python:\*\* (\d+\.\d+) or later", re.MULTILINE)
+WORKFLOW = REPO / ".github" / "workflows" / "gatedloop.yml"
+LATEST_WORKFLOW = REPO / ".github" / "workflows" / "openspec-latest.yml"
+GATES_YAML = REPO / ".gates.yaml"
 
 
 def _page() -> str:
@@ -67,6 +72,87 @@ class SupportedEnvironmentTest(unittest.TestCase):
             self.assertIn(gates.OPENSPEC_MAX_TESTED, text, rel)
             self.assertIn("docs/stability.md", text, f"{rel} does not point at the stability page")
 
+
+
+def _floor() -> str:
+    return "%d.%d" % gates.PYTHON_FLOOR
+
+
+def _block(text: str, key: str) -> str:
+    """The first `key:` entry of a YAML text, with its more-indented lines."""
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        m = re.match(rf"^(\s*){re.escape(key)}:", line)
+        if not m:
+            continue
+        indent = len(m.group(1))
+        out = [line]
+        for nxt in lines[i + 1:]:
+            if nxt.strip() and len(nxt) - len(nxt.lstrip()) <= indent:
+                break
+            out.append(nxt)
+        return "\n".join(out)
+    raise AssertionError(f"no `{key}:` entry")
+
+
+class PythonFloorDeclaredTest(unittest.TestCase):
+    """python-floor D1, D7, D11: one floor, stated the same everywhere."""
+
+    def test_the_page_states_the_shims_floor(self):
+        found = PYTHON_LINE.findall(_page())
+        self.assertEqual(found, [_floor()],
+                         "docs/stability.md's Python line must equal the shim's PYTHON_FLOOR")
+
+    def test_the_lowest_ci_matrix_python_is_the_floor(self):
+        text = WORKFLOW.read_text()
+        lists = re.findall(r"^\s*python:\s*\[([^\]]*)\]", text, re.MULTILINE)
+        self.assertTrue(lists, "gatedloop.yml's ci matrix has no `python:` list")
+        versions = [tuple(int(p) for p in v.strip().strip("'\"").split("."))
+                    for v in lists[0].split(",") if v.strip()]
+        self.assertEqual(min(versions), tuple(gates.PYTHON_FLOOR))
+
+    def test_every_python_version_is_a_quoted_floor_literal_or_the_matrix(self):
+        for path in (WORKFLOW, LATEST_WORKFLOW):
+            values = re.findall(r"python-version:\s*(.+?)\s*$", path.read_text(), re.MULTILINE)
+            self.assertTrue(values, f"{path.name} sets no python-version")
+            for value in values:
+                if re.fullmatch(r"\$\{\{\s*matrix\.python\s*\}\}", value):
+                    continue
+                self.assertRegex(value, r"""^(['"])\d+\.\d+\1$""",
+                                 f"{path.name}: python-version {value} must be a quoted literal")
+                self.assertEqual(value.strip("'\""), _floor(), path.name)
+
+    def test_the_record_job_sets_up_python_before_the_first_gates_call(self):
+        m = re.search(r"^  record:\n(.*?)(?=^  \w[\w-]*:|\Z)", WORKFLOW.read_text(),
+                      re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(m, "gatedloop.yml has no `record` job")
+        job = m.group(1)
+        self.assertIn("setup-python", job)
+        self.assertIn("./bin/gates", job)
+        self.assertLess(job.index("setup-python"), job.index("./bin/gates"))
+
+    def test_primary_names_an_os_and_python_in_the_matrix(self):
+        text = WORKFLOW.read_text()
+        os_list = re.search(r"^\s*os:\s*\[([^\]]*)\]", text, re.MULTILINE)
+        py_list = re.search(r"^\s*python:\s*\[([^\]]*)\]", text, re.MULTILINE)
+        primary = re.search(r"PRIMARY.*$", text, re.MULTILINE)
+        self.assertTrue(os_list and py_list and primary)
+        quoted = re.findall(r"""['"]([^'"]+)['"]""", primary.group(0))
+        oses = [v.strip().strip("'\"") for v in os_list.group(1).split(",")]
+        pys = [v.strip().strip("'\"") for v in py_list.group(1).split(",")]
+        self.assertTrue(set(quoted) & set(oses), f"PRIMARY names no matrix os: {primary.group(0)}")
+        self.assertTrue(set(quoted) & set(pys), f"PRIMARY names no matrix python: {primary.group(0)}")
+
+    def test_top_level_gates_run_the_floor_interpreter(self):
+        text = GATES_YAML.read_text()
+        minor = f"python3.{gates.PYTHON_FLOOR[1]}"
+        for key in ("ci", "unit"):
+            self.assertIn(minor, _block(text, key), f".gates.yaml's `{key}` gate")
+
+    def test_no_gate_body_runs_a_bare_python3(self):
+        bare = [line for line in GATES_YAML.read_text().splitlines()
+                if not line.lstrip().startswith("#") and "python3 " in line]
+        self.assertEqual(bare, [], "every gate body that runs python must name the floor interpreter")
 
 
 if __name__ == "__main__":

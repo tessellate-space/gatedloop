@@ -40,8 +40,8 @@ gates:
   # module in its own process (~3 min instead of ~14 serially); `unit` takes the
   # same `-p '<file>'` a scoped run passes. This global `ci` is the full oracle:
   # what the merge runs on the squash and what CI publishes as `gatedloop/ci`.
-  ci: "python3 scripts/test-parallel && python3 scripts/release check && claude plugin validate ."
-  unit: "python3 scripts/test-parallel"
+  ci: "python3.15 scripts/test-parallel && python3.15 scripts/release check && claude plugin validate ."
+  unit: "python3.15 scripts/test-parallel"
 
 surfaces:
   # The prompts. No executable oracle exists for these, so there is no
@@ -59,7 +59,7 @@ surfaces:
     # A diff that touches only this surface runs only the test modules it can
     # reach (scale-gate-cost D1, err-full). The merge still runs the full `ci`.
     gates:
-      ci: "python3 scripts/test-parallel --affected && python3 scripts/release check && claude plugin validate ."
+      ci: "python3.15 scripts/test-parallel --affected && python3.15 scripts/release check && claude plugin validate ."
 
   # The shim and its tests. This surface has a real oracle, so review is
   # narrower: correctness is `ci`'s job, and these rules cover what `ci`
@@ -73,7 +73,7 @@ surfaces:
     # A diff that touches only this surface runs only the test modules it can
     # reach (scale-gate-cost D1, err-full). The merge still runs the full `ci`.
     gates:
-      ci: "python3 scripts/test-parallel --affected && python3 scripts/release check && claude plugin validate ."
+      ci: "python3.15 scripts/test-parallel --affected && python3.15 scripts/release check && claude plugin validate ."
 
   # gatedloop's public contract (docs/stability.md): the CLI and row-field
   # snapshot, the stability promise and the manifest schemas. `blast-radius:
@@ -96,7 +96,7 @@ surfaces:
     # A diff that touches only this surface runs only the test modules it can
     # reach (scale-gate-cost D1, err-full). The merge still runs the full `ci`.
     gates:
-      ci: "python3 scripts/test-parallel --affected && python3 scripts/release check && claude plugin validate ."
+      ci: "python3.15 scripts/test-parallel --affected && python3.15 scripts/release check && claude plugin validate ."
 
   # The prompt evals (prompt-evals D7). Model-graded cases and their fixtures:
   # no rules of their own (the planted violation in a fixture is test data, so
@@ -105,7 +105,7 @@ surfaces:
   - name: evals
     match: "evals/**"
     gates:
-      ci: "python3 scripts/test-parallel --affected && python3 scripts/release check && claude plugin validate ."
+      ci: "python3.15 scripts/test-parallel --affected && python3.15 scripts/release check && claude plugin validate ."
 
 conventions:
   rules-doc: docs/conventions.md

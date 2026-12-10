@@ -78,6 +78,8 @@ acceptance the loop records is self-reported, which is the one thing it must not
 
 Any other `gates run <gate>` — including `live-check` — that exits 75 means a declared `requires` command failed before the gate body ran: the environment was absent, not the code wrong. Fix or boot the environment; never edit code in response, and never retry the gate unchanged as if it were a flaky red. You cannot ask the user (rule 1) and booting an environment is a stack action you must not invent, so HALT at the task boundary with a clean tree and report the shim's precondition message verbatim — the failed command, its exit code, and the exact stderr line — in your final report (§below).
 
+**Exit 78 is not a gate result.** Any `gates` call that exits 78 ran nothing: the shim found no Python at or above its floor. Never retry it, never edit code or tests in response, and never run the shim another way. Skip every further `gates` call, since each would exit 78 too: §3's `gates task changed` (discard only what `git status` shows uncommitted, with `git checkout -- .` and by removing untracked files the run created), `gates halt record` and the commit (no halt row, no commit), and §4's `gates acceptance brief` and `gates acceptance policy` (no brief is printed). Then end with the final report: `outcome` `HALTED AT task <N.M>: no interpreter at the shim's floor; <the install one: line, verbatim>`, where `<N.M>` is the task in progress or, before any task started, the first unchecked task in `tasks.md`; `cause` `environment`; `gates` `null`, since the ledger cannot be read; and `acceptance` `"required"`, since the policy cannot be read and a human must then decide. That report is the only record.
+
 ## Authored tests — you place them, run them red, and never edit them
 The change's failing tests are written before you start, by the `test-author` agent, which your dispatcher runs as your sibling (you cannot dispatch it). The skill's steps 4b, 5c, 5-defects and 5-inline have the detail; this is what you may not skip.
 - **Before the first task**, run `gates tests show <change> --json`:
@@ -110,6 +112,8 @@ A halt takes effect only when the ledger records it: the `Stop` hook re-enters a
 2. Commit that ledger row on its own (`git add .gatedloop/runs/<change>.jsonl`, then commit) so the tree is clean at the task boundary.
 3. Emit the report; its `cause` is the cause you just recorded. The report echoes the record — it is never the record.
 
+Exit 78 is the one exception to "the report is never the record": that halt is recorded only in the report, as §6 says.
+
 | Halt situation | `cause` |
 |---|---|
 | §1 — ambiguous, contradictory or underspecified spec you cannot safely decide | `weak-spec` |
@@ -118,6 +122,7 @@ A halt takes effect only when the ledger records it: the `Stop` hook re-enters a
 | §5 — `gates run unit` or `gates run ci` refused because the change's token budget (`loop.token-budget`) is reached | `budget` |
 | §6 — a gate exited 75 (declared precondition failed), or `gatedloop: lock busy` on three re-runs | `environment` |
 | convention review returned no verdict line twice (the second reply's last line goes in `--detail`, quoted); for the authored-set review, recorded without `--task` | `environment` |
+| §6 — a `gates` call exited 78 (no interpreter at the floor); no halt row, the report is the record | `environment` |
 | under `loop.review: isolated`, a ticking commit refused because no `convention-review` subagent can run on this host; detail `review-at-commit <N.M>: no reviewer subagent` (a refusal for findings or another tree is fixed in the loop, never halted on) | `environment` |
 | a review finding you dispute, or two gates disagreeing about the same tree | `oracle-conflict` |
 | a placed test you judge wrong, placed tests green before implementation (`--kind green`), or a characterization task's tests red before it — after `gates tests defect`; detail `test-defect <N.M>: …` | `oracle-conflict` |
@@ -147,5 +152,5 @@ not omit a field even when it doesn't apply (use `null`):
 `gatedloop: gates {...}` line `gates ledger record-ready` prints, never filled in by you:
 `review` is `none` when no review was recorded and `partial` when a completed task has
 none. On a halt, where no `ready` row is recorded, report what the ledger shows the same
-way. `acceptance` is read from `gates acceptance policy` (§4), never decided by you. Be
+way. `acceptance` is read from `gates acceptance policy` (§4), never decided by you. After §6's exit 78, no acceptance brief comes first, `gates` is `null`, `acceptance` is `"required"`, and `cause` is `environment` with no halt row behind it. Be
 terse. Do not merge. Do not editorialize.
