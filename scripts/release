@@ -276,6 +276,34 @@ def contract_breaking(root, tag):
     return breaking, None
 
 
+STABILITY_PAGE = "docs/stability.md"
+PYTHON_FLOOR_LINE = re.compile(r"^- \*\*Python:\*\* (\d+)\.(\d+) or later", re.MULTILINE)
+
+
+def _python_floor_at(root, ref):
+    """The (major, minor) floor docs/stability.md states at `ref`, or None."""
+    shown = git(root, "show", f"{ref}:{STABILITY_PAGE}", check=False)
+    if shown.returncode != 0:
+        return None
+    m = PYTHON_FLOOR_LINE.search(shown.stdout)
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def python_floor_breaking(root, tag):
+    """(entries, note): a raised Python floor is a breaking change. Reads the
+    `- **Python:** X.Y or later` line of the stability page at the tag and at
+    HEAD. A side that states none skips the comparison, said in the note."""
+    old = _python_floor_at(root, tag)
+    if old is None:
+        return [], "Python floor comparison skipped: the tag's docs/stability.md states no floor"
+    new = _python_floor_at(root, "HEAD")
+    if new is None:
+        return [], "Python floor comparison skipped: HEAD's docs/stability.md states no floor"
+    if old < new:
+        return [f"Python floor raised from {old[0]}.{old[1]} to {new[0]}.{new[1]}"], None
+    return [], None
+
+
 def status_report(root):
     """The unreleased-work document `status --json` prints."""
     tag = latest_tag(root)
@@ -292,9 +320,12 @@ def status_report(root):
     # D5: removals are reported, never turned into a level; the maintainer
     # chooses it under docs/stability.md's policy.
     breaking, contract_note = contract_breaking(root, tag[0])
+    floor_breaking, python_floor_note = python_floor_breaking(root, tag[0])
+    breaking = breaking + floor_breaking
     return {"tag": tag[0], "version": ".".join(map(str, tag[1])), "due": bool(commits),
             "shipped_commits": commits, "archived_changes": changes, "suggested": suggested,
             "breaking": breaking, "contract_note": contract_note,
+            "python_floor_note": python_floor_note,
             "prompts_changed": prompts_changed(root, tag[0])}
 
 
@@ -849,12 +880,13 @@ def cmd_status(root, args):
     if not doc["archived_changes"]:
         print("  (none)")
     if doc["breaking"]:
-        print(f"\nBreaking: removed from the public contract since {doc['tag']} "
-              f"({len(doc['breaking'])}):")
+        print(f"\nBreaking since {doc['tag']} ({len(doc['breaking'])}):")
         for entry in doc["breaking"]:
             print(f"  {entry}")
     if doc["contract_note"]:
         print(f"\n({doc['contract_note']})")
+    if doc["python_floor_note"]:
+        print(f"\n({doc['python_floor_note']})")
     if doc["prompts_changed"]:
         print(f"\nShipped prompts changed since {doc['tag']} "
               f"({len(doc['prompts_changed'])}); advisory, never blocks a release:")
