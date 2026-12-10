@@ -22,6 +22,11 @@ if [ -n "${CLAUDE_PLUGIN_ROOT:-}" ]; then
 else
   HELPER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/_session_brief.py"
 fi
+if [ -n "${CLAUDE_PLUGIN_ROOT:-}" ]; then
+  GATES="${CLAUDE_PLUGIN_ROOT}/bin/gates"
+else
+  GATES="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../bin/gates"
+fi
 
 # Fallback PATH entry for the shim (gates-on-path D1, issue #40). Claude Code
 # runs $CLAUDE_ENV_FILE before each Bash command; where the plugin's bin/ was
@@ -120,6 +125,15 @@ At the START of your first reply, greet in one line and present a SHORT tailored
 
 Two projects own two halves, so name the right one: OpenSpec (/opsx:) authors the artifacts, gatedloop (/gatedloop:) runs the loop over them.${menu}
 Keep it to a few lines — surface only the entries the status above makes relevant. Do not run tools before greeting unless the user already gave a concrete task."
+fi
+
+# No interpreter at or above the shim's floor (python-floor D4): the launcher exits
+# 78 and says why on stderr. Say so up front, once, in every state, since every
+# guarded command would be denied. Any other result adds nothing.
+py_err=$("${GATES}" --python 2>&1 >/dev/null)
+if [ $? -eq 78 ]; then
+  ctx="${ctx}
+$(printf '%s' "${py_err}" | head -n 1) /gatedloop:gates-init can install one."
 fi
 
 python3 -c 'import json,sys; print(json.dumps({"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":sys.argv[1]}}))' "${ctx}"

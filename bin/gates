@@ -1,32 +1,116 @@
-#!/usr/bin/env python3
-"""gatedloop — the deterministic gate/surface shim.
-
-Reads `.gates.yaml` and runs a project's gates and live-checks by their
-ABSTRACT name, so the workflow never hard-codes a project's stack. Design D7:
-blocking gates (ci, live-check) must never be silently skipped, so gate
-execution and surface selection are done here, deterministically, not by an
-agent reading YAML. The convention-review judgement (an LLM) still consumes
-the rules this shim resolves — the shim determinizes selection, not judgement.
-
-Commands:
-  gates validate                 Validate .gates.yaml (schema-ish + refs). Exit 1 on any error.
-  gates run <gate> [args...]     Run a declared gate; exit with its code.
-                                 `run live-check` runs every hot surface's live-check.
-                                 `run eval <dataset> <score>` fills {dataset}/{score}.
-  gates surfaces [--changed ...] Print the hot surfaces for the changed-file set.
-  gates rules [--changed ...]    Print the applicable rule-ids/prose for the changed set
-                                 (feed this to the convention-review agent).
-  gates conventions sync         Regenerate openspec/config.yaml's `rules:` block from
-                                 conventions.rules-doc, keyed by the active schema's
-                                 artifact ids. `gates validate` fails loudly if it drifts.
-
-Changed-file set defaults to `git diff --name-only HEAD` + staged + untracked.
-Override with `--changed a.py b.ts` or `--all` (match every surface).
-
-Dependency: PyYAML if the manifest is .gates.yaml. A .gates.json manifest
-needs no third-party dep.
-
+#!/bin/sh
+"""":
+floor=15
+code=78
+py=""
+src=""
+if [ -n "$GATEDLOOP_PYTHON" ]; then
+  if [ -f "$GATEDLOOP_PYTHON" ] && [ -x "$GATEDLOOP_PYTHON" ]; then
+    py=$GATEDLOOP_PYTHON
+    src=env
+    looked=""
+  else
+    looked="GATEDLOOP_PYTHON ($GATEDLOOP_PYTHON: not executable)"
+  fi
+else
+  looked="GATEDLOOP_PYTHON (unset)"
+fi
+if [ -z "$py" ] && [ -z "$GATEDLOOP_PYTHON" ]; then
+  n=$floor
+  while [ "$n" -le 20 ]; do
+    p=$(command -v "python3.$n")
+    if [ -n "$p" ]; then
+      py=$p
+      src="python3.$n"
+      break
+    fi
+    n=$((n + 1))
+  done
+  looked="$looked, python3.$floor to python3.20 on PATH"
+  if [ -z "$py" ]; then
+    p=$(command -v python3)
+    if [ -z "$p" ]; then
+      what="not found"
+    else
+      v=$("$p" -c "import sys; print('%d.%d.%d' % sys.version_info[:3]); sys.exit(sys.version_info < (3, $floor))" 2>/dev/null)
+      rc=$?
+      if [ "$rc" -eq 0 ] && [ -n "$v" ]; then
+        py=$p
+        src=python3
+      elif [ -n "$v" ]; then
+        what=$v
+      else
+        what="no version reported"
+      fi
+    fi
+    looked="$looked, python3 ($what)"
+  fi
+  if [ -z "$py" ]; then
+    if command -v uv >/dev/null 2>&1; then
+      u=$(uv python find --system ">=3.$floor" 2>/dev/null)
+      if [ $? -eq 0 ] && [ -n "$u" ]; then
+        py=$u
+        src=uv
+        what=""
+      else
+        what="no 3.$floor+ interpreter"
+      fi
+    else
+      what="not on PATH"
+    fi
+    looked="$looked, uv ($what)"
+  fi
+fi
+if [ -z "$py" ]; then
+  {
+    printf '%s\n' "gatedloop: gates needs Python 3.$floor or later and found none."
+    printf '%s\n' "  looked for: $looked"
+    printf '%s\n' "  install one:   uv python install 3.$floor"
+    printf '%s\n' "  without uv:    https://docs.astral.sh/uv/getting-started/installation/ or https://www.python.org/downloads/"
+    printf '%s\n' "  or point gatedloop at one: export GATEDLOOP_PYTHON=/path/to/python3.$floor"
+  } >&2
+  exit "$code"
+fi
+export GATEDLOOP_PYTHON_SOURCE="$src"
+if [ "$1" = "--python" ]; then
+  printf '%s %s\n' "$py" "$src"
+  exit 0
+fi
+exec "$py" "$0" "$@"
 """
+# A polyglot: `sh` reads the block above (line 2 is the no-op `:`, and it ends in
+# `exec` or `exit`, so it never reaches the closing quotes), and Python reads the
+# same block as a string and carries on below. The launcher picks the interpreter
+# (python-floor D2, D3); the `15` and the `78` in it must equal PYTHON_FLOOR and
+# PYTHON_FLOOR_EXIT_CODE below, and tests/test_launcher.py checks the message does.
+# gatedloop — the deterministic gate/surface shim.
+#
+# Reads `.gates.yaml` and runs a project's gates and live-checks by their
+# ABSTRACT name, so the workflow never hard-codes a project's stack. Design D7:
+# blocking gates (ci, live-check) must never be silently skipped, so gate
+# execution and surface selection are done here, deterministically, not by an
+# agent reading YAML. The convention-review judgement (an LLM) still consumes
+# the rules this shim resolves — the shim determinizes selection, not judgement.
+#
+# Commands:
+#   gates validate                 Validate .gates.yaml (schema-ish + refs). Exit 1 on any error.
+#   gates run <gate> [args...]     Run a declared gate; exit with its code.
+#                                  `run live-check` runs every hot surface's live-check.
+#                                  `run eval <dataset> <score>` fills {dataset}/{score}.
+#   gates surfaces [--changed ...] Print the hot surfaces for the changed-file set.
+#   gates rules [--changed ...]    Print the applicable rule-ids/prose for the changed set
+#                                  (feed this to the convention-review agent).
+#   gates conventions sync         Regenerate openspec/config.yaml's `rules:` block from
+#                                  conventions.rules-doc, keyed by the active schema's
+#                                  artifact ids. `gates validate` fails loudly if it drifts.
+#
+# Changed-file set defaults to `git diff --name-only HEAD` + staged + untracked.
+# Override with `--changed a.py b.ts` or `--all` (match every surface).
+#
+# Dependency: PyYAML if the manifest is .gates.yaml. A .gates.json manifest
+# needs no third-party dep.
+#
+#
 from __future__ import annotations
 
 import argparse
@@ -57,6 +141,9 @@ REQUIRED_GATES = ("ci",)
 # first-class signal. Adopters who declare `requires` are told the shim
 # owns 75 (SETUP.md's gate contract).
 PRECONDITION_EXIT_CODE = 75
+# EX_CONFIG from BSD sysexits, the family 75 comes from: no Python at or above
+# PYTHON_FLOOR was found, so nothing ran (python-floor D3).
+PYTHON_FLOOR_EXIT_CODE = 78
 # The OpenSpec CLI versions this shim is verified against (F5). `gates doctor`
 # compares the installed `openspec --version` to them and WARNS outside the
 # range — never a hard failure, because a pre-1.0, fast-moving CLI's version
@@ -68,6 +155,46 @@ PRECONDITION_EXIT_CODE = 75
 # `docs/stability.md` states the same pair (tests/test_stability_doc.py).
 OPENSPEC_MIN = "1.14.3"
 OPENSPEC_MAX_TESTED = "1.16.0"
+# The lowest Python this shim runs on (python-floor D1). One exact minor, the
+# newest stable when it was set; docs/stability.md states the same value and
+# says how it may rise (tests/test_stability_doc.py checks they agree).
+PYTHON_FLOOR = (3, 15)
+
+
+def _python_floor_message(found: list[tuple[str, str]]) -> str:
+    """The message for a missing interpreter at or above PYTHON_FLOOR (python-floor D3).
+
+    `found` is a list of `(place, what)` pairs for the `looked for:` line. The
+    launcher at the top of this file prints the same first line and the same
+    install lines from `sh`, so a change here is made there too.
+    """
+    floor = "%d.%d" % PYTHON_FLOOR
+    looked = ", ".join(f"{place} ({what})" for place, what in found) or "(nothing)"
+    return "\n".join([
+        f"gatedloop: gates needs Python {floor} or later and found none.",
+        f"  looked for: {looked}",
+        f"  install one:   uv python install {floor}",
+        "  without uv:    https://docs.astral.sh/uv/getting-started/installation/"
+        " or https://www.python.org/downloads/",
+        f"  or point gatedloop at one: export GATEDLOOP_PYTHON=/path/to/python{floor}",
+    ])
+
+
+def _python_floor_problem(version_info, executable: str) -> str | None:
+    """None at or above PYTHON_FLOOR, else the message naming this interpreter."""
+    if tuple(version_info[:2]) >= PYTHON_FLOOR:
+        return None
+    version = ".".join(str(part) for part in version_info[:3])
+    return _python_floor_message([("this interpreter", f"{version} at {executable}")])
+
+
+if __name__ == "__main__":
+    # Reached only by `python3.14 bin/gates`, which bypasses the launcher (D2).
+    _problem = _python_floor_problem(sys.version_info, sys.executable)
+    if _problem:
+        print(_problem, file=sys.stderr)
+        sys.exit(PYTHON_FLOOR_EXIT_CODE)
+
 # The `gatesVersion` this shim writes and validates. `gates doctor` reports a
 # manifest whose version differs so an adopter knows to migrate.
 EXPECTED_GATES_VERSION = 1
@@ -1966,7 +2093,8 @@ def _shim_location(shim_path) -> tuple:
 def doctor_checks(installed_openspec, gates_version, shim_path=None, hook_state=None,
                   yaml_importable=None, forge_cli=None, old_approval_changes=None,
                   gates_on_path=_NOT_CHECKED, local_settings=_NOT_CHECKED,
-                  earlier_names=_NOT_CHECKED, push_hook_state=None) -> list:
+                  earlier_names=_NOT_CHECKED, push_hook_state=None,
+                  python=_NOT_CHECKED) -> list:
     """The pure diagnostic logic (design D3/D4). Returns a list of
     ``(level, title, detail)`` where `level` is 'ok' or 'warn' — never a
     blocking 'error', because doctor is advisory: nothing here fails validation
@@ -2000,11 +2128,36 @@ def doctor_checks(installed_openspec, gates_version, shim_path=None, hook_state=
     `.claude/settings.local.json`, or None when it is absent. Left out, the
     `merge-checkpoint` row is omitted.
 
+    `python` (python-floor D5) is `(version, executable, source)` for the running
+    interpreter, `source` being GATEDLOOP_PYTHON_SOURCE or None. It adds the
+    first row. Left out, the row is omitted.
+
     `shim_path` (gates-on-path D3) is the running shim's own path: the
     `shim-location` row reports where it lives, and `gates-on-path` compares
     against it and builds its remedy from it. `None` omits `shim-location`.
     """
     checks: list = []
+
+    # 0. The interpreter running the shim (python-floor D5). A missing one never
+    # gets here: the launcher exits 78 before any Python runs.
+    if python is not _NOT_CHECKED:
+        version, executable, source = python
+        found_as = {"env": "GATEDLOOP_PYTHON", "python3": "python3"}.get(source)
+        if found_as is None and isinstance(source, str) and re.fullmatch(r"python3\.\d+", source):
+            found_as = source
+        if source == "uv":
+            checks.append((
+                "warn", "python",
+                f"{version} at {executable} (found through uv). Each call pays for the "
+                f"lookup, and the hooks call the shim on every guarded command; put it on "
+                f"PATH as python3.{version.split('.')[1]}, or "
+                f"`export GATEDLOOP_PYTHON={executable}`.",
+            ))
+        elif found_as is None:
+            checks.append(("ok", "python",
+                           f"{version} at {executable} (run directly, not through the launcher)"))
+        else:
+            checks.append(("ok", "python", f"{version} at {executable} (found as {found_as})"))
 
     # 1. OpenSpec CLI presence + version (F5).
     if installed_openspec is None:
@@ -2337,7 +2490,9 @@ def cmd_doctor(_args) -> int:
                            local_settings=_read_text_or_none(
                                root / ".claude" / "settings.local.json"),
                            earlier_names=_earlier_name_remnants(root),
-                           push_hook_state=_doctor_push_hook_state(root))
+                           push_hook_state=_doctor_push_hook_state(root),
+                           python=("%d.%d.%d" % sys.version_info[:3], sys.executable,
+                                   os.environ.get("GATEDLOOP_PYTHON_SOURCE")))
 
     print("gatedloop: gates doctor — onboarding preflight\n")
     for level, title, detail in checks:

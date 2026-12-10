@@ -1,3 +1,6 @@
+# This file must parse and run on Python 3.9 (python-floor D4): the hooks run it under
+# any `python3`, and a machine with no interpreter at the shim's floor must still have its
+# guarded commands matched, then denied by the shim, never let through ungated.
 """Summarize `openspec list --json` (piped on stdin) for the SessionStart brief.
 
 Kept as a separate file so the shell hook never has to nest quotes around Python.
