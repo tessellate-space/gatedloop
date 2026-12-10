@@ -33,18 +33,22 @@ plugin's `hooks/hooks.json`, so adopters never see it.
 status → (prompt evals) → /release-docs (review + merge the PR) → scripts/release docs → cut → publish
 ```
 
-Run these from the repository root, on an up-to-date `main`.
+Run these from the repository root, on an up-to-date `main`. The scripts need Python
+3.15 or later, the shim's floor: `scripts/release` runs `bin/gates` under its own
+interpreter, so under an older `python3` the shim's backstop stops `docs`, `cut` and
+`publish` with exit 78. The commands below name `python3.15`; any interpreter at or above
+the floor works.
 
 ```bash
-python3 scripts/release status          # what shipped since the latest v* tag; exit 1 when a release is due
-python3 scripts/eval-prompts            # when status lists changed prompts: the prompt evals (see "Prompt evals")
-/release-docs                           # in Claude Code: reconcile the docs, open a docs PR; review and merge it
-git pull                                # back on main, with the docs PR merged
-python3 scripts/release docs            # the docs mention everything that ships; exit 1 on any gap
-                                        # check: an adoption item for every new decision (see "Adoption items")
-python3 scripts/release cut minor       # bump all three version fields and draft the CHANGELOG.md section
-git diff                                # review; edit the draft section into release notes
-python3 scripts/release publish         # commit, push, tag, push the tag, create the GitHub release
+python3.15 scripts/release status          # what shipped since the latest v* tag; exit 1 when a release is due
+python3.15 scripts/eval-prompts            # when status lists changed prompts: the prompt evals (see "Prompt evals")
+/release-docs                              # in Claude Code: reconcile the docs, open a docs PR; review and merge it
+git pull                                   # back on main, with the docs PR merged
+python3.15 scripts/release docs            # the docs mention everything that ships; exit 1 on any gap
+                                           # check: an adoption item for every new decision (see "Adoption items")
+python3.15 scripts/release cut minor       # bump all three version fields and draft the CHANGELOG.md section
+git diff                                   # review; edit the draft section into release notes
+python3.15 scripts/release publish         # commit, push, tag, push the tag, create the GitHub release
 ```
 
 The docs pass sits before `cut` for two reasons. `cut` refuses on a dirty tree,
@@ -52,14 +56,14 @@ and README.md, SETUP.md and AUTOMATION.md are shipped paths, so docs edits must
 already be merged when the release is cut. And the docs are part of what ships:
 an adopter who updates reads them, so they must describe the release they got.
 
-`python3 scripts/release check` verifies that the three version fields agree, are
+`python3.15 scripts/release check` verifies that the three version fields agree, are
 `MAJOR.MINOR.PATCH`, and are not behind the latest `v*` tag. This repo's `ci`
 gate runs it, so a hand edit that misses a field goes red.
 
 ### Prompt evals
 
 When `status` lists `prompts_changed` paths (a commit since the tag touched `commands/`,
-`skills/` or `agents/`), run `python3 scripts/eval-prompts` before the docs pass. It runs
+`skills/` or `agents/`), run `python3.15 scripts/eval-prompts` before the docs pass. It runs
 the model-graded suite under `evals/` (seven cases: the implementer halts on a weak spec,
 stops before the merge and never edits an authored test, the test author fails by
 asserting, the review cites its rule) and prints one summary line. A full run costs about
@@ -242,7 +246,7 @@ covered surface takes three steps:
 
 1. Deprecate it with a warning on use, naming the replacement.
 2. Keep it for at least one further release.
-3. Remove it, regenerate the snapshot (`python3 tests/test_contract.py --write`), and
+3. Remove it, regenerate the snapshot (`python3.15 tests/test_contract.py --write`), and
    ship the removal under `### Breaking` with a migration step.
 
 To take a surface out of the contract without removing it, list it in

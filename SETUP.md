@@ -818,6 +818,7 @@ gates marker check-remote <gate> <sha>           # unstable (docs/stability.md):
 gates record-merged <sha>                        # for a forge squash commit: record the change's merge row (under acceptance: self, its accept row first), archive it, one local commit; never pushes (a plan/<change> PR under self: attest it from the merge)
 gates approval attest <change> --merged <pr>     # under approval.plan: self, the plan PR's merge is the approval (merger, merge time; sha over the merge commit)
 gates handoff <change> [--json]                  # the planner-to-orchestrator payload, printed only when the plan is approved on the merge target; reads only
+gates approval policy                            # unstable (docs/stability.md): print the declared plan-approval policy (plan=review|self)
 gates approval check <change>                    # exit 0 if the plan is on the merge target (or, under self, its local counterpart) and still matches its approval; else 1 with the reason
 gates approval check --json [<change> ...]       # the same verdict for each named change (none: every active change on the target, by name) as one document: policy, target, fingerprint, results; exit 0 only when every result passes
 gates ledger record-ready <change>               # append the `ready` row the implementer commits before READY TO MERGE; prints the report's `gatedloop: gates {...}` block (ci, review: clean|findings|partial|none, live_check) from the ledger
