@@ -6456,13 +6456,36 @@ def cmd_review(m: dict, root: Path, args) -> int:
         return 1
 
     clean = args.verdict == "clean"
-    # review-provenance D2: `subagent` only when the host recorded the review
-    # subagent's stop on exactly this tree; every other review (no record, or
-    # the index moved on since) is `inline`.
-    via = "subagent" if any(
-        r.get("gate") == PROVENANCE_EVENT and r.get("tree") == tree
-        for r in _read_ledger_rows(root, change)
-    ) else "inline"
+    # review-verdict-binding D3: bind to the latest provenance row for this
+    # tree. `subagent` only when the verdict it carries is the one recorded;
+    # no row, or a row with no verdict, is `inline`; a contradiction is
+    # refused outright, writing no row and no marker.
+    prov = [
+        r for r in _read_ledger_rows(root, change)
+        if r.get("gate") == PROVENANCE_EVENT and r.get("tree") == tree
+    ]
+    via = "inline"
+    if prov:
+        last = prov[-1]
+        seen = last.get("verdict")
+        if seen == args.verdict:
+            via = "subagent"
+        elif seen is None:
+            print(
+                f"gatedloop: the review subagent which stopped on tree {tree} "
+                "returned no verdict, so the verdict recorded is the caller's "
+                "own (via: inline); re-dispatch the review to get one.",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                f"gatedloop: refusing to record a {args.verdict} review on tree "
+                f"{tree}: the review subagent (agent_id {last.get('agent_id')}) "
+                f"returned verdict: {seen}. Record the verdict the subagent "
+                "returned. Nothing was written.",
+                file=sys.stderr,
+            )
+            return 1
     _append_ledger_row(root, {
         "ts": _now_iso(), "gate": "review", "exit": 0 if clean else 1,
         "duration_ms": None, "change": change, "task": getattr(args, "task", None),

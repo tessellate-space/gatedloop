@@ -103,7 +103,8 @@ class ReviewLane:
         transcript = self.tmp / f"agent-{self.n}.jsonl"
         transcript.write_text("{}\n")
         r = provenance_gates(self.lane, "review", "provenance", stdin=json.dumps(
-            payload(self.lane, "convention-review", f"agent-{self.n}", transcript)))
+            payload(self.lane, "convention-review", f"agent-{self.n}", transcript,
+                    message=f"Reviewed the staged diff.\n\nverdict: {verdict}")))
         if r.returncode != 0:
             raise AssertionError(f"fixture review provenance failed: {combined(r)}")
         self.inline(verdict, task)

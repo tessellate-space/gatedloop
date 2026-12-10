@@ -57,7 +57,7 @@ class TestViaPerTask(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo = ProvRepo(tmp)
             repo.stage()
-            self.assertEqual(repo.provenance().returncode, 0)
+            self.assertEqual(repo.provenance(message="Reviewed.\n\nverdict: findings").returncode, 0)
             r = repo.review("findings", "--task", "1.1")
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             row = _reviews(repo)[-1]
