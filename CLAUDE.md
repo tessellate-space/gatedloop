@@ -28,19 +28,19 @@ their wording, and a green `ci` still says nothing about whether a prompt is rig
 
 ## Commands
 
-Everything is exercised by running the shim or the OpenSpec CLI directly.
+Everything is exercised by running the shim or the OpenSpec CLI directly. `bin/gates` starts with a `sh` launcher that picks the Python interpreter (at or above the floor in `PYTHON_FLOOR`) before any Python runs.
 
 ```bash
-python3 -m unittest discover -s tests   # the whole suite, serially (~14 min)
-python3 scripts/test-parallel          # the same suite, one process per module (~3 min); what `ci` runs
-python3 scripts/test-parallel --affected   # only modules the branch's changes reach; a surface's scoped `ci`
-python3 scripts/eval-prompts           # the model-graded prompt evals under evals/ (~$4; never run by ci)
+python3.15 -m unittest discover -s tests   # the whole suite, serially (~14 min)
+python3.15 scripts/test-parallel          # the same suite, one process per module (~3 min); what `ci` runs
+python3.15 scripts/test-parallel --affected   # only modules the branch's changes reach; a surface's scoped `ci`
+python3.15 scripts/eval-prompts           # the model-graded prompt evals under evals/ (~$4; never run by ci)
 ./bin/gates validate               # validate a .gates.yaml (exits 1 with all errors listed)
 ./bin/gates run ci                 # run a declared gate, exit with its code
 ./bin/gates surfaces               # which surfaces are hot for the current diff
 ./bin/gates rules                  # which rule-ids apply to the current diff
 ./bin/gates init                   # drop templates/gates.yaml.template as .gates.yaml
-python3 tests/test_contract.py --write   # rewrite tests/contract.json after an intended change to the public surface
+python3.15 tests/test_contract.py --write   # rewrite tests/contract.json after an intended change to the public surface
 
 openspec list --json              # active changes (the session brief + most commands read this)
 openspec status --change <name> --json
@@ -58,7 +58,7 @@ openspec instructions <artifact> --change <name> --json
   `gates …`. Inside this repo, use `./bin/gates`.
 - To test the plugin end-to-end: `/plugin marketplace add <local path or tessellate-space/gatedloop>`
   then `/plugin install gatedloop`. Hook changes require a new session to take effect.
-- **Releasing** — `python3 scripts/release status` shows what shipped since the
+- **Releasing** — `python3.15 scripts/release status` shows what shipped since the
   latest `v*` tag; then the **docs pass**: `/release-docs` (a project command in
   `.claude/commands/`, never shipped) reconciles README, SETUP, AUTOMATION, the
   status page and this file with the archived changes and opens a docs PR, which

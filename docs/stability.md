@@ -2,7 +2,7 @@
 
 What an adopter of gatedloop can rely on across versions, and how a part of it is
 retired. When gatedloop reaches 1.0 is not decided here; [`status.md`](./status.md)'s
-"What's next" says what it waits on.
+"What's next" says when.
 
 ## Supported environment
 
@@ -12,9 +12,16 @@ retired. When gatedloop reaches 1.0 is not decided here; [`status.md`](./status.
 
 Windows is not supported: the hooks are bash.
 
-Pull-request ci runs `gates run ci` on four legs, both operating systems with the
-minimum and the latest Python, all against the minimum OpenSpec (`1.14.3`). One fifth
-leg runs the highest tested OpenSpec (`1.16.0`) on Ubuntu with Python 3.13 only, so
+The Python floor is one exact minor: the newest stable release when it was set. It
+rises only in a minor release. A raise is announced in the release before it, in that
+release's `CHANGELOG.md` section and on this page, and the raise itself ships under
+`### Breaking` with a migration step. 0.15.0's raise from 3.9 to 3.15 is the exception: it was
+decided with no earlier release to announce it in.
+
+Pull-request ci runs `gates run ci` on the operating systems with the floor and the
+newest stable Python (one leg each while they are the same minor, so one Python per
+operating system today), all against the minimum OpenSpec (`1.14.3`). One further
+leg runs the highest tested OpenSpec (`1.16.0`) on Ubuntu with Python 3.15 only, so
 that end of the range is not crossed with the other operating system or Python. A weekly job runs
 the same `ci` against OpenSpec's latest release, outside the range, as an early
 warning. It is not a required check. `gates doctor` warns, without failing, when the
@@ -28,8 +35,8 @@ The contract is recorded in [`tests/contract.json`](../tests/contract.json), and
 fails when the code and that file disagree, so no change to it lands unreviewed:
 
 - every public `gates` subcommand, with its flags and positionals;
-- the exit codes, including `75` for a failed precondition and `gates merge`'s
-  per-step codes;
+- the exit codes, including `75` for a failed precondition, `78` for no Python at
+  or above the floor, and `gates merge`'s per-step codes;
 - the `gatedloop/<gate>` commit status contexts;
 - the top-level keys of `.gates.yaml`;
 - the top-level keys of `gates handoff --json`, `gates stats --json` and
