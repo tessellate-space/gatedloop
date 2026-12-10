@@ -85,8 +85,8 @@ CONTRACT_UNSTABLE = {
     "gate-marker clear": "no bundled caller; the hooks call `gate-marker check` only",
 }
 
-# Exit codes every subcommand shares; PRECONDITION_EXIT_CODE is read from the
-# shim. `gates merge`'s per-step codes are its own documented table (SETUP.md).
+# Exit codes every subcommand shares; PRECONDITION_EXIT_CODE and
+# PYTHON_FLOOR_EXIT_CODE are read from the shim. `gates merge`'s per-step codes are its own documented table (SETUP.md).
 SHARED_EXIT_CODES = {
     "0": "success",
     "1": "failure, refusal or a red gate",
@@ -207,7 +207,9 @@ def _generate() -> str:
     snapshot = {
         "subcommands": subcommand_entries(shim._build_parser()),
         "exit_codes": {**SHARED_EXIT_CODES,
-                       str(shim.PRECONDITION_EXIT_CODE): "a precondition failed; the gate did not run"},
+                       str(shim.PRECONDITION_EXIT_CODE): "a precondition failed; the gate did not run",
+                       str(shim.PYTHON_FLOOR_EXIT_CODE):
+                           "no Python at or above the floor was found; nothing ran"},
         "merge_exit_codes": MERGE_EXIT_CODES,
         "status_contexts": sorted(f"{shim.STATUS_CONTEXT_PREFIX}{g}"
                                   for g in (*shim.PUBLISHED_STATUS_GATES, "tests")),
@@ -256,6 +258,11 @@ class ContractTest(unittest.TestCase):
         message = compare(json.loads(CONTRACT_PATH.read_text()), copy.deepcopy(generate()))
         if message:
             self.fail(message)
+
+    def test_the_snapshot_records_the_python_floor_exit_code(self):
+        snapshot = json.loads(CONTRACT_PATH.read_text())
+        self.assertEqual(snapshot["exit_codes"].get("78"),
+                         "no Python at or above the floor was found; nothing ran")
 
 
 if __name__ == "__main__":

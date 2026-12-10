@@ -27,7 +27,8 @@
   "0": "success",
   "1": "failure, refusal or a red gate",
   "2": "usage error (the command line did not parse)",
-  "75": "a precondition failed; the gate did not run"
+  "75": "a precondition failed; the gate did not run",
+  "78": "no Python at or above the floor was found; nothing ran"
  },
  "ledger_fields": [
   "ts",

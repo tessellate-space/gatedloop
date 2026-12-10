@@ -57,6 +57,9 @@ REQUIRED_GATES = ("ci",)
 # first-class signal. Adopters who declare `requires` are told the shim
 # owns 75 (SETUP.md's gate contract).
 PRECONDITION_EXIT_CODE = 75
+# EX_CONFIG from BSD sysexits, the family 75 comes from: no Python at or above
+# PYTHON_FLOOR was found, so nothing ran (python-floor D3).
+PYTHON_FLOOR_EXIT_CODE = 78
 # The OpenSpec CLI versions this shim is verified against (F5). `gates doctor`
 # compares the installed `openspec --version` to them and WARNS outside the
 # range — never a hard failure, because a pre-1.0, fast-moving CLI's version
@@ -67,11 +70,39 @@ PRECONDITION_EXIT_CODE = 75
 # these two values plus the ci matrix leg that proves the new end, and
 # `docs/stability.md` states the same pair (tests/test_stability_doc.py).
 OPENSPEC_MIN = "1.14.3"
+OPENSPEC_MAX_TESTED = "1.16.0"
 # The lowest Python this shim runs on (python-floor D1). One exact minor, the
 # newest stable when it was set; docs/stability.md states the same value and
 # says how it may rise (tests/test_stability_doc.py checks they agree).
 PYTHON_FLOOR = (3, 15)
-OPENSPEC_MAX_TESTED = "1.16.0"
+
+
+def _python_floor_message(found: list[tuple[str, str]]) -> str:
+    """The message for a missing interpreter at or above PYTHON_FLOOR (python-floor D3).
+
+    `found` is a list of `(place, what)` pairs for the `looked for:` line. The
+    launcher at the top of this file prints the same first line and the same
+    install lines from `sh`, so a change here is made there too.
+    """
+    floor = "%d.%d" % PYTHON_FLOOR
+    looked = ", ".join(f"{place} ({what})" for place, what in found) or "(nothing)"
+    return "\n".join([
+        f"gatedloop: gates needs Python {floor} or later and found none.",
+        f"  looked for: {looked}",
+        f"  install one:   uv python install {floor}",
+        "  without uv:    https://docs.astral.sh/uv/getting-started/installation/"
+        " or https://www.python.org/downloads/",
+        f"  or point gatedloop at one: export GATEDLOOP_PYTHON=/path/to/python{floor}",
+    ])
+
+
+def _python_floor_problem(version_info, executable: str) -> str | None:
+    """None at or above PYTHON_FLOOR, else the message naming this interpreter."""
+    if tuple(version_info[:2]) >= PYTHON_FLOOR:
+        return None
+    version = ".".join(str(part) for part in version_info[:3])
+    return _python_floor_message([("this interpreter", f"{version} at {executable}")])
+
 # The `gatesVersion` this shim writes and validates. `gates doctor` reports a
 # manifest whose version differs so an adopter knows to migrate.
 EXPECTED_GATES_VERSION = 1
