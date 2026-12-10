@@ -13,8 +13,8 @@
 #                     merges, this job runs again and skips it.
 #
 # The ci job runs on the environment docs/stability.md declares
-# (stability-contract D6): each supported OS, the minimum and the latest
-# Python, and the OpenSpec minimum and highest tested version (one value
+# (stability-contract D6): each supported OS, the Python floor and the
+# newest stable (one leg while they are the same minor), and the OpenSpec minimum and highest tested version (one value
 # while OPENSPEC_MIN == OPENSPEC_MAX_TESTED in bin/gates; widening the range
 # adds the other end here). Every leg runs `gates run ci`, and a red leg
 # fails the run, but only the primary leg (ubuntu, latest Python, highest
@@ -55,16 +55,16 @@ jobs:
     strategy:
       fail-fast: false   # every leg reports, so one red leg doesn't hide another
       matrix:
-        os: [ubuntu-24.04, macos-latest]   # pinned: ubuntu-latest (26.04) has no Python 3.9 build
-        python: ['3.9', '3.13']
+        os: [ubuntu-latest, macos-latest]
+        python: ['3.15']
         openspec: ['1.14.3']   # OPENSPEC_MIN .. OPENSPEC_MAX_TESTED in bin/gates
-        include:   # the highest tested on one leg; PRIMARY stays on the minimum (openspec-1-16 D2)
-          - os: ubuntu-24.04
-            python: '3.13'
+        include:   # the highest tested on one leg; the primary leg stays on the minimum (openspec-1-16 D2)
+          - os: ubuntu-latest
+            python: '3.15'
             openspec: '1.16.0'
     runs-on: ${{ matrix.os }}
     env:
-      PRIMARY: ${{ matrix.os == 'ubuntu-24.04' && matrix.python == '3.13' && matrix.openspec == '1.14.3' }}
+      PRIMARY: ${{ matrix.os == 'ubuntu-latest' && matrix.python == '3.15' && matrix.openspec == '1.14.3' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -91,6 +91,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.15'
       - uses: actions/setup-node@v4
         with:
           node-version: 22

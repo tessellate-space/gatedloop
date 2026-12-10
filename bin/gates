@@ -67,6 +67,10 @@ PRECONDITION_EXIT_CODE = 75
 # these two values plus the ci matrix leg that proves the new end, and
 # `docs/stability.md` states the same pair (tests/test_stability_doc.py).
 OPENSPEC_MIN = "1.14.3"
+# The lowest Python this shim runs on (python-floor D1). One exact minor, the
+# newest stable when it was set; docs/stability.md states the same value and
+# says how it may rise (tests/test_stability_doc.py checks they agree).
+PYTHON_FLOOR = (3, 15)
 OPENSPEC_MAX_TESTED = "1.16.0"
 # The `gatesVersion` this shim writes and validates. `gates doctor` reports a
 # manifest whose version differs so an adopter knows to migrate.

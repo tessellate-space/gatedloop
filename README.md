@@ -51,7 +51,7 @@ The tests come first and stay out of the implementer's hands from start to finis
 
 ## Quickstart
 
-You need Claude Code, the OpenSpec CLI (1.14.3 to 1.16.0, the range [`docs/stability.md`](./docs/stability.md) declares), Python 3.9+, and `gh` for the pull-request steps. In Claude Code:
+You need Claude Code, the OpenSpec CLI (1.14.3 to 1.16.0, the range [`docs/stability.md`](./docs/stability.md) declares), Python 3.15+, and `gh` for the pull-request steps. In Claude Code:
 
 ```bash
 /plugin marketplace add tessellate-space/gatedloop
@@ -320,7 +320,7 @@ conventions:
 
 - **A task runner of your choice** — `just`, `npm`, `make`, `cargo`, anything. You write the gate bodies.
 - **Claude Code, for the tool-hook layer only.** The commands, skills and the tool-level hooks (implement after approval, the scaffold and propose discipline, archive after merge, the `Stop` audit) run in Claude Code. The shim, the ledger, the git layer (`gates hook install`: a `pre-commit` commit gate and a `pre-push` gate on the merge target; the push hook is opt-in, and `--commit-only` declines it until `--push`) and the forge statuses run on any host. On another host, the one binding is `discipline.agent-env` in `.gates.yaml`: add the variable your agent host sets, and both git hooks enforce there too. `AUTOMATION.md` has the guarantee-by-layer table.
-- **Python 3.9+** for the `gates` shim — no required third-party deps. PyYAML is optional and enables full schema inspection (`gates schema inspect`); the gates, hooks and the loop's dispatch work without it, and `gates doctor` reports whether it is present. It's on PATH automatically when the plugin is enabled, with a SessionStart fallback where that injection is missing; `gates doctor`'s `gates-on-path` row reports whether `gates` resolves (SETUP.md has the troubleshooting note).
+- **Python 3.15+** for the `gates` shim — no required third-party deps. PyYAML is optional and enables full schema inspection (`gates schema inspect`); the gates, hooks and the loop's dispatch work without it, and `gates doctor` reports whether it is present. It's on PATH automatically when the plugin is enabled, with a SessionStart fallback where that injection is missing; `gates doctor`'s `gates-on-path` row reports whether `gates` resolves (SETUP.md has the troubleshooting note).
 
 ## Contributing, and what's in scope
 

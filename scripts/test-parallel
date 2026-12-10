@@ -36,6 +36,19 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
+# This script's own copy of the shim's PYTHON_FLOOR: it is not shipped and cannot
+# import the shim, so tests/test_test_parallel_floor.py pins the two together.
+PYTHON_FLOOR = (3, 15)
+
+
+def floor_problem(version_info) -> str | None:
+    """None at or above the floor, else a one-line message naming both versions."""
+    if tuple(version_info[:2]) >= PYTHON_FLOOR:
+        return None
+    return ("test-parallel: needs Python %d.%d or later, running %s"
+            % (PYTHON_FLOOR + (".".join(str(p) for p in version_info[:3]),)))
+
+
 ROOT = Path(__file__).resolve().parent.parent
 TESTS = ROOT / "tests"
 
@@ -49,6 +62,10 @@ _XDG = tempfile.mkdtemp(prefix="test-parallel-xdg-")
 (Path(_XDG) / "git").mkdir()
 (Path(_XDG) / "git" / "config").write_text("[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n")
 ENV = {**os.environ, "XDG_CONFIG_HOME": _XDG}
+# The tests run the shim too, and the shim's launcher must pick the interpreter
+# running the suite (python-floor D2, D11). An empty value counts as unset.
+if not ENV.get("GATEDLOOP_PYTHON"):
+    ENV["GATEDLOOP_PYTHON"] = sys.executable
 atexit.register(shutil.rmtree, _XDG, True)
 
 
@@ -116,6 +133,11 @@ def main() -> int:
     ap.add_argument("--affected", action="store_true",
                     help="run only the modules the branch's changes can reach (err-full)")
     args = ap.parse_args()
+
+    problem = floor_problem(sys.version_info)
+    if problem:
+        print(problem, file=sys.stderr)
+        return 1
 
     modules = sorted(TESTS.glob("test_*.py"), key=lambda p: p.stat().st_size, reverse=True)
     if args.pattern:
