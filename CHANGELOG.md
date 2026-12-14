@@ -9,6 +9,29 @@ Sections from 0.5.0 on are drafted by `scripts/release cut` and edited before
 `scripts/release publish`. The three below were backfilled from their release
 commits (`2898ba5`, `9fe73de`, `7abcdb5`); only 0.4.0 is tagged.
 
+## 0.15.0 — 2026-12-14
+
+Headline: the "fix everything" release before 1.0. Gatedloop now needs Python 3.15 or later
+and finds it itself, a final gate run can no longer go stale unnoticed, a recorded review
+verdict must match the reviewer's own, and the public contract is trimmed to what 1.0 will promise.
+
+- **python-floor**: `bin/gates` is now a small `sh` launcher that finds Python 3.15 or later (`GATEDLOOP_PYTHON`, then `python3.15` and newer, then `python3`, then `uv python find`) and runs the shim with it. With none it exits `78` and says how to install one. `/gatedloop:gates-init` offers `uv python install 3.15` after you confirm, and the implementer halts on exit 78 instead of retrying (#326).
+- **stale-marker-guard**: a commit made after a change's final gates (the unscoped `ci`, `verify`, `live-check`) is reported as staling their evidence. Set `loop.stale-markers: refuse` to refuse it unless acknowledged with `gates ledger ack-stale --reason` (#311).
+- **review-verdict-binding**: a review row's `via: subagent` now carries the verdict the `convention-review` subagent itself returned, read from its reply's last line, and `gates review record` refuses a verdict that contradicts it. A reply with no verdict line is re-dispatched once, then halts (#309).
+- **preserve-oracle-gaps**: two fail-open edges in the `--ref` checks are closed. Under `loop.review: isolated`, a ticking commit is refused without a clean isolated review of the staged tree, and `gates merge` refuses a change with an unreviewed ticked task (#297).
+- **lock-after-merge**: the authored-test lock ends where the change reaches the merge target, so in pull-request mode `main` no longer goes red between the squash merge and the archive (#298).
+- **plan-check-attest-files**: `gates plan check` now refuses what `gates approval attest` would refuse, so a green plan check means the approval can be attested (#324).
+- **surface-trim**: the public contract is narrowed ahead of 1.0. `gates migrate-name` and `gates approval migrate` are deprecated and will be removed in 1.0.0. `gates approval policy`, `gates marker check-remote` and `gates usage show` are now *unstable*: they still work but are no longer covered by the contract (`docs/stability.md`) (#325).
+
+### Breaking
+
+- **Python 3.15 or later is required** (was 3.9). Install one with `uv python install 3.15`, Homebrew's `python@3.15` or python.org, or point gatedloop at one with `GATEDLOOP_PYTHON=/path/to/python3.15`; then run `gates doctor`. No manifest or ledger changes; rolling back is installing 0.14.x.
+- `gates approval policy`, `gates marker check-remote`, `gates usage show`: still work; no longer covered by the contract (`docs/stability.md`); nothing to migrate.
+
+### Other changes
+
+- docs: reconcile for 0.15.0 (#360)
+
 ## 0.14.0 — 2026-12-07
 
 Headline: the tests a plan's loop authored before approval are now the tests the lane
