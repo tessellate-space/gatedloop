@@ -23,10 +23,12 @@ paths, so docs edits have to be merged before the release is cut. `cut` also run
 
 ## Steps
 
-1. **Read what shipped.** Run from the repository root, on an up-to-date `main`:
+1. **Read what shipped.** Run from the repository root, on an up-to-date `main`, with a
+   Python at or above the shim's floor (`scripts/release` runs the shim under its own
+   interpreter, so an older `python3` stops it with exit 78):
 
    ```bash
-   python3 scripts/release status --json
+   python3.15 scripts/release status --json
    ```
 
    Exit 1 means a release is due; exit 0 means nothing shipped, so stop and say so. From
@@ -59,7 +61,7 @@ paths, so docs edits have to be merged before the release is cut. `cut` also run
 4. **Run the inventory check until it is clean:**
 
    ```bash
-   python3 scripts/release docs
+   python3.15 scripts/release docs
    ```
 
    Each line is one gap with its file and line. An undocumented item gets a mention in
