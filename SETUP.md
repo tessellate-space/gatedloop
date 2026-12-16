@@ -1552,6 +1552,13 @@ substitution — is **denied** rather than judged against the session's checkout
 message names the `cd` and says to use an absolute path or `git -C <dir>`. (`gates hook
 git-cwd` exits 3 for it; every guarding hook turns that into the denial.)
 
+**The reviewer's lane.** The `convention-review` agent starts in the top-level
+session's directory, so every review brief names its lane as `lane: <absolute path>`
+and the reviewer prefixes its reads with `cd <lane> && `. The hook accepts only a
+literal absolute path that is a worktree of the same repository; `git -C` stays
+denied, and a session whose working directory is outside the repository can name no
+lane.
+
 **A merge counts the lane's evidence.** Markers stay per worktree, so a lane's green
 `live-check` and unscoped `ci` are recorded in the lane's own store. When a merge brings
 in a branch that another worktree has checked out, the merge hook (and `gates merge`)
