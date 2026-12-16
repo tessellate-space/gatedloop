@@ -653,8 +653,7 @@ guarantee was stated but not enforced, or a denial named the wrong cause:
   commit both commit hooks gate. The taint refusal lists each tainted commit's
   short sha and subject and marks a merge commit (D3–D5; #108).
 - **An unparseable manifest fails loud in one line.** A `.gates.yaml` with
-  conflict markers crashed every subcommand with a traceback, or, without PyYAML,
-  parsed silently. Both paths now exit 1 with the file, the position and the
+  conflict markers crashed every subcommand with a traceback. It now exits 1 with the file, the position and the
   reason. `hooks/gate-commit.sh` passes the shim's output through instead of
   calling every `check-worktree` failure a shared branch (D6, D7; #109).
 - **The hooks judge the repository the command runs in, or deny.** `hook git-cwd`
