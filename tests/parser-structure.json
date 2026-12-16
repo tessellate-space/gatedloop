@@ -2766,6 +2766,84 @@
   "help_in_parent": "move this project onto the gatedloop names: state directory, change metadata, hook markers; prints the edits it does not make",
   "prog": "gates migrate-name"
  },
+ "openspec": {
+  "args": [
+   {
+    "action": "_HelpAction",
+    "choices": null,
+    "const": null,
+    "default": "==SUPPRESS==",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "action": "_SubParsersAction",
+    "choices": null,
+    "const": null,
+    "default": null,
+    "dest": "openspec_cmd",
+    "help": null,
+    "metavar": null,
+    "nargs": "A...",
+    "option_strings": [],
+    "required": null,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "formatter_class": "HelpFormatter",
+  "help_in_parent": "OpenSpec's authoring steps (internal: called by the session brief, gates doctor and gates-init)",
+  "prog": "gates openspec"
+ },
+ "openspec steps": {
+  "args": [
+   {
+    "action": "_HelpAction",
+    "choices": null,
+    "const": null,
+    "default": "==SUPPRESS==",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "action": "_StoreTrueAction",
+    "choices": null,
+    "const": true,
+    "default": false,
+    "dest": "json",
+    "help": "print the resolver's object as JSON",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "--json"
+    ],
+    "required": false,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "formatter_class": "HelpFormatter",
+  "help_in_parent": "resolve each authoring step; exit 0 when all five resolve, else 1",
+  "prog": "gates openspec steps"
+ },
  "plan": {
   "args": [
    {

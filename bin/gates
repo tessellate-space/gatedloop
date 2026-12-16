@@ -2463,6 +2463,80 @@ def _doctor_push_hook_state(root: Path) -> str:
     return state
 
 
+# The five upstream authoring steps gatedloop delegates to, as
+# (step, skill, 1.x command) — openspec-2-compat D2.
+_OPENSPEC_STEPS = (
+    ("explore", "openspec-explore", "explore"),
+    ("propose", "openspec-propose", "propose"),
+    ("apply", "openspec-apply-change", "apply"),
+    ("sync", "openspec-sync-specs", "sync"),
+    ("archive", "openspec-archive-change", "archive"),
+)
+
+
+def _personal_skills_dir(env) -> Path:
+    """Where Claude Code loads personal skills from: `$CLAUDE_CONFIG_DIR/skills`
+    when that is set and non-empty, else `$HOME/.claude/skills`."""
+    cfg = env.get("CLAUDE_CONFIG_DIR")
+    if cfg:
+        return Path(cfg) / "skills"
+    return Path(env["HOME"]) / ".claude" / "skills"
+
+
+def _openspec_steps(root: Path, installed, env=os.environ) -> dict:
+    """Resolve each authoring step by what Claude Code can load (design D2).
+    The first hit wins: a project skill, a personal skill, a 1.x command; a
+    skill only under `.agents/skills/` is `unlinked`; else `missing`."""
+    personal = _personal_skills_dir(env)
+    home = Path(env["HOME"])
+    steps = {}
+    for step, skill, command in _OPENSPEC_STEPS:
+        entry = {"state": "missing", "via": None, "skill": skill, "invoke": None, "path": None}
+        project_skill = root / ".claude" / "skills" / skill / "SKILL.md"
+        personal_skill = personal / skill / "SKILL.md"
+        cmd_file = root / ".claude" / "commands" / "opsx" / f"{command}.md"
+        if project_skill.is_file():
+            entry.update(state="ok", via="project-skill", invoke=f"/{skill}", path=str(project_skill))
+        elif personal_skill.is_file():
+            entry.update(state="ok", via="personal-skill", invoke=f"/{skill}", path=str(personal_skill))
+        elif cmd_file.is_file():
+            entry.update(state="ok", via="command", invoke=f"/opsx:{command}", path=str(cmd_file))
+        else:
+            for cand in (root / ".agents" / "skills" / skill / "SKILL.md",
+                         home / ".agents" / "skills" / skill / "SKILL.md"):
+                if cand.is_file():
+                    entry.update(state="unlinked", path=str(cand))
+                    break
+        steps[step] = entry
+    got = _version_tuple(installed) if installed else None
+    init = ("openspec init --tools claude --scope project"
+            if got is not None and got >= (2, 1, 0) else "openspec init --tools claude")
+    return {"cli": installed, "init": init,
+            "legacy_commands": (root / ".claude" / "commands" / "opsx").is_dir(),
+            "steps": steps}
+
+
+def cmd_openspec(args) -> int:
+    """gates openspec steps — which authoring steps resolve. Needs no
+    manifest and writes nothing; exits 0 only when all five resolve."""
+    root = _repo_root()
+    doc = _openspec_steps(root, _installed_openspec_version(root))
+    if getattr(args, "json", False):
+        print(json.dumps(doc, indent=2))
+    else:
+        init = doc["init"]
+        for step, got in doc["steps"].items():
+            if got["state"] == "ok":
+                print(f"{step}: ok — {got['invoke']} ({got['path']})")
+            elif got["state"] == "unlinked":
+                print(f"{step}: unlinked — installed at {got['path']} but not linked "
+                      f"for Claude Code; run `{init}`")
+            else:
+                print(f"{step}: missing — run `{init}`")
+        print(f"init: {init}")
+    return 0 if all(g["state"] == "ok" for g in doc["steps"].values()) else 1
+
+
 def cmd_doctor(_args) -> int:
     """gates doctor — the onboarding preflight (design D3). Special-cased in
     main() to run WITHOUT requiring a manifest, since it is gates-init's step 0
@@ -19437,6 +19511,11 @@ def _build_parser() -> argparse.ArgumentParser:
     sp_crm.add_argument("sha")
     sp_crm.set_defaults(fn=cmd_marker)
 
+    sp = sub.add_parser("openspec", help="OpenSpec's authoring steps (internal: called by the session brief, gates doctor and gates-init)")
+    openspec_sub = sp.add_subparsers(dest="openspec_cmd", required=True)
+    sp_steps = openspec_sub.add_parser("steps", help="resolve each authoring step; exit 0 when all five resolve, else 1")
+    sp_steps.add_argument("--json", action="store_true", help="print the resolver's object as JSON")
+    sp_steps.set_defaults(fn=cmd_openspec)
     sub.add_parser("migrate-name", help="move this project onto the gatedloop names: state directory, change metadata, hook markers; prints the edits it does not make")
     sp = sub.add_parser("hook", help="install the git-layer commit hook (composes with a manager, never clobbers)")
     hook_sub = sp.add_subparsers(dest="hook_cmd", required=True)
@@ -19890,7 +19969,7 @@ def main() -> int:
         # hook runs it from any directory, and the repository and manifest
         # are the payload `cwd`'s, never the process cwd's.
         return cmd_tests_reads()
-    if args.cmd not in ("doctor", "migrate-name"):
+    if args.cmd not in ("doctor", "migrate-name", "openspec"):
         # Design D2 of the earlier name's expiry: from 0.9.0 nothing reads
         # the earlier state directory, so a project still holding it (alone
         # or beside `.gatedloop/`) would split its ledger. Nothing runs on
@@ -19905,6 +19984,9 @@ def main() -> int:
         # Special-cased ahead of load_manifest: doctor is gates-init's step 0,
         # so it must run before any .gates.yaml exists (design D3).
         return cmd_doctor(args)
+    if args.cmd == "openspec":
+        # Beside doctor: gates-init calls it before a manifest exists.
+        return cmd_openspec(args)
     if args.cmd == "migrate-name":
         # Special-cased ahead of load_manifest: it moves state and metadata,
         # and reads no .gates.yaml (rename-to-gatedloop D3).
