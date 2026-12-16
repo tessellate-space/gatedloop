@@ -5,9 +5,8 @@ adopter binding").
 The block is optional. When present, `gates validate` checks its shape only:
 a currency string, and per model name the four per-million-token prices
 (`input`, `output`, `cache-read`, `cache-write`) as non-negative numbers. It
-says nothing about which model names exist. Both YAML readers must hand the
-validator the same block: model names are quoted keys and prices are decimals,
-neither of which the dependency-free reader handled before.
+says nothing about which model names exist. The one YAML reader must hand the
+validator this block: model names are quoted keys and prices are decimals.
 
 Stdlib only, per `zero-dep-shim`. Run with: python3 -m unittest discover -s tests
 """
@@ -44,14 +43,14 @@ def _economics_errors(m):
 
 
 def _with(block):
-    m = gates._mini_yaml(BASE)
+    m = gates._parse_yaml_text(BASE)
     m["economics"] = block
     return m
 
 
-class TestBothReadersAgree(unittest.TestCase):
-    def test_the_fallback_reader_parses_quoted_model_names_and_decimals(self):
-        parsed = gates._mini_yaml(PRICED)
+class TestTheReaderParsesPrices(unittest.TestCase):
+    def test_the_reader_parses_quoted_model_names_and_decimals(self):
+        parsed = gates._parse_yaml_text(PRICED)
         self.assertEqual(parsed["economics"], {
             "currency": "USD",
             "prices": {
@@ -60,14 +59,13 @@ class TestBothReadersAgree(unittest.TestCase):
             },
         })
 
-    def test_a_priced_manifest_validates_through_either_reader(self):
-        self.assertEqual(_errors(gates._mini_yaml(PRICED)), [])
+    def test_a_priced_manifest_validates(self):
         self.assertEqual(_errors(gates._parse_yaml_text(PRICED)), [])
 
 
 class TestShapeErrors(unittest.TestCase):
     def test_an_absent_block_is_valid(self):
-        self.assertEqual(_economics_errors(gates._mini_yaml(BASE)), [])
+        self.assertEqual(_economics_errors(gates._parse_yaml_text(BASE)), [])
 
     def test_each_malformed_shape_is_refused_naming_the_key(self):
         good = {"input": 1, "output": 2, "cache-read": 0, "cache-write": 1}

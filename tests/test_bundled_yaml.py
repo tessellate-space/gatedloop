@@ -429,3 +429,10 @@ class TestOnlyTheSafeLoader(unittest.TestCase):
         for name in ("full_load", "unsafe_load", "FullLoader", "UnsafeLoader"):
             with self.subTest(name=name):
                 self.assertNotIn(name, text)
+
+
+class TestTheFallbackIsGone(unittest.TestCase):
+    """Design D3: one parser. The fallback and every reader of it are deleted."""
+
+    def test_the_shim_has_no_mini_yaml(self):
+        self.assertFalse(hasattr(gates, "_mini_yaml"))

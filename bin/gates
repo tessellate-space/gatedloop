@@ -607,9 +607,8 @@ def _yaml_parse_hint(exc) -> str | None:
 
 def _yaml_parse_error(path: Path, text: str, exc: Exception | None) -> ManifestParseError:
     """D6's one line. Conflict markers are found by scanning, never left to
-    the parser: PyYAML stops on them with a scanner error, but `_mini_yaml`
-    reads a marker line as a key, so the two paths would otherwise disagree.
-    Positions are 1-based."""
+    the parser: the parser stops on them with a scanner error that
+    names no fix. Positions are 1-based."""
     line = col = None
     reason = ""
     marker_found = False
@@ -645,210 +644,6 @@ def _load(path: Path) -> dict:
         raise
     except Exception as e:  # noqa: BLE001 -- every parser failure is reported the same way
         raise _yaml_parse_error(path, text, e) from None
-
-
-def _strip_comment(line: str) -> str:
-    out, q = [], None
-    for ch in line:
-        if q:
-            out.append(ch)
-            if ch == q:
-                q = None
-        elif ch in ("'", '"'):
-            q = ch
-            out.append(ch)
-        elif ch == "#":
-            break
-        else:
-            out.append(ch)
-    return "".join(out).rstrip()
-
-
-def _has_bare_char(s: str, ch: str) -> bool:
-    """True if `s` holds `ch` outside any quoted span."""
-    q = None
-    for c in s:
-        if q:
-            if c == q:
-                q = None
-        elif c in ("'", '"'):
-            q = c
-        elif c == ch:
-            return True
-    return False
-
-
-def _has_bare_colon(s: str) -> bool:
-    """True if `s` holds a colon outside any quoted span.
-
-    Distinguishes a block-list mapping item (`- name: all`) from a quoted prose
-    scalar that merely contains a colon (`- "Prefer composition: avoid ..."`).
-    Prose rules are a documented alternative to rule-ids, and prose routinely
-    contains colons.
-    """
-    return _has_bare_char(s, ":")
-
-
-def _split_quote_aware(s: str, sep: str) -> list[str]:
-    """Split `s` on `sep` outside any quoted span (single or double quotes)."""
-    parts: list[str] = []
-    current: list[str] = []
-    q = None
-    for ch in s:
-        if q:
-            current.append(ch)
-            if ch == q:
-                q = None
-        elif ch in ("'", '"'):
-            q = ch
-            current.append(ch)
-        elif ch == sep:
-            parts.append("".join(current))
-            current = []
-        else:
-            current.append(ch)
-    parts.append("".join(current))
-    return parts
-
-
-def _partition_quote_aware(s: str, sep: str) -> tuple[str, str] | None:
-    """Split `s` on the first `sep` outside any quoted span; `None` if `sep`
-    never appears bare (same quote discipline as `_has_bare_char`)."""
-    q = None
-    for i, ch in enumerate(s):
-        if q:
-            if ch == q:
-                q = None
-        elif ch in ("'", '"'):
-            q = ch
-        elif ch == sep:
-            return s[:i], s[i + 1:]
-    return None
-
-
-def _flow_mapping(inner: str, original: str) -> dict:
-    """Parse the inside of a single-level `{...}` flow mapping with scalar
-    values (design D1, the gate/live-check mapping form `{run: ..., requires:
-    ...}`). Splits on top-level commas (quote-aware), then each entry on its
-    first bare colon. A value holding a bare `[` or `{` is a nested flow
-    structure — out of the supported subset — and fails loudly here rather
-    than ever being returned as a literal string that could be executed as a
-    shell command."""
-    if inner.strip() == "":
-        return {}
-    result: dict = {}
-    for raw_entry in _split_quote_aware(inner, ","):
-        entry = raw_entry.strip()
-        if not entry:
-            raise ValueError(f"empty entry in flow mapping '{original}'")
-        split = _partition_quote_aware(entry, ":")
-        if split is None:
-            raise ValueError(f"flow mapping entry '{entry}' has no ':' in '{original}'")
-        key, val = split[0].strip(), split[1].strip()
-        if not key:
-            raise ValueError(f"flow mapping entry '{entry}' has an empty key in '{original}'")
-        if _has_bare_char(val, "[") or _has_bare_char(val, "{"):
-            raise ValueError(
-                f"nested flow structures are not supported in flow mapping "
-                f"'{original}' (unsupported value for '{key}': '{val}')"
-            )
-        result[key] = _scalar(val)
-    return result
-
-
-def _scalar(v: str):
-    v = v.strip()
-    if v == "" or v == "~" or v == "null":
-        return None
-    if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
-        return v[1:-1]
-    if v[0] == "[" and v[-1] == "]":
-        inner = v[1:-1].strip()
-        return [_scalar(x) for x in inner.split(",")] if inner else []
-    if v[0] == "{" and v[-1] == "}":
-        return _flow_mapping(v[1:-1], v)
-    if v in ("true", "false"):
-        return v == "true"
-    try:
-        return int(v)
-    except ValueError:
-        pass
-    # token-ledger D4: a plain decimal (`0.3`, `-1.25`) is a float, as PyYAML
-    # reads it -- `economics.prices` are per-million-token prices. Nothing
-    # looser: a version string (`0.7.0`) or an exponent stays a string.
-    if _DECIMAL_RE.fullmatch(v):
-        return float(v)
-    return v
-
-
-_DECIMAL_RE = re.compile(r"-?\d+\.\d+")
-
-
-def _yaml_key(k: str) -> str:
-    """A mapping key with surrounding quotes removed (`"model-a": ...`), as
-    PyYAML reads a quoted key."""
-    if len(k) >= 2 and k[0] == k[-1] and k[0] in ("'", '"'):
-        return k[1:-1]
-    return k
-
-
-def _mini_yaml(text: str) -> dict:
-    rows = []
-    for raw in text.split("\n"):
-        s = _strip_comment(raw)
-        if s.strip() == "":
-            continue
-        rows.append((len(s) - len(s.lstrip(" ")), s.strip()))
-    n = len(rows)
-    i = 0
-
-    def parse(indent):
-        return parse_list(indent) if (i < n and rows[i][1].startswith("- ")) else parse_map(indent)
-
-    def _kv(entry, own_indent):
-        nonlocal i
-        # token-ledger D4: a quoted key (`"model-a.v2": ...`) is split at the
-        # first colon outside its quotes and unquoted, as PyYAML reads it.
-        split = _partition_quote_aware(entry, ":") if entry[:1] in ("'", '"') else None
-        key, _, val = (split[0], ":", split[1]) if split is not None else entry.partition(":")
-        key, val = _yaml_key(key.strip()), val.strip()
-        if val != "":
-            return key, _scalar(val)
-        if i < n and rows[i][0] > own_indent:
-            return key, parse(rows[i][0])
-        return key, None
-
-    def parse_map(indent):
-        nonlocal i
-        d = {}
-        while i < n and rows[i][0] == indent and not rows[i][1].startswith("- "):
-            entry = rows[i][1]
-            i += 1
-            k, v = _kv(entry, indent)
-            d[k] = v
-        return d
-
-    def parse_list(indent):
-        nonlocal i
-        lst = []
-        while i < n and rows[i][0] == indent and rows[i][1].startswith("- "):
-            rest = rows[i][1][2:].strip()
-            i += 1
-            if _has_bare_colon(rest) and not rest.startswith("["):
-                k, v = _kv(rest, indent)
-                item = {k: v}
-                while i < n and rows[i][0] > indent and not rows[i][1].startswith("- "):
-                    entry = rows[i][1]
-                    ki = rows[i][0]
-                    i += 1
-                    k2, v2 = _kv(entry, ki)
-                    item[k2] = v2
-                lst.append(item)
-            else:
-                lst.append(_scalar(rest))
-        return lst
-
-    return parse(rows[0][0]) if n else {}
 
 
 def _yaml_type_name(value) -> str:
@@ -1411,8 +1206,8 @@ DEFAULT_LOOP_ATTEMPTS = 2
 DEFAULT_LOOP_FRESH_RESTARTS = 1
 
 # plan-preflight D12: `loop.plan-preflight`, a scalar (`run` | `skip`) or a
-# mapping. `run`/`skip`, never `on`/`off`: PyYAML reads `on` as True while
-# `_mini_yaml` reads "on", so one manifest would mean two things.
+# mapping. `run`/`skip`, never `on`/`off`: YAML reads `on` as True, so it is
+# refused rather than read as a mode.
 PLAN_PREFLIGHT_MODES = ("run", "skip")
 PLAN_PREFLIGHT_KEYS = ("mode", "rounds", "full-at", "classifier", "classifier-timeout",
                        "classifier-input-limit", "dimensions")
@@ -1473,7 +1268,7 @@ def _is_positive_int(v) -> bool:
 
 
 def _is_off(v) -> bool:
-    # PyYAML reads a bare `off` as False and `_mini_yaml` as "off": both mean off.
+    # YAML reads a bare `off` as False and a quoted "off" is a string: both mean off.
     return v is False or v == "off"
 
 
@@ -3239,7 +3034,7 @@ def schema_flow(data: dict) -> str:
 # ---------- the scoped reader dispatch uses without PyYAML (schema-declared-flow D4)
 #
 # `gates schema inspect` needs the whole schema.yaml, so it requires PyYAML
-# (`_mini_yaml` silently under-reads a rich schema). Dispatch needs exactly two
+# (a reader that under-reads a rich schema would drop artifacts). Dispatch needs exactly two
 # scalars -- `apply.tracks` and `gatedloop.flow` -- so it gets a reader scoped to
 # the two top-level blocks that hold them. It reads nothing else, and it refuses
 # any shape it does not recognise rather than read it as absent: a missed
@@ -3391,8 +3186,8 @@ def read_dispatch_blocks(text: str) -> dict:
 
 def dispatch_data_from_text(text: str) -> dict:
     """The parsed schema dispatch decides on: PyYAML's full parse where it is
-    importable, the scoped reader otherwise (design D4). Never `_mini_yaml`,
-    which can silently under-read a schema."""
+    importable, the scoped reader otherwise (design D4). Never a reader that
+    can silently under-read a schema."""
     try:
         import yaml  # type: ignore
     except ImportError:
@@ -3600,7 +3395,7 @@ def cmd_schema_dispatch(_m: dict, root: Path, args) -> int:
 
 
 def cmd_schema_inspect(m: dict, root: Path, args) -> int:
-    # `_mini_yaml` is documented (CLAUDE.md) as "a minimal parser for the
+    # The manifest reader is documented (CLAUDE.md) as "a minimal parser for the
     # manifest subset" -- it is exercised and kept correct against
     # `.gates.yaml`'s own shape, not against arbitrary third-party YAML. A
     # community/pack schema.yaml uses richer shapes (multi-line folded block
