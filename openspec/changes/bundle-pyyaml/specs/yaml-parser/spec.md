@@ -8,7 +8,7 @@ Defines the one YAML parser the `gates` shim reads every YAML file with: a pinne
 
 ### Requirement: One bundled parser reads every YAML file
 
-The shim SHALL read every YAML file and YAML text with the PyYAML copy bundled inside the plugin, through its safe loader, on every supported Python. It SHALL use that copy even when a different PyYAML is installed, and SHALL keep no other YAML reader. A parse SHALL equal what PyYAML's `safe_load` of the pinned version returns, with an empty document read as an empty mapping.
+The shim SHALL read every YAML file and YAML text with the PyYAML copy bundled inside the plugin, through a subclass of its safe loader, on every supported Python. It SHALL use that copy even when a different PyYAML is installed, and SHALL keep no other YAML reader. A parse SHALL equal what PyYAML's `safe_load` of the pinned version returns, with an empty document read as an empty mapping, except that a key repeated in one mapping is refused (manifest-parsing).
 
 #### Scenario: A multi-line flow list
 
@@ -30,9 +30,14 @@ The shim SHALL read every YAML file and YAML text with the PyYAML copy bundled i
 - **WHEN** a manifest holds a plain value continued on an indented line, `b#c` (a `#` with no space before it), a double-quoted value with `\t`, a single-quoted value with `''`, an anchor `&A` and its alias `*A`, and a leading `---`
 - **THEN** each value equals PyYAML's reading: `one two`, `b#c`, a tab, a single quote, the anchored value at both keys, and the document read normally
 
+#### Scenario: Values YAML 1.1 retypes
+
+- **WHEN** a file holds `a: 1:30`, `b: 12:30:00`, `on: x` and `1.1: y`
+- **THEN** the parse is `a` = 90, `b` = 45000, the key `True` holding `x` and the key `1.1` (a number) holding `y`, as the pinned PyYAML reads them
+
 #### Scenario: A system PyYAML is installed
 
-- **WHEN** the shim runs where an importable `yaml` package of another version, or a package named `yaml` that is not PyYAML, is on `sys.path` or already imported
+- **WHEN** the shim runs where an importable `yaml` package of another version, or a package named `yaml` that is not PyYAML, is on `sys.path` (including through `PYTHONPATH`) or already imported
 - **THEN** the shim parses with the bundled copy, and the user's `yaml` module is neither replaced nor imported by the shim
 
 ### Requirement: The bundled copy is isolated from the user's Python environment

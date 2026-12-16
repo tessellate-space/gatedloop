@@ -44,3 +44,7 @@
 #### Scenario: A schema that is not valid YAML
 - **WHEN** the selected schema's `schema.yaml` cannot be parsed
 - **THEN** dispatch fails loud naming the file and the position, and does not fall back to the default loop
+
+#### Scenario: A schema that repeats a dispatch key
+- **WHEN** the selected schema's `schema.yaml` declares `apply:` twice
+- **THEN** dispatch fails loud with one line naming the repeated key and its position, and does not route on either block
