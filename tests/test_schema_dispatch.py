@@ -9,7 +9,6 @@ Run with:  python3 -m unittest discover -s tests
 
 import importlib.machinery
 import importlib.util
-import sys
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -97,106 +96,6 @@ class TestDispatchRoute(unittest.TestCase):
             gates.dispatch_route(data)
 
 
-class TestReadDispatchBlocks(unittest.TestCase):
-    """Design D4: the scoped reader dispatch uses when PyYAML is absent. It
-    reads two scalars out of two top-level blocks and nothing else."""
-
-    def test_reads_tracks_and_flow(self):
-        text = (
-            "name: acme-bugfix\n"
-            "apply:\n"
-            "  requires:\n"
-            "    - tasks\n"
-            "  tracks: tasks.md\n"
-            "  instruction: |\n"
-            "    tracks: not-this.md\n"
-            "    flow: not-this-either\n"
-            "gatedloop:\n"
-            "  flow: regression-first\n"
-        )
-        data = gates.read_dispatch_blocks(text)
-        self.assertEqual(data["apply"]["tracks"], "tasks.md")
-        self.assertEqual(data["gatedloop"]["flow"], "regression-first")
-
-    def test_absent_blocks_are_absent(self):
-        data = gates.read_dispatch_blocks("name: architecture\nartifacts:\n  - id: adr\n")
-        self.assertNotIn("apply", data)
-        self.assertNotIn("gatedloop", data)
-
-    def test_apply_without_tracks_is_present_but_tracks_nothing(self):
-        # Issue #32's `epic`: nested `requires` and a multi-line instruction
-        # are passed over, never read as an absent block.
-        text = (
-            "apply:\n"
-            "  requires: [epic]\n"
-            "  instruction: >\n"
-            "    An epic is never implemented.\n"
-            "\n"
-            "    Its children are.\n"
-        )
-        data = gates.read_dispatch_blocks(text)
-        self.assertIn("apply", data)
-        self.assertTrue(data["apply"], "a present apply block must read as truthy")
-        self.assertIsNone(data["apply"].get("tracks"))
-
-    def test_block_ends_at_next_column_zero_key(self):
-        text = "apply:\n  requires: [tasks]\nartifacts:\n  tracks: decoy.md\n"
-        self.assertIsNone(gates.read_dispatch_blocks(text)["apply"].get("tracks"))
-
-    def test_first_child_indent_other_than_two(self):
-        text = "gatedloop:\n    flow: regression-first\n"
-        self.assertEqual(gates.read_dispatch_blocks(text)["gatedloop"]["flow"], "regression-first")
-
-    def test_quoted_scalars_and_trailing_comments(self):
-        cases = {
-            'apply:\n  tracks: "tasks.md"\n': "tasks.md",
-            "apply:\n  tracks: 'tasks.md'  # the checklist\n": "tasks.md",
-            "apply:  # impl phase\n  tracks: tasks.md # checklist\n": "tasks.md",
-            'apply:\n  tracks: "a #b.md"\n': "a #b.md",
-        }
-        for text, expected in cases.items():
-            with self.subTest(text=text):
-                self.assertEqual(gates.read_dispatch_blocks(text)["apply"]["tracks"], expected)
-
-    def test_null_scalar_reads_as_none(self):
-        for v in ("", " ~", " null"):
-            with self.subTest(v=v):
-                self.assertIsNone(gates.read_dispatch_blocks(f"apply:\n  tracks:{v}\n")["apply"]["tracks"])
-
-    def test_comment_lines_do_not_end_a_block(self):
-        text = "apply:\n# a column-0 comment\n  tracks: tasks.md\n"
-        self.assertEqual(gates.read_dispatch_blocks(text)["apply"]["tracks"], "tasks.md")
-
-
-class TestReadDispatchBlocksRefuses(unittest.TestCase):
-    """Design D4: every shape the reader does not recognise fails loud naming
-    the line -- it must never under-read a block as absent or empty."""
-
-    CASES = {
-        "flow mapping": ("name: x\napply: {tracks: tasks.md}\n", 2),
-        "anchor on the block": ("apply: &impl\n  tracks: tasks.md\n", 1),
-        "alias on the read key": ("apply:\n  tracks: *checklist\n", 2),
-        "anchor on the read key": ("gatedloop:\n  flow: &f regression-first\n", 2),
-        "anchor on an unread child": ("apply:\n  requires: &r [tasks]\n  tracks: t.md\n", 2),
-        "merge key inside a block": ("apply:\n  <<: *base\n", 2),
-        "top-level merge key": ("<<: *base\nname: x\n", 1),
-        "literal indicator on tracks": ("apply:\n  tracks: |\n    tasks.md\n", 2),
-        "folded indicator on flow": ("gatedloop:\n  flow: >-\n    regression-first\n", 2),
-        "tab indent": ("apply:\n\ttracks: tasks.md\n", 2),
-        "repeated top-level key": ("apply:\n  tracks: a.md\nname: x\napply:\n  requires: [a]\n", 4),
-        "repeated read key": ("apply:\n  tracks: a.md\n  tracks: b.md\n", 3),
-    }
-
-    def test_each_unrecognised_shape_fails_naming_the_line(self):
-        for label, (text, line) in self.CASES.items():
-            with self.subTest(shape=label):
-                with self.assertRaises(gates.SchemaDispatchError) as cm:
-                    gates.read_dispatch_blocks(text)
-                msg = str(cm.exception)
-                self.assertIn(f"line {line}", msg)
-                self.assertIn("PyYAML", msg)
-
-
 SPEC_DRIVEN_SHAPED = """\
 name: spec-driven
 version: 1
@@ -244,14 +143,9 @@ apply:
 """
 
 
-def _hidden_pyyaml():
-    """Make `import yaml` raise ImportError, as on a machine without it."""
-    return mock.patch.dict(sys.modules, {"yaml": None})
-
-
-class TestScopedReaderParity(unittest.TestCase):
-    """Design D4: with PyYAML hidden, the scoped reader must decide the same
-    route the PyYAML path does, on every shape we ship or were shown."""
+class TestShippedAndShapedSchemasRoute(unittest.TestCase):
+    """Design D3: one parser decides every route, on every shape we ship or
+    were shown."""
 
     FIXTURES = {
         "packs/bugfix": (REPO / "packs" / "bugfix" / "schema.yaml").read_text(),
@@ -260,31 +154,24 @@ class TestScopedReaderParity(unittest.TestCase):
         "#32 epic": EPIC_SHAPED,
     }
 
-    def test_hidden_pyyaml_uses_the_scoped_reader(self):
-        # A shape only the scoped reader refuses proves which path ran.
-        with _hidden_pyyaml():
-            with self.assertRaises(gates.SchemaDispatchError):
-                gates.dispatch_data_from_text("apply:\n  tracks: &a tasks.md\n")
-
-    def test_scoped_route_equals_pyyaml_route(self):
-        try:
-            import yaml
-        except ImportError:
-            self.skipTest("PyYAML not importable; no reference parse to compare against")
-        for label, text in self.FIXTURES.items():
-            with self.subTest(schema=label):
-                with _hidden_pyyaml():
-                    scoped = gates.dispatch_route(gates.dispatch_data_from_text(text))
-                reference = gates.dispatch_route(yaml.safe_load(text))
-                self.assertEqual(scoped, reference)
-
     def test_known_routes(self):
-        with _hidden_pyyaml():
-            routes = {label: gates.dispatch_route(gates.dispatch_data_from_text(text))["route"]
-                      for label, text in self.FIXTURES.items()}
+        routes = {label: gates.dispatch_route(gates.dispatch_data_from_text(text))["route"]
+                  for label, text in self.FIXTURES.items()}
+        self.assertEqual(routes["packs/bugfix"], "regression-first")
         self.assertEqual(routes["packs/architecture"], "refuse")
         self.assertEqual(routes["spec-driven-shaped"], "per-task")
         self.assertEqual(routes["#32 epic"], "refuse")
+
+    def test_dispatch_reads_what_the_manifest_parser_reads(self):
+        for label, text in self.FIXTURES.items():
+            with self.subTest(schema=label):
+                self.assertEqual(gates.dispatch_data_from_text(text), gates._parse_yaml_text(text))
+
+    def test_a_flow_mapping_with_an_anchor_routes_per_task(self):
+        # The scoped reader refused this shape; the full parser reads it.
+        data = gates.dispatch_data_from_text("name: x\napply: {tracks: &t tasks.md}\n")
+        self.assertEqual(data["apply"]["tracks"], "tasks.md")
+        self.assertEqual(gates.dispatch_route(data)["route"], "per-task")
 
 
 class TestShippedBugfixPackDeclaresItsFlow(unittest.TestCase):
@@ -294,11 +181,8 @@ class TestShippedBugfixPackDeclaresItsFlow(unittest.TestCase):
 
     PACK = REPO / "packs" / "bugfix"
 
-    def test_bugfix_pack_routes_regression_first_on_both_readers(self):
+    def test_bugfix_pack_routes_regression_first(self):
         text = (self.PACK / "schema.yaml").read_text()
-        with _hidden_pyyaml():
-            self.assertEqual(gates.dispatch_route(gates.dispatch_data_from_text(text))["route"],
-                             "regression-first")
         self.assertEqual(gates.dispatch_route(gates.dispatch_data_from_text(text))["route"],
                          "regression-first")
 
@@ -375,6 +259,21 @@ class TestCmdSchemaDispatch(unittest.TestCase):
             self._run("apply:\n  tracks: t.md\ngatedloop:\n  flow: yolo\n")
         self.assertNotIn(cm.exception.code, (0, None))
         self.assertIn("yolo", str(cm.exception.code))
+
+    def test_a_repeated_apply_key_is_refused_in_one_line(self):
+        # D11 keeps the refusal the scoped reader made.
+        with self.assertRaises(SystemExit) as cm:
+            self._run("apply:\n  tracks: a.md\nname: x\napply:\n  requires: [a]\n")
+        message = str(cm.exception.code)
+        self.assertTrue(message.startswith("gatedloop: cannot decide a route"), message)
+        self.assertIn("found duplicate key 'apply'", message)
+        self.assertEqual(len(message.splitlines()), 1, message)
+
+    def test_a_flow_mapping_apply_routes_per_task(self):
+        import json
+        rc, out = self._run("name: odd\napply: {tracks: &t tasks.md}\n")
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out)["route"], "per-task")
 
     def test_missing_schema_file_exits_non_zero(self):
         with self.assertRaises(SystemExit) as cm:

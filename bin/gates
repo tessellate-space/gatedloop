@@ -2999,7 +2999,7 @@ DEFAULT_FLOW = "per-task"
 
 class SchemaDispatchError(Exception):
     """Dispatch cannot decide a route: an unknown declared flow, a malformed
-    `gatedloop:` block, or a shape the scoped reader refuses to guess at.
+    `gatedloop:` block, or a schema the parser refuses.
     Callers exit non-zero with the message (fail-loud-gates)."""
 
 
@@ -3031,168 +3031,9 @@ def schema_flow(data: dict) -> str:
     return flow
 
 
-# ---------- the scoped reader dispatch uses without PyYAML (schema-declared-flow D4)
-#
-# `gates schema inspect` needs the whole schema.yaml, so it requires PyYAML
-# (a reader that under-reads a rich schema would drop artifacts). Dispatch needs exactly two
-# scalars -- `apply.tracks` and `gatedloop.flow` -- so it gets a reader scoped to
-# the two top-level blocks that hold them. It reads nothing else, and it refuses
-# any shape it does not recognise rather than read it as absent: a missed
-# `tracks` would route an implementable schema to `refuse`, and a missed `flow`
-# would route a bugfix to the default loop.
-
-_DISPATCH_READ_KEY = {"apply": "tracks", NAME: "flow"}
-_DISPATCH_BLOCK_OPEN_RE = re.compile(rf"^(apply|{NAME}):[ ]*(#.*)?$")
-_TOP_KEY_RE = re.compile(r"""^("[^"]*"|'[^']*'|[^\s#'"\-?:][^:#]*?|-[^\s:#][^:#]*?)[ ]*:(?:[ ]|$)""")
-_CHILD_KEY_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_.\-]*)[ ]*:(?:[ ]+(.*))?$")
-_YAML_NULLS = frozenset({"~", "null", "Null", "NULL"})
-# A plain scalar YAML would resolve to something other than a string (a bool,
-# a number, a date). Read as text, it would disagree with PyYAML -- refuse it.
-_YAML_NON_STRING_RE = re.compile(
-    r"(?i)^(y|n|yes|no|true|false|on|off|[-+.]?[0-9].*|[-+]?\.(inf|nan))$"
-)
-
-
-def _dispatch_fail(lineno: int, why: str):
-    raise SchemaDispatchError(
-        f"schema.yaml line {lineno}: {why}. Without PyYAML, `gates schema dispatch` "
-        "reads only plain `apply.tracks` and `gatedloop.flow` scalars and refuses any "
-        "other shape rather than under-read it. Install PyYAML (see `gates doctor`) "
-        "or write these two blocks in plain block style."
-    )
-
-
-def _dispatch_scalar(value: str, lineno: int):
-    """A plain, single- or double-quoted one-line scalar, trailing comment
-    allowed. Returns the string, or None for YAML's null spellings."""
-    v = value.strip()
-    if not v or v.startswith("#"):
-        return None
-    q = v[0]
-    if q in "|>":
-        _dispatch_fail(lineno, "a block scalar indicator (`|` or `>`) on a value dispatch reads")
-    if q in "&*":
-        _dispatch_fail(lineno, "an anchor or alias")
-    if q in "{[":
-        _dispatch_fail(lineno, "a flow collection where a plain value belongs")
-    if q == "!":
-        _dispatch_fail(lineno, "a YAML tag")
-    if q in ("'", '"'):
-        end = v.find(q, 1)
-        if end == -1:
-            _dispatch_fail(lineno, "a quoted value that does not close on its own line")
-        inner, rest = v[1:end], v[end + 1:].strip()
-        if (q == '"' and "\\" in inner) or (q == "'" and rest.startswith("'")):
-            _dispatch_fail(lineno, "an escape sequence inside a quoted value")
-        if rest and not rest.startswith("#"):
-            _dispatch_fail(lineno, "text after a quoted value")
-        return inner
-    # Plain scalar: a comment starts only at ` #`.
-    cut = v.find(" #")
-    if cut != -1:
-        v = v[:cut].rstrip()
-    if v in _YAML_NULLS:
-        return None
-    if v[0] in "@`%" or ": " in v or v.endswith(":"):
-        _dispatch_fail(lineno, f"a value that is not a plain scalar ({v!r})")
-    if _YAML_NON_STRING_RE.match(v):
-        _dispatch_fail(lineno, f"a value YAML would not read as text ({v!r})")
-    return v
-
-
-def read_dispatch_blocks(text: str) -> dict:
-    """Extract the top-level `apply` and `gatedloop` blocks from raw schema text,
-    reading only `apply.tracks` and `gatedloop.flow` (design D4). Returns a dict
-    shaped like the PyYAML parse of those two keys: a present block maps to a
-    dict of its child keys (unread children map to None), an empty block to
-    None, and an absent block is absent. Raises SchemaDispatchError, naming the
-    line, on any shape it does not recognise. Pure.
-    """
-    out: dict = {}
-    block = None          # "apply" | "gatedloop" while inside one
-    children: dict = {}
-    child_indent = None
-    read_key_open = False  # the last child was the read key with no inline value
-    seen_top: set = set()
-
-    def close():
-        nonlocal block, children, child_indent, read_key_open
-        if block is not None:
-            out[block] = children or None
-        block, children, child_indent, read_key_open = None, {}, None, False
-
-    for lineno, raw in enumerate(text.splitlines(), 1):
-        stripped = raw.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        indent_str = raw[: len(raw) - len(raw.lstrip(" \t"))]
-
-        if not indent_str:
-            # Column 0: a top-level key (or a block sequence item that belongs
-            # to the previous key's value). Either way the current block ends.
-            if stripped.startswith("- ") or stripped == "-":
-                if block is not None:
-                    _dispatch_fail(lineno, f"`{block}:` holding a list rather than a mapping")
-                continue
-            close()
-            m = _TOP_KEY_RE.match(stripped)
-            if not m:
-                _dispatch_fail(lineno, f"a top-level line that is not a plain `key:` ({stripped!r})")
-            key = m.group(1)
-            if key[:1] in ("'", '"') and key[1:-1] in _DISPATCH_READ_KEY:
-                _dispatch_fail(lineno, f"a quoted `{key[1:-1]}` key")
-            if key == "<<":
-                _dispatch_fail(lineno, "a merge key (`<<`), which can inject blocks by alias")
-            if key in seen_top:
-                _dispatch_fail(lineno, f"the top-level key `{key}` repeated")
-            seen_top.add(key)
-            if key in _DISPATCH_READ_KEY:
-                if not _DISPATCH_BLOCK_OPEN_RE.match(stripped):
-                    _dispatch_fail(lineno, f"`{key}:` not followed by an indented block")
-                block = key
-            continue
-
-        if block is None:
-            continue  # inside some other top-level key's value: never read
-        if "\t" in indent_str:
-            _dispatch_fail(lineno, f"a tab in the indentation inside `{block}:`")
-        indent = len(indent_str)
-        if child_indent is None:
-            child_indent = indent
-        if indent > child_indent:
-            if read_key_open:
-                _dispatch_fail(lineno, f"a multi-line or nested `{block}.{_DISPATCH_READ_KEY[block]}`")
-            continue  # part of an unread child's value
-        if indent < child_indent:
-            _dispatch_fail(lineno, f"inconsistent indentation inside `{block}:`")
-        m = _CHILD_KEY_RE.match(stripped)
-        if not m:
-            _dispatch_fail(lineno, f"a line inside `{block}:` that is not a plain `key:` ({stripped!r})")
-        key, value = m.group(1), m.group(2) or ""
-        if key in children:
-            _dispatch_fail(lineno, f"the key `{block}.{key}` repeated")
-        if key == _DISPATCH_READ_KEY[block]:
-            children[key] = _dispatch_scalar(value, lineno)
-            v = value.strip()
-            read_key_open = not v or v.startswith("#")
-        else:
-            if value.strip()[:1] in ("&", "*", "!"):
-                _dispatch_fail(lineno, "an anchor, alias or tag inside a block dispatch reads")
-            children[key] = None
-            read_key_open = False
-    close()
-    return out
-
-
 def dispatch_data_from_text(text: str) -> dict:
-    """The parsed schema dispatch decides on: PyYAML's full parse where it is
-    importable, the scoped reader otherwise (design D4). Never a reader that
-    can silently under-read a schema."""
-    try:
-        import yaml  # type: ignore
-    except ImportError:
-        return read_dispatch_blocks(text)
-    return yaml.safe_load(text) or {}
+    """The parsed schema dispatch decides on: the bundled parser's full parse."""
+    return _parse_yaml_text(text)
 
 
 def dispatch_route(data: dict) -> dict:
@@ -3371,8 +3212,8 @@ def cmd_schema_dispatch(_m: dict, root: Path, args) -> int:
     """gates schema dispatch — the one call `tdd-apply` step 2b makes
     (schema-declared-flow D3). Prints the route as data and exits 0 for every
     decided route, `refuse` included; exits non-zero only when it cannot
-    decide (the schema does not resolve, an unknown flow, or the scoped reader
-    refused a shape). Needs no manifest and no PyYAML (D4)."""
+    decide (the schema does not resolve, an unknown flow, or the parser
+    refused the file). Needs no manifest."""
     schema_dir = resolve_schema_dir(root, args.name, args.path, "dispatch")
     schema_yaml = schema_dir / "schema.yaml"
     if not schema_yaml.exists():
@@ -3384,8 +3225,12 @@ def cmd_schema_dispatch(_m: dict, root: Path, args) -> int:
         decision = dispatch_route(data)
     except SchemaDispatchError as e:
         sys.exit(f"gatedloop: cannot decide a route for schema at {schema_dir}: {e}")
-    except Exception as e:  # a PyYAML parse error, an unreadable file
-        sys.exit(f"gatedloop: cannot decide a route for schema at {schema_dir}: {e}")
+    except Exception as e:  # a parse error, an unreadable file: one line, never a traceback
+        problem = getattr(e, "problem", None)
+        mark = getattr(e, "problem_mark", None)
+        detail = str(problem or (str(e).splitlines() or [type(e).__name__])[0]).strip()
+        where = f" (line {mark.line + 1}, column {mark.column + 1})" if mark is not None else ""
+        sys.exit(f"gatedloop: cannot decide a route for schema at {schema_dir}: {detail}{where}")
     report = {"schema": args.name or data.get("name") or schema_dir.name, **decision}
     if getattr(args, "json", False):
         print(json.dumps(report))
