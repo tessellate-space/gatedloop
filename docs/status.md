@@ -1,6 +1,6 @@
 # gatedloop status
 
-**Tested by one maintainer, on their own projects, against OpenSpec 1.14.3 to 1.16.0, on macOS and Linux with Python 3.15.** Nobody
+**Tested by one maintainer, on their own projects, against OpenSpec 1.14.3 to 1.16.0, on macOS and Linux with Python 3.13 and 3.15.** Nobody
 else has reported running the loop end to end. This page says what has been
 exercised, where the plugin is fragile, and what depends on OpenSpec staying the way
 it is. It is kept current with each release; [`README.md`](../README.md) has the
@@ -26,7 +26,7 @@ mostly one host: Claude Code, locally and on the web.
 | Workflow packs (`bugfix`, `architecture`) and `workflow-select` | lightly | installed and dispatched; few real changes run through them |
 | Token usage rows, `gates stats --cost` and `loop.token-budget` | lightly | usage recorded on this repository's own changes since `token-ledger` merged; the budget has not halted a real change |
 | `/gatedloop:planner` and `/gatedloop:orchestrator` | not yet | new in 0.10.0; the planner/orchestrator split they encode has run by hand, as in [`topology.md`](./topology.md) |
-| The stability contract (row `v`, `tests/contract.json`, the ci matrix) | yes, in ci | every pull request runs Ubuntu and macOS with Python 3.15 on OpenSpec 1.14.3, plus one Ubuntu, Python 3.15 leg on OpenSpec 1.16.0; the snapshot fails ci on any drift in the public surface; a weekly job runs OpenSpec's latest release |
+| The stability contract (row `v`, `tests/contract.json`, the ci matrix) | yes, in ci | every pull request runs Ubuntu and macOS with Python 3.13 and 3.15 on OpenSpec 1.14.3, plus one Ubuntu, Python 3.13 leg on OpenSpec 1.16.0; the snapshot fails ci on any drift in the public surface; a weekly job runs OpenSpec's latest release |
 | A task's `rewrites:` clause (`gates tests show --diff`) | not yet | new in 0.11.1; covered by the `unittest` suite only, no real change has declared one |
 | `loop.ci-at: ready` and `loop.ci-scope: union` | not yet | new in 0.12.0; covered by the `unittest` suite only, no real change has run under either |
 | The plan loop (`loop.plan-preflight`, `gates plan …`, the `plan-review` agent) | not yet | new in 0.12.0; the shim side is covered by the `unittest` suite, including an end-to-end fixture loop, and the prompts have not run a real plan; it replaces the interim preflights adopters ran by hand |
@@ -266,10 +266,10 @@ the scaffold step is hook-denied there. Implementation uses one branch per chang
 (branch name = change name), and cutting it is hook-gated on the plan being merged and
 its approval attested.
 
-### Python 3.15 or later, found before any Python runs — *shipped*
+### Python 3.13 or later, found before any Python runs — *shipped*
 
-Since 0.15.0 (`python-floor`) the shim needs Python 3.15 or later. `bin/gates` starts with
-a `sh` launcher that looks for one (`GATEDLOOP_PYTHON`, then `python3.15` or a newer minor
+Since 0.15.0 (`python-floor`) the shim needs Python 3.15 or later. The next release (`python-floor-313`) lowered that to 3.13, because a fresh 3.15 rarely has PyYAML. `bin/gates` starts with
+a `sh` launcher that looks for one (`GATEDLOOP_PYTHON`, then `python3.13` or a newer minor
 on `PATH`, then `python3` when it is new enough, then one `uv` manages) and, when it finds
 none, prints what it needs and how to get one and exits `78`. macOS's `/usr/bin/python3`
 is older than the floor. Without a suitable interpreter a guarded command is denied, never
@@ -305,7 +305,7 @@ approval keys.
 gatedloop does not author anything; OpenSpec does, and the shim reads what OpenSpec
 prints. Supported: **OpenSpec 1.14.3 to 1.16.0**, the range [`stability.md`](./stability.md)
 declares. Pull-request ci runs the minimum on every leg and the highest tested on one
-(Ubuntu, Python 3.15), and a weekly job runs OpenSpec's latest release. `gates doctor`
+(Ubuntu, Python 3.13), and a weekly job runs OpenSpec's latest release. `gates doctor`
 warns, without failing, outside the range.
 
 | gatedloop relies on | Used by | When upstream changes it |
