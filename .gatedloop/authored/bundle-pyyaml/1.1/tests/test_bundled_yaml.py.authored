@@ -17,6 +17,7 @@ Stdlib only, per `zero-dep-shim`. Run with: python3 -m unittest discover -s test
 from __future__ import annotations
 
 import hashlib
+import re
 import unittest
 from pathlib import Path
 
