@@ -10,7 +10,8 @@ the handoff, unless that task is checked in the change's `tasks.md` at `HEAD`, o
 is on a pure sync of the merge target; then the run SHALL belong to no task, and its
 ledger row SHALL record no task. A pure sync is an open merge of one commit the merge
 target contains, with nothing unstaged and nothing untracked outside the state
-directory, and every staged path outside the state directory one the sync's own result
+directory except the started task's placed tests whose content is the content their
+placement recorded, and every staged path outside the state directory one the sync's own result
 accounts for (the target's content, git's automatic merge, or the change's `tasks.md` as
 the target's with `HEAD`'s ticks). Every `unit` or `ci` row written on a pure sync SHALL
 record the incoming commit as its `sync`. A run given `--task` SHALL belong to that task
@@ -58,6 +59,24 @@ whether or not it is checked, and whether or not a sync is open.
 - **THEN** a plain `gates run ci` that is red records no task and the target's incoming
   commit as `sync`, and a following plain `gates run unit` on the same staged sync runs
   the gate instead of refusing
+
+#### Scenario: A sync with the started task's placed tests is still pure
+
+- **WHEN** task 1.2 is started, its held tests are placed (in the working tree, unstaged)
+  and red, it has its RED run and one more red `unit` run, `loop.attempts` is 2, and the
+  target is merged with `git merge --no-commit` with its result staged and nothing else
+  changed
+- **THEN** a plain `gates run ci` that is red records no task and the incoming commit as
+  `sync`, and a following plain `gates run unit` on the same staged sync runs the gate
+  instead of refusing
+
+#### Scenario: An edited placed test or an implementation edit keeps the run the task's
+
+- **WHEN** a sync is open with task 1.2's placed tests in the working tree, and either a
+  placed test was edited since placement or a project file the placement did not write
+  is changed
+- **THEN** a plain `gates run unit` belongs to task 1.2, is budgeted as today, and its row
+  records no `sync`
 
 #### Scenario: A sync run leaves the task's count alone
 
