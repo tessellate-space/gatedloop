@@ -1,0 +1,1 @@
+Documentation edits (SETUP.md, README.md, AUTOMATION.md); the done-when is a grep over the docs, which no unit test pins.
