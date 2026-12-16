@@ -436,3 +436,30 @@ class TestTheFallbackIsGone(unittest.TestCase):
 
     def test_the_shim_has_no_mini_yaml(self):
         self.assertFalse(hasattr(gates, "_mini_yaml"))
+
+
+class TestDoctorAndInspectWithoutASystemYaml(unittest.TestCase):
+    """Design D3/D4: nothing here depends on a `yaml` the machine may lack."""
+
+    def test_doctor_in_a_plugin_without_vendor_warns_and_exits_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plugin = Path(tmp) / "plugin"
+            (plugin / "bin").mkdir(parents=True)
+            shutil.copy(GATES_SHIM, plugin / "bin" / "gates")
+            root = make_repo(tmp)
+            r = run_shim(plugin / "bin" / "gates", root, "doctor")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertRegex(r.stdout, r"\[WARN\] yaml:")
+        self.assertNotIn("Traceback", r.stdout + r.stderr)
+
+    def test_schema_inspect_succeeds_with_yaml_hidden(self):
+        runner = ("import runpy, sys; sys.modules['yaml'] = None; "
+                  "sys.argv = ['gates'] + sys.argv[1:]; "
+                  f"runpy.run_path({str(GATES_SHIM)!r}, run_name='__main__')")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_repo(tmp)
+            r = subprocess.run([sys.executable, "-c", runner, "schema", "inspect",
+                                "--path", str(REPO / "packs" / "bugfix")],
+                               cwd=root, env=clean_env(), capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("PyYAML", r.stdout + r.stderr)

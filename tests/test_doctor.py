@@ -1,9 +1,8 @@
 """Tests for the `gates doctor` preflight (streamline-onboarding §4, design D3/D4).
 
 Stdlib only, per `zero-dep-shim`: the shim has no `.py` suffix, so it is loaded
-by path through SourceFileLoader rather than imported. PyYAML is optional here
-too — the doctor checks are exercised as pure functions on primitives, so they
-run identically whether or not PyYAML is installed.
+by path through SourceFileLoader rather than imported. The doctor checks are exercised as pure functions on primitives, so they
+run identically whatever `yaml` the machine holds.
 
 Run with:  python3 -m unittest discover -s tests
 """
@@ -211,31 +210,41 @@ class TestDoctorWithoutPluginRoot(unittest.TestCase):
                 self.assertNotIn("registered", line)
 
 
-class TestDoctorPyYAMLRow(unittest.TestCase):
-    """schema-declared-flow D5 (issue #32): PyYAML was an undeclared,
-    unchecked dependency -- doctor reported all green on a machine where
-    schema inspection could not run, and the only hint was a plain pip install
-    that a PEP 668 Python refuses."""
+class TestDoctorYamlRow(unittest.TestCase):
+    """bundle-pyyaml D4: the shim reads YAML with its own bundled parser, so
+    the row reports that parser, never a system package."""
 
-    def test_importable_is_ok(self):
-        checks = gates.doctor_checks(gates.OPENSPEC_MAX_TESTED, 1, "/p", yaml_importable=True)
-        self.assertEqual(_levels_by_title(checks)["pyyaml"], "ok")
+    def test_the_bundled_parser_is_ok_naming_its_version(self):
+        checks = gates.doctor_checks(gates.OPENSPEC_MAX_TESTED, 1, "/p", yaml_parser="6.0.4")
+        self.assertEqual(_levels_by_title(checks)["yaml"], "ok")
+        self.assertEqual(_detail_by_title(checks)["yaml"],
+                         "YAML is read by the bundled PyYAML 6.0.4 (pure Python, vendor/pyyaml); "
+                         "nothing to install.")
 
-    def test_absent_warns_naming_what_needs_it_and_a_pep668_hint(self):
-        checks = gates.doctor_checks(gates.OPENSPEC_MAX_TESTED, 1, "/p", yaml_importable=False)
-        self.assertEqual(_levels_by_title(checks)["pyyaml"], "warn")
-        detail = _detail_by_title(checks)["pyyaml"]
-        self.assertIn("gates schema inspect", detail)
-        self.assertIn("gates schema dispatch", detail)
-        self.assertIn("--user", detail)
-        self.assertIn("PEP 668", detail)
+    def test_a_missing_parser_warns_naming_the_directory(self):
+        checks = gates.doctor_checks(gates.OPENSPEC_MAX_TESTED, 1, "/p", yaml_parser=None)
+        self.assertEqual(_levels_by_title(checks)["yaml"], "warn")
+        directory = gates._bundled_yaml_dir()
+        self.assertEqual(_detail_by_title(checks)["yaml"],
+                         f"The bundled YAML parser is missing or damaged (looked in {directory}); "
+                         "reinstall the plugin. Every command that reads .gates.yaml will refuse "
+                         "until it is.")
 
-    def test_doctor_exits_zero_and_warns_with_pyyaml_hidden(self):
+    def test_left_out_the_row_is_omitted(self):
+        checks = gates.doctor_checks(gates.OPENSPEC_MAX_TESTED, 1, "/p")
+        self.assertNotIn("yaml", _levels_by_title(checks))
+
+    def test_no_pyyaml_row_remains(self):
+        checks = gates.doctor_checks(gates.OPENSPEC_MAX_TESTED, 1, "/p", yaml_parser="6.0.4")
+        self.assertNotIn("pyyaml", _levels_by_title(checks))
+
+    def test_doctor_exits_zero_and_reports_ok_even_with_a_system_yaml_hidden(self):
         buf = io.StringIO()
         with mock.patch.dict(sys.modules, {"yaml": None}), contextlib.redirect_stdout(buf):
             rc = gates.cmd_doctor(argparse.Namespace())
         self.assertEqual(rc, 0)
-        self.assertRegex(buf.getvalue(), r"\[WARN\] pyyaml:")
+        self.assertRegex(buf.getvalue(), r"\[(?:ok|OK)\s*\] yaml:")
+        self.assertNotRegex(buf.getvalue(), r"\[WARN\] yaml:")
 
 
 class TestDoctorCommandExitCode(unittest.TestCase):

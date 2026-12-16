@@ -2062,7 +2062,7 @@ def _shim_location(shim_path) -> tuple:
 
 
 def doctor_checks(installed_openspec, gates_version, shim_path=None, hook_state=None,
-                  yaml_importable=None, forge_cli=None, old_approval_changes=None,
+                  yaml_parser=_NOT_CHECKED, forge_cli=None, old_approval_changes=None,
                   gates_on_path=_NOT_CHECKED, local_settings=_NOT_CHECKED,
                   earlier_names=_NOT_CHECKED, push_hook_state=None,
                   python=_NOT_CHECKED) -> list:
@@ -2076,9 +2076,9 @@ def doctor_checks(installed_openspec, gates_version, shim_path=None, hook_state=
     the hook sub-check is omitted (so a caller with no git context adds no
     misleading row); a real state adds one advisory ok/warn row.
 
-    `yaml_importable` (schema-declared-flow D5) is whether PyYAML imports.
-    `None` omits the row; a bool adds one advisory ok/warn row. Its absence is
-    never a failure: every gate, hook and dispatch decision works without it.
+    `yaml_parser` (bundle-pyyaml D4) is the bundled parser's version, or `None`
+    when it is missing or damaged. Left unset, the row is omitted; otherwise one
+    advisory ok/warn row. The doctor itself never fails on it.
 
     `push_hook_state` (git-layer-enforcement D4) is the git pre-push hook's
     state, from the same primitive; `None` omits its row.
@@ -2310,16 +2310,21 @@ def doctor_checks(installed_openspec, gates_version, shim_path=None, hook_state=
                 "unchecked. Run `gates hook install` or re-run `/gatedloop:gates-init`.",
             ))
 
-    # 5. The optional YAML dependency (schema-declared-flow D5).
-    if yaml_importable is not None:
-        if yaml_importable:
+    # 5. The bundled YAML parser (bundle-pyyaml D4).
+    if yaml_parser is not _NOT_CHECKED:
+        if yaml_parser is not None:
             checks.append((
-                "ok", "pyyaml",
-                "PyYAML is importable, so `gates schema inspect` can parse a full "
-                "schema.yaml.",
+                "ok", "yaml",
+                f"YAML is read by the bundled PyYAML {yaml_parser} (pure Python, "
+                "vendor/pyyaml); nothing to install.",
             ))
         else:
-            checks.append(("warn", "pyyaml", PYYAML_ABSENT_HINT))
+            checks.append((
+                "warn", "yaml",
+                f"The bundled YAML parser is missing or damaged (looked in "
+                f"{_bundled_yaml_dir()}); reinstall the plugin. Every command that "
+                "reads .gates.yaml will refuse until it is.",
+            ))
 
     # 6. The forge CLI, under pull-request mode only (merge-pull-request D1).
     if forge_cli == "ready":
@@ -2406,22 +2411,6 @@ def _asks_on_every_git_merge(text: str | None) -> bool:
     return isinstance(ask, list) and _OLD_MERGE_ASK in ask
 
 
-# The one wording for "PyYAML is missing", shared by doctor and inspect.
-PYYAML_ABSENT_HINT = (
-    "PyYAML not importable — `gates schema inspect` needs it; the loop, hooks and "
-    "`gates schema dispatch` do not. Install with `python3 -m pip install --user "
-    "pyyaml`, or `pipx`/`uv` if your Python is externally managed (PEP 668)."
-)
-
-
-def _pyyaml_importable() -> bool:
-    try:
-        import yaml  # type: ignore  # noqa: F401
-    except ImportError:
-        return False
-    return True
-
-
 def _doctor_push_hook_state(root: Path) -> str:
     """The push hook's doctor state, `declined` when it is absent because the
     project declined it (git-layer-enforcement 6.2). An unreadable adoption
@@ -2432,6 +2421,15 @@ def _doctor_push_hook_state(root: Path) -> str:
             if _push_hook_declined(root):
                 return "declined"
     return state
+
+
+def _doctor_yaml_parser():
+    """The bundled parser's version, or None when it cannot be loaded."""
+    try:
+        _bundled_yaml()
+    except BundledYamlMissing:
+        return None
+    return BUNDLED_YAML_VERSION
 
 
 def cmd_doctor(_args) -> int:
@@ -2455,7 +2453,7 @@ def cmd_doctor(_args) -> int:
     hook_state = _hook_state(root)
     forge_cli = _forge_cli_state(root)[0] if mode == "pull-request" else None
     checks = doctor_checks(installed, gates_version, str(Path(__file__).resolve()),
-                           hook_state, _pyyaml_importable(), forge_cli,
+                           hook_state, _doctor_yaml_parser(), forge_cli,
                            _changes_with_old_approval_keys(root),
                            gates_on_path=shutil.which("gates"),
                            local_settings=_read_text_or_none(
@@ -3240,25 +3238,6 @@ def cmd_schema_dispatch(_m: dict, root: Path, args) -> int:
 
 
 def cmd_schema_inspect(m: dict, root: Path, args) -> int:
-    # The manifest reader is documented (CLAUDE.md) as "a minimal parser for the
-    # manifest subset" -- it is exercised and kept correct against
-    # `.gates.yaml`'s own shape, not against arbitrary third-party YAML. A
-    # community/pack schema.yaml uses richer shapes (multi-line folded block
-    # scalars, nested `apply:` maps) that it can silently under-parse rather
-    # than reject -- confirmed directly: without PyYAML, a real
-    # behaviour-driven schema.yaml came back with 1 artifact instead of 4 and
-    # no `apply` block at all, with no error. Reporting that with confidence
-    # would defeat D8's whole premise ("code notices, or nothing does"), so
-    # this one command requires PyYAML rather than risk it (fail-loud-gates)
-    # -- zero-dep-shim stays intact because PyYAML remains optional for
-    # every other `gates` command; only this command, which parses content it
-    # does not control, declines to guess.
-    if not _pyyaml_importable():
-        sys.exit(
-            "gatedloop: `gates schema inspect` needs PyYAML to parse a third-party "
-            "schema.yaml correctly -- the built-in fallback only covers .gates.yaml's "
-            "own subset and can silently under-read a richer file. " + PYYAML_ABSENT_HINT
-        )
     schema_dir = resolve_schema_dir(root, args.name, args.path, "inspect")
     schema_yaml = schema_dir / "schema.yaml"
     if not schema_yaml.exists():
