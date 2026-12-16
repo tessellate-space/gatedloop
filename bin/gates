@@ -571,6 +571,40 @@ def _parse_yaml_text(text: str) -> dict:
 _CONFLICT_MARKERS = ("<<<<<<<", "=======", ">>>>>>>")
 
 
+_QUOTE_DOC = '(SETUP.md, "Quoting values in YAML")'
+_QUOTE_HINT = f"if this value is a glob, a command or text, put it in single quotes {_QUOTE_DOC}"
+_SPACES_HINT = f"indent with spaces; YAML does not allow tabs here {_QUOTE_DOC}"
+
+
+def _yaml_parse_hint(exc) -> str | None:
+    """D12: the fix for exactly the parser-exception shapes that mean an
+    unquoted value (or a tab), read from the exception's `context` and
+    `problem`. Any other exception gets none."""
+    context = getattr(exc, "context", None) or ""
+    problem = getattr(exc, "problem", None) or ""
+    if context in ("while scanning an alias", "while scanning an anchor",
+                   "while scanning a tag"):
+        return _QUOTE_HINT
+    if problem.startswith("could not determine a constructor for the tag"):
+        return _QUOTE_HINT
+    if problem == "mapping values are not allowed here":
+        return _QUOTE_HINT
+    if problem.endswith("that cannot start any token"):
+        return _SPACES_HINT if "'\\t'" in problem else _QUOTE_HINT
+    if (context == "while scanning a double-quoted scalar"
+            and problem.startswith("found unknown escape character")):
+        return _QUOTE_HINT
+    if (context == "while parsing a block mapping"
+            and problem.startswith("expected <block end>, but found")
+            and "'<scalar>'" in problem):
+        return _QUOTE_HINT
+    if "'\\t'" in problem:
+        return _SPACES_HINT
+    if problem.startswith("found duplicate key"):
+        return "remove one of them"
+    return None
+
+
 def _yaml_parse_error(path: Path, text: str, exc: Exception | None) -> ManifestParseError:
     """D6's one line. Conflict markers are found by scanning, never left to
     the parser: PyYAML stops on them with a scanner error, but `_mini_yaml`
@@ -578,9 +612,11 @@ def _yaml_parse_error(path: Path, text: str, exc: Exception | None) -> ManifestP
     Positions are 1-based."""
     line = col = None
     reason = ""
+    marker_found = False
     for n, raw in enumerate(text.splitlines(), 1):
         marker = next((mk for mk in _CONFLICT_MARKERS if raw.startswith(mk)), None)
         if marker is not None:
+            marker_found = True
             line, col = n, 1
             reason = (f"a line starts with `{marker}` — it holds merge-conflict markers — "
                       "resolve the conflict first")
@@ -592,7 +628,9 @@ def _yaml_parse_error(path: Path, text: str, exc: Exception | None) -> ManifestP
         detail = str(getattr(exc, "problem", None) or exc).strip()
         reason = detail.splitlines()[0] if detail else type(exc).__name__
     where = f" at line {line}, column {col}" if line is not None else ""
-    return ManifestParseError(f"gatedloop: {path.name} could not be parsed{where}: {reason}")
+    hint = _yaml_parse_hint(exc) if not marker_found else None
+    tail = f" — {hint}" if hint else ""
+    return ManifestParseError(f"gatedloop: {path.name} could not be parsed{where}: {reason}{tail}")
 
 
 def _load(path: Path) -> dict:
@@ -813,6 +851,57 @@ def _mini_yaml(text: str) -> dict:
     return parse(rows[0][0]) if n else {}
 
 
+def _yaml_type_name(value) -> str:
+    if isinstance(value, bool):
+        return "a boolean"
+    if isinstance(value, (int, float)):
+        return "a number"
+    if isinstance(value, (datetime.date, datetime.datetime)):
+        return "a date"
+    return f"a {type(value).__name__}"
+
+
+def _manifest_type_errors(m: dict) -> list[str]:
+    """D12: a value YAML retyped where the shim expects text (a boolean, a
+    number or a date from an unquoted scalar), named with where it is."""
+    errs: list[str] = []
+
+    def walk(node, path: str) -> None:
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if not isinstance(key, str):
+                    errs.append(
+                        f"{path}: the key {key!r} is not text (YAML read an unquoted key as "
+                        f"{_yaml_type_name(key)}); quote it {_QUOTE_DOC}")
+                walk(value, f"{path}.{key}" if path != "top level" else str(key))
+        elif isinstance(node, list):
+            for i, item in enumerate(node):
+                walk(item, f"{path}[{i}]")
+
+    walk(m, "top level")
+    surfaces = m.get("surfaces")
+    if isinstance(surfaces, list):
+        for i, surf in enumerate(surfaces):
+            if not isinstance(surf, dict):
+                continue
+            fields = []
+            if "name" in surf:
+                fields.append(("name", [surf["name"]]))
+            match = surf.get("match")
+            fields.append(("match", match if isinstance(match, list) else [match]
+                           if "match" in surf else []))
+            rules = surf.get("rules")
+            fields.append(("rules", rules if isinstance(rules, list) else [rules]
+                           if "rules" in surf else []))
+            for field, values in fields:
+                for value in values:
+                    if value is not None and not isinstance(value, str):
+                        errs.append(
+                            f"surfaces[{i}].{field}: {value!r} is not text (YAML read the "
+                            f"unquoted value as {_yaml_type_name(value)}); quote it {_QUOTE_DOC}")
+    return errs
+
+
 def load_manifest() -> tuple[dict, Path]:
     root = _repo_root()
     path, _ignored = _find_manifest(root)
@@ -824,6 +913,9 @@ def load_manifest() -> tuple[dict, Path]:
         sys.exit(str(e))
     if not isinstance(data, dict):
         sys.exit(f"gatedloop: {path.name} did not parse to a mapping")
+    type_errors = _manifest_type_errors(data)
+    if type_errors:
+        sys.exit("\n".join(type_errors))
     data["__root__"] = str(root)
     return data, path
 
@@ -861,7 +953,9 @@ def _validate_gate_spec(errs: list[str], label: str, value) -> None:
         for k in sorted(set(value.keys()) - {"run", "requires"}):
             errs.append(f"{label}: unknown key '{k}' in mapping form")
     elif not isinstance(value, str) or not value.strip():
-        errs.append(f"{label} must be a non-empty command string")
+        retyped = (f"; YAML read the unquoted value as {_yaml_type_name(value)}, so quote it"
+                   if isinstance(value, (bool, int, float, datetime.date)) else "")
+        errs.append(f"{label} must be a non-empty command string{retyped}")
     elif value.strip().startswith("{"):
         errs.append(
             f"{label}: value '{value}' looks like an unparsed mapping "
@@ -900,6 +994,9 @@ def _acceptance_problems(m: dict) -> list[str]:
 
 
 def _errors(m: dict, root: Path) -> list[str]:
+    type_errors = _manifest_type_errors(m)
+    if type_errors:
+        return type_errors
     errs: list[str] = []
     version = m.get("gatesVersion")
     if version != 1:
