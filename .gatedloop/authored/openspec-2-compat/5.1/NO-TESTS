@@ -1,0 +1,1 @@
+commands/propose.md, archive.md and planner.md hold prompt wording; prompts are not unit-testable (CLAUDE.md: prompts are checked by convention review, not tests), and the resolver they delegate to is tested in 1.1.
