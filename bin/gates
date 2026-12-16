@@ -129,7 +129,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 REQUIRED_GATES = ("ci",)
 # Reserved exit code for a failed precondition (design D3 of
@@ -5023,7 +5023,8 @@ def _find_kind_command_index(gm, commands: list[list[str]], kind: str) -> int | 
             if rest is not None and gm._flag_value(rest, "-c"):
                 return i
         elif kind == "openspec-archive":
-            if gm._match_openspec_tokens(c, ["archive"]) is not None:
+            if (gm._match_openspec_tokens(c, ["archive"]) is not None
+                    or gm._match_archive_move(c) is not None):
                 return i
         elif kind == "openspec-scaffold":
             if gm._match_openspec_tokens(c, ["new", "change"]) is not None:
@@ -5204,6 +5205,14 @@ def _resolve_command_cwd(command: str, kind: str, hook_cwd: str) -> str | None:
     rung12 = _git_dash_c_and_env_dir(gm, commands[idx])
     if rung12:
         return rung12
+    if kind == "openspec-archive" and gm._match_openspec_tokens(commands[idx], ["archive"]) is None:
+        # An archive by directory move: an absolute source names the
+        # repository whatever directory the command runs from (D4).
+        moved = gm._match_archive_move(commands[idx])
+        if moved is not None and os.path.isabs(moved[1]):
+            parent = str(PurePosixPath(moved[1]).parent)
+            if Path(parent).is_dir():
+                return parent
     return _resolve_cd_chain(gm, commands, idx, hook_cwd)
 
 
