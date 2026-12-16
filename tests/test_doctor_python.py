@@ -33,7 +33,7 @@ _loader = importlib.machinery.SourceFileLoader("gates_shim_doctor_python", str(G
 gates = importlib.util.module_from_spec(importlib.util.spec_from_loader(_loader.name, _loader))
 _loader.exec_module(gates)
 
-VERSION, EXE = "3.15.2", "/x/python3.15"
+VERSION, EXE = "3.13.2", "/x/python3.13"
 
 
 def _rows(source):
@@ -46,12 +46,12 @@ def _python_rows(checks):
 
 class PythonRowTest(unittest.TestCase):
     def test_one_ok_row_comes_first(self):
-        checks = _rows("python3.15")
+        checks = _rows("python3.13")
         self.assertEqual(len(_python_rows(checks)), 1)
         self.assertEqual(checks[0][1], "python")
         level, _title, detail = checks[0]
         self.assertEqual(level, "ok")
-        for needle in (VERSION, EXE, "python3.15"):
+        for needle in (VERSION, EXE, "python3.13"):
             self.assertIn(needle, detail)
 
     def test_env_source_reads_gatedloop_python(self):
@@ -60,11 +60,11 @@ class PythonRowTest(unittest.TestCase):
     def test_uv_source_warns_with_the_remedy(self):
         level, _title, detail = _rows("uv")[0]
         self.assertEqual(level, "warn")
-        self.assertIn("export GATEDLOOP_PYTHON=/x/python3.15", detail)
+        self.assertIn("export GATEDLOOP_PYTHON=/x/python3.13", detail)
         self.assertIn("found through uv", detail)
 
     def test_no_source_or_an_unknown_one_says_run_directly(self):
-        expected = "3.15.2 at /x/python3.15 (run directly, not through the launcher)"
+        expected = "3.13.2 at /x/python3.13 (run directly, not through the launcher)"
         for source in (None, "bogus"):
             level, _title, detail = _rows(source)[0]
             self.assertEqual(level, "ok")
@@ -95,7 +95,7 @@ class DoctorCommandTest(unittest.TestCase):
             env = {k: v for k, v in os.environ.items() if k != "GATEDLOOP_PYTHON"}
             env["PATH"] = os.pathsep.join([floor_dir, git_dir, "/usr/bin", "/bin"])
             out = self._doctor([str(GATES), "doctor"], env)
-            self.assertTrue(any("python3.15" in line for line in out.splitlines()), out)
+            self.assertTrue(any("python3.13" in line for line in out.splitlines()), out)
 
 
 if __name__ == "__main__":

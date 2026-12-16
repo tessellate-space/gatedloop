@@ -111,6 +111,12 @@ class PythonFloorDeclaredTest(unittest.TestCase):
                     for v in lists[0].split(",") if v.strip()]
         self.assertEqual(min(versions), tuple(gates.PYTHON_FLOOR))
 
+    def test_the_ci_matrix_runs_the_floor_and_the_newest_stable(self):
+        lists = re.findall(r"^\s*python:\s*\[([^\]]*)\]", WORKFLOW.read_text(), re.MULTILINE)
+        self.assertTrue(lists, "gatedloop.yml's ci matrix has no `python:` list")
+        versions = [v.strip().strip("'\"") for v in lists[0].split(",") if v.strip()]
+        self.assertEqual(versions, ["3.13", "3.15"])
+
     def test_every_python_version_is_a_quoted_floor_literal_or_the_matrix(self):
         for path in (WORKFLOW, LATEST_WORKFLOW):
             values = re.findall(r"python-version:\s*(.+?)\s*$", path.read_text(), re.MULTILINE)

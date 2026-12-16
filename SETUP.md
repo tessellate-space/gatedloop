@@ -16,18 +16,18 @@ gatedloop does not author artifacts — OpenSpec does, through its own `/opsx:` 
 
    Non-negotiable — the workflow is built around it. `openspec list --json` working proves the first half; `.claude/commands/opsx/` existing proves the second. Without the `--tools claude` half you get the CLI but no way to author a change, and the loop has nothing to consume. `/gatedloop:gates-init` checks both and offers to fix the second.
 2. **A task runner** — any of `just` / `npm` / `make` / `cargo` / … You write the recipe bodies; gatedloop only calls their names.
-3. **Python 3.15+** for the `gates` shim; [How the shim finds its Python](#how-the-shim-finds-its-python) says where it looks. No required third-party dependencies; PyYAML is optional and enables full schema inspection. Every gate, hook and the loop's dispatch decision (`gates schema dispatch`) work without it — the shim falls back to a built-in minimal parser for the manifest (a `.gates.json` manifest needs nothing either way) and to a scoped reader for the two schema keys dispatch needs. Only `gates schema inspect`, which parses a whole third-party `schema.yaml`, requires it. `gates doctor` reports whether it is importable. To install: `python3 -m pip install --user pyyaml`, or `pipx`/`uv` if your Python is externally managed (PEP 668), where a plain `pip install` is refused.
+3. **Python 3.13+** for the `gates` shim; [How the shim finds its Python](#how-the-shim-finds-its-python) says where it looks. No required third-party dependencies; PyYAML is optional and enables full schema inspection. Every gate, hook and the loop's dispatch decision (`gates schema dispatch`) work without it — the shim falls back to a built-in minimal parser for the manifest (a `.gates.json` manifest needs nothing either way) and to a scoped reader for the two schema keys dispatch needs. Only `gates schema inspect`, which parses a whole third-party `schema.yaml`, requires it. `gates doctor` reports whether it is importable. To install: `python3 -m pip install --user pyyaml`, or `pipx`/`uv` if your Python is externally managed (PEP 668), where a plain `pip install` is refused.
 
 #### How the shim finds its Python
 
 `bin/gates` starts with a small `sh` launcher that picks the interpreter, in this order, and uses the first match:
 
 1. `GATEDLOOP_PYTHON`, when set and non-empty: a path to an executable, never looked up on `PATH`. A value that is not an executable file is an error, not skipped.
-2. `python3.15`, then `python3.16` to `python3.20`, on `PATH`.
+2. `python3.13`, then `python3.14` to `python3.20`, on `PATH`.
 3. `python3`, when it is at or above the floor.
-4. `uv python find --system '>=3.15'`, when `uv` is on `PATH`.
+4. `uv python find --system '>=3.13'`, when `uv` is on `PATH`.
 
-`gates doctor` names the one it found. The quickest install is `uv python install 3.15`; python.org and Homebrew work too. macOS's `/usr/bin/python3` is older than the floor, so a Mac with no other Python needs one of these. If none is found, the shim exits `78` with a message that says where it looked and how to install one; `/gatedloop:gates-init` offers the install.
+`gates doctor` names the one it found. The quickest install is `uv python install 3.13`; python.org and Homebrew work too. macOS's `/usr/bin/python3` is older than the floor, so a Mac with no other Python needs one of these. If none is found, the shim exits `78` with a message that says where it looked and how to install one; `/gatedloop:gates-init` offers the install.
 
 The `gates` command itself needs no setup: the plugin's `bin/` directory is added to the Bash tool's PATH automatically while gatedloop is enabled, so `gates …` just works once the plugin is installed. Where that injection is missing, gatedloop's SessionStart hook adds a fallback PATH entry (see "Troubleshooting: the plugin is active but `gates` is not found" below).
 
