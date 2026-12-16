@@ -1,2 +1,5 @@
 schema: spec-driven
 created: 2026-12-15
+x-gatedloop-approved-by: "radub21 (merged #374)"
+x-gatedloop-approved-at: "2026-12-16T09:55:37Z"
+x-gatedloop-approved-sha: "915883fc9e436966ec9c1faad3d6455ad5d0bff0d6b53ac675a87ca295df1f82"
