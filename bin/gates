@@ -6670,8 +6670,12 @@ def cmd_review(m: dict, root: Path, args) -> int:
         elif seen is None:
             print(
                 f"gatedloop: the review subagent which stopped on tree {tree} "
-                "returned no verdict, so the verdict recorded is the caller's "
-                "own (via: inline); re-dispatch the review to get one.",
+                "returned no verdict the host recorded (its stop record has no "
+                "verdict line), so this row is via: inline. If the reply you "
+                "received ends with a verdict line, that is the verdict to "
+                "record, and you recorded it: continue. If the reply you "
+                "received has none, re-dispatch the review once; a second "
+                "reply with none is a halt.",
                 file=sys.stderr,
             )
         else:
