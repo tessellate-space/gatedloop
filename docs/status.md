@@ -40,6 +40,7 @@ mostly one host: Claude Code, locally and on the web.
 | A surface's own `confirm` (`surfaces[].gates.confirm`) | not yet | new in 0.14.0, opt-in; covered by the `unittest` suite only, and this repository declares no `confirm` |
 | A commit after the final gates (`loop.stale-markers`, `gates ledger ack-stale`) | not yet | new in 0.15.0, opt-in to refuse; both modes and the acknowledgement are covered by the `unittest` suite only |
 | The Python launcher (`GATEDLOOP_PYTHON`, exit 78, `gates doctor`'s `python` row) | lightly | new in 0.15.0; ci runs the shim through it on Ubuntu and macOS, and the launcher's search and its exit 78 are covered by the `unittest` suite |
+| The bundled YAML parser (`vendor/pyyaml`, PyYAML 6.0.4) | yes | new in the next release; the `unittest` suite pins its files, its version and its isolation from a system `yaml` |
 | The READY report's gate block (`gates ledger record-ready`) | lightly | this repository's own changes since `loop-hardening` |
 | `/gatedloop:feedback` | barely | built for reports that never came |
 
