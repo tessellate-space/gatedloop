@@ -470,28 +470,91 @@ def _doctor_name_row(names: list[str]) -> tuple:
 # ---------- end of the earlier name ------------------------------------------
 
 
-def _parse_yaml_text(text: str) -> dict:
-    """Parse YAML text (not a JSON manifest) — PyYAML if importable, else the
-    zero-dependency `_mini_yaml` fallback. Shared by `_load` (manifest files
-    on disk) and any caller parsing YAML read another way (e.g. `git show
-    <ref>:path` output, which has no file on disk to hand `_load`)."""
-    try:
-        import yaml  # type: ignore
-        return yaml.safe_load(text) or {}
-    except ImportError:
-        # Zero-dependency fallback: a minimal parser for the manifest subset
-        # (mappings, block lists of scalars/maps, inline flow lists). Keeps
-        # gatedloop installable without pip. Falls through to PyYAML when present.
-        return _mini_yaml(text)
-
-
-_CONFLICT_MARKERS = ("<<<<<<<", "=======", ">>>>>>>")
-
-
 class ManifestParseError(ValueError):
     """loop-hardening D6: a YAML file that could not be parsed, as one line
     naming the file, the position and the reason. A `ValueError`, so a caller
     that already treats a parse failure as "cannot decide" still does."""
+
+
+BUNDLED_YAML_VERSION = "6.0.4"
+_BUNDLED_YAML_MODULE = "_gatedloop_yaml"
+_YAML_LOADER = None
+
+
+def _bundled_yaml_dir() -> Path:
+    return Path(__file__).resolve().parent.parent / "vendor" / "pyyaml" / "yaml"
+
+
+class BundledYamlMissing(ManifestParseError):
+    """The bundled YAML parser is absent or damaged. One line, and never
+    reported as a manifest that could not be parsed."""
+
+    def __init__(self, message: str, detail: str = ""):
+        super().__init__(message)
+        self.detail = detail
+
+
+def _bundled_yaml():
+    """The vendored PyYAML, loaded by path under a private module name, once
+    per process. It never touches `sys.path` and never binds `yaml`, so a
+    system `yaml` is neither used nor disturbed."""
+    directory = _bundled_yaml_dir()
+    init = directory / "__init__.py"
+    cached = sys.modules.get(_BUNDLED_YAML_MODULE)
+    if cached is not None:
+        try:
+            if Path(cached.__file__).resolve() == init:
+                return cached
+        except (AttributeError, TypeError, OSError):
+            pass
+    if not init.is_file():
+        raise BundledYamlMissing(
+            f"gatedloop: the bundled YAML parser is missing or damaged "
+            f"(looked in {directory}): reinstall the plugin",
+            detail="__init__.py is not a file")
+    spec = importlib.util.spec_from_file_location(
+        _BUNDLED_YAML_MODULE, init, submodule_search_locations=[str(directory)])
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[_BUNDLED_YAML_MODULE] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception as e:  # noqa: BLE001 -- any failure to load means damaged
+        for name in [n for n in sys.modules
+                     if n == _BUNDLED_YAML_MODULE or n.startswith(_BUNDLED_YAML_MODULE + ".")]:
+            sys.modules.pop(name, None)
+        one = (str(e).splitlines() or [type(e).__name__])[0]
+        raise BundledYamlMissing(
+            f"gatedloop: the bundled YAML parser is missing or damaged "
+            f"(looked in {directory}): {one}: reinstall the plugin", detail=one) from None
+    if getattr(module, "__version__", None) != BUNDLED_YAML_VERSION:
+        sys.modules.pop(_BUNDLED_YAML_MODULE, None)
+        raise BundledYamlMissing(
+            f"gatedloop: the bundled YAML parser is version "
+            f"{getattr(module, '__version__', None)}, expected {BUNDLED_YAML_VERSION} "
+            f"(looked in {directory}): reinstall the plugin",
+            detail="version mismatch")
+    return module
+
+
+def _yaml_loader():
+    """The loader class, built once per process: the bundled `SafeLoader`."""
+    global _YAML_LOADER
+    mod = _bundled_yaml()
+    if _YAML_LOADER is None or _YAML_LOADER.__mro__[1] is not mod.SafeLoader:
+        class _UniqueKeyLoader(mod.SafeLoader):
+            pass
+        _YAML_LOADER = _UniqueKeyLoader
+    return _YAML_LOADER
+
+
+def _parse_yaml_text(text: str) -> dict:
+    """Parse YAML text with the bundled parser. Shared by `_load` (manifest
+    files on disk) and any caller parsing YAML read another way (e.g. `git show
+    <ref>:path` output, which has no file on disk to hand `_load`)."""
+    return _bundled_yaml().load(text, Loader=_yaml_loader()) or {}
+
+
+_CONFLICT_MARKERS = ("<<<<<<<", "=======", ">>>>>>>")
 
 
 def _yaml_parse_error(path: Path, text: str, exc: Exception | None) -> ManifestParseError:
@@ -526,6 +589,8 @@ def _load(path: Path) -> dict:
         raise _yaml_parse_error(path, text, None)
     try:
         return _parse_yaml_text(text)
+    except BundledYamlMissing:
+        raise
     except Exception as e:  # noqa: BLE001 -- every parser failure is reported the same way
         raise _yaml_parse_error(path, text, e) from None
 

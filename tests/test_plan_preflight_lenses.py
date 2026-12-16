@@ -27,6 +27,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _plugin_copy import copy_shim  # noqa: E402
+
 TESTS = Path(__file__).resolve().parent
 if str(TESTS) not in sys.path:
     sys.path.insert(0, str(TESTS))
@@ -118,7 +121,7 @@ def installed_plugin(lenses_text):
     with tempfile.TemporaryDirectory() as tmp:
         plugin = Path(tmp) / "plugin-cache" / "gatedloop"
         (plugin / "bin").mkdir(parents=True)
-        shutil.copy(GATES_SHIM, plugin / "bin" / "gates")
+        copy_shim(plugin)
         shutil.copytree(REPO / "rules", plugin / "rules")
         (plugin / "rules" / "plan-lenses.md").unlink()
         if lenses_text is not None:

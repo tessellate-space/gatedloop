@@ -28,6 +28,7 @@ TESTS = Path(__file__).resolve().parent
 if str(TESTS) not in sys.path:
     sys.path.insert(0, str(TESTS))
 
+from _plugin_copy import copy_shim  # noqa: E402
 from _preflight_fixture import GATES_SHIM, REPO  # noqa: E402
 
 _loader = importlib.machinery.SourceFileLoader("gates_shim_pf_verdict", str(GATES_SHIM))
@@ -149,7 +150,7 @@ class DimensionsFileTest(unittest.TestCase):
             plugin = Path(tmp) / "plugin"
             (plugin / "bin").mkdir(parents=True)
             (plugin / "rules").mkdir()
-            (plugin / "bin" / "gates").write_text(GATES_SHIM.read_text())
+            copy_shim(plugin)
             for f in (REPO / "rules").iterdir():
                 if f.name != DIMENSIONS.name:
                     (plugin / "rules" / f.name).write_text(f.read_text())
