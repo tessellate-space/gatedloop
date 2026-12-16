@@ -32,6 +32,12 @@ Otherwise it SHALL refuse with exit 1, name the remedy and write no row.
 - **WHEN** the red run was made with `--verbose`, or its captured output was rotated away
 - **THEN** the verb refuses, names running the commit gate again, and writes no row
 
+#### Scenario: A wide union run keeps its own output
+
+- **WHEN** the red commit-gate run on the staged sync was a union of six distinct recipes
+  and only the first recipe's output names the given id
+- **THEN** every log the run's row names still exists, and the verb records the row
+
 #### Scenario: The task is already done
 
 - **WHEN** `--until` names a task checked at `HEAD` or in the staged `tasks.md`, or no
@@ -49,6 +55,14 @@ Otherwise it SHALL refuse with exit 1, name the remedy and write no row.
 - **WHEN** `loop.sync-red` is absent or `human` and an agent session is active
 - **THEN** the verb refuses, naming `loop.sync-red`, and writes no row; with no agent
   session active it records the row
+
+#### Scenario: Clearing the session variable does not get past `human`
+
+- **WHEN** `loop.sync-red` is absent or `human` and an agent's Bash tool call runs
+  `CLAUDECODE= gates sync accept-red …` or `env -u CLAUDECODE gates sync accept-red …`
+- **THEN** the `PreToolUse` hook denies the call before it runs, naming `loop.sync-red`;
+  under `agent` it lets the call through, and a command that only mentions the phrase in
+  a quoted argument is not denied
 
 ### Requirement: A recorded known-red sync commits on its record, and only that tree
 

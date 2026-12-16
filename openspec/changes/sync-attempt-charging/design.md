@@ -7,7 +7,7 @@ See proposal.md for why. This covers only the code paths the change touches, all
 - **The budget.** `cmd_run` budgets `unit` and `ci` (`BUDGETED_GATES`) for a change unless `--full`. With no `--task` it takes `_current_task_after_handoff(rows)` and drops it to `None` only when the task is checked in `HEAD`'s `tasks.md` (budget-ticked-task D1). `_attempt_state` counts only rows whose `task` is the task, so a row with `task: null` is never anyone's attempt.
 - **A sync.** `_qualifying_merge_head(root)` returns the one `MERGE_HEAD` the merge target contains (sync-merge-lock D3). `_sync_own_paths(root, change, staged_paths)` returns the staged paths that are the sync's own result: the target's state, the `git merge-tree --write-tree` result, or `tasks.md` as the target's with `HEAD`'s ticks (sync-merge-lock D2, D4). The lock uses it to keep a sync from reading as implementation; nothing else does yet.
 - **The commit check.** `_commit_grade_verdict` allows planning-grade and ledger-grade diffs, then needs a `ci` marker for the staged tree, or under `loop.ci-at: ready` on an active change branch (`_unit_commits_allowed`) a `unit` marker (ci-at D2). Markers are written only on a green run. The hooks branch on the verdict token: `ledger` skips the lock; `unit` echoes the allow line; every other token runs `gates tests check`.
-- **Captured output.** `_run_gate_captured` writes each run's combined output to `.gatedloop/out/<gate>-<ts>.log` (keeping the last 5 per gate) and returns only the exit code. `--verbose` streams with no capture. A union run (`_run_union`) captures once per recipe. The ledger row records none of it.
+- **Captured output.** `_run_gate_captured` writes each run's combined output to `.gatedloop/out/<gate>-<ts>.log` (keeping the last 5 per gate, rotated after every recipe) and returns only the exit code. `--verbose` streams with no capture. A union run (`_run_union`) captures once per recipe. The ledger row records none of it.
 - **READY.** `record-ready` refuses under `ready` without a green unscoped `ci` row on the head's tree (ci-at D4); under `task` it only reports. `gates merge` step 1 needs an unscoped `ci` marker on the head under both modes, and step 3 runs `ci --full` on the merged tree.
 - **The audit.** `_GreenCiMatcher` indexes green `ci` rows (and green `unit` rows under `ready`) by tree, raw and ledger-blind; a commit with no match taints unless the head's unscoped `ci` vouches for it. `_unrecorded_commits` uses the same matcher without vouching.
 - **Usage.** Both commit hooks call `gates usage record --stage` before the commit is made, so `MERGE_HEAD` is still present when a sync commits.
@@ -33,14 +33,20 @@ See proposal.md for why. This covers only the code paths the change touches, all
 
 New helper `_pure_sync_head(root, change) -> str | None`, beside `_sync_own_paths`. It returns `_qualifying_merge_head(root)` when all of these hold, else `None`:
 
-1. `git diff --name-only` (unstaged, tracked) lists no path outside `STATE_PREFIXES`;
-2. `git ls-files --others --exclude-standard` lists no path outside `STATE_PREFIXES`;
+1. `git diff --name-only` (unstaged, tracked) lists no path outside `STATE_PREFIXES` and the placed set below;
+2. `git ls-files --others --exclude-standard` lists no path outside `STATE_PREFIXES` and the placed set;
 3. `git ls-files --unmerged` is empty;
 4. every path of `_staged_diff_paths(root)` outside `STATE_PREFIXES` is in `_sync_own_paths(root, change, staged)`. An unreadable staged diff (`None`) is not pure.
 
 `STATE_PREFIXES` (`.gatedloop/`) is excluded because the ledger conflict resolves to the branch's rows followed by the target's (sync-merge-lock D5's prompt rule), which equals neither side, and the held tests and outputs live there too; none of it is project code a gate judges as the task's work.
 
-*Alternative considered:* `_qualifying_merge_head` alone (the issue's ask, literally). Rejected: any edit staged or made during an open merge would then run unbudgeted for as long as the merge stays open, which is the gaming route budget-ticked-task D3 closed for working-tree ticks. A sync with a hand resolution stays the task's, exactly as the lock still reads it as implementing.
+**The placed set (amended after the 0.16 audit).** `gates tests place` writes the started task's held tests into the working tree and stages nothing, and `skills/tdd-apply/SKILL.md` expects them to stay there, unstaged, through a sync ("Stage only the merge's result"). Without an exemption, #367's own sequence (task T started, its tests placed and red, the target merged) is never pure, and the run is charged to T exactly as in 0.15. The placed set is: for the started task (`_current_task_after_handoff(rows)`; none when no task is started), each path of its latest `tests-placed` row (`tests: {task: {path: blob}}`) whose working-tree blob (`_file_blob(root, path)`) equals the blob that row records. Such a path is exempt from conditions 1 and 2 only. Condition 4 is unchanged: a placed test that is staged is not the sync's result, and the skill already tells the lane to unstage it. A placed path whose content has moved since placement (any edit to it), and every other unstaged or untracked project file, keeps the run the task's. That includes the task's own implementation edits made mid-attempt: a sync taken with them in the working tree charges the task, as it does today.
+
+A consequence the reviewer should see: with T's tests placed and red, the sync's commit gate is red on those tests by construction (the gate runs on the working tree). The run no longer spends T's budget, but the sync still commits only through a recorded known red (D4) with `--until T`, which check 3 already allows (T is unchecked). Under the default `loop.sync-red: human`, a lane syncing mid-task therefore halts for a human. D9 tells the lane so.
+
+*Alternative considered:* `_qualifying_merge_head` alone (the issue's ask, literally). Rejected: any edit staged or made during an open merge would then run unbudgeted for as long as the merge stays open, which is the gaming route budget-ticked-task D3 closed for working-tree ticks. A sync with a hand resolution stays the task's, exactly as the lock still reads it as implementing. So #367 with a hand-resolved conflict is not fixed by this change, by design; the docs and the release note say so (D10).
+
+*Alternative considered:* exempt every path any `tests-placed` row names. Rejected: a placed test of an earlier task is committed with that task (done ⟺ committed), so only the started task's can be legitimately unstaged; and a path whose blob moved since placement carries an edit, which is the task's work.
 
 ### D2. In `cmd_run`, a pure-sync run with no `--task` is nobody's attempt
 
@@ -55,6 +61,8 @@ New ledger field `sync`: the incoming commit's full SHA on those rows, `None` on
 ### D3. Run rows record their captured output (`logs`)
 
 `_run_gate_captured` returns `(rc, log_rel)`: the captured log's path relative to the root (`None` under `--verbose`). `cmd_run` writes `logs: [log_rel]` on the single-run row; `_run_union` writes the list of every recipe's log, in run order. Rows with no capture (verbose, precondition failure, lock busy, gates other than `unit`/`ci`/`confirm`) carry `None`. Only `unit`, `ci` and `confirm` go through `_run_gate_captured` today; `confirm` rows get the field too, as the same function writes it.
+
+**Rotation once per run (amended after the 0.16 audit).** Today `_run_gate_captured` calls `_rotate_out_logs(root, gate)` (keep 5 per gate) after every recipe, and `_run_union` calls it once per recipe. A union run of 6 or more distinct recipes therefore deletes its own first log before its row is written, and D4 check 5 would refuse every such sync. `_run_gate_captured` stops rotating. `_rotate_out_logs` gains `protect: set[str] = frozenset()` (root-relative paths): it unlinks the oldest logs beyond `keep`, counting and skipping every protected one, so it never unlinks a protected log. `cmd_run` calls it once per run, after the row is written (the single run, the union, and the lock-busy and precondition paths, which capture nothing and protect nothing), with `protect` set to that row's `logs`. A run's own logs therefore always survive it; a later run's rotation can still drop them, which D4 check 5 reports (Risks).
 
 *Alternative considered:* the verb re-runs the commit gate itself and reads its own output. Rejected: a second full run of the slowest gate per known-red sync, and a second copy of `cmd_run`'s scope, lock and row logic. *Alternative considered:* find the newest `<gate>-*.log` by name. Rejected: the log's timestamp is taken at the start of the run and the row's at the end, and another worktree's run can land in between, so the join can be wrong.
 
@@ -88,7 +96,7 @@ Any other red hidden in the same run still cannot reach READY or the target: REA
 
 In `_commit_grade_verdict`, after both marker rungs fail (under `task`: the `ci` rung; under `ready`: the `ci` then `unit` rungs), and only when the current branch names an active change: when `_pure_sync_head(root, branch)` is `H` and a `sync-red` row has `sync == H`, a `tree` equal ledger-blind to the checked `tree`, and its `known_red.until` unchecked in the staged `tasks.md`, allow with token `sync-red` and the line `gatedloop: known-red sync allowed — <tree> — ids <ids> stay red until task <N.M>; READY needs them green`. Otherwise the denial is today's, unchanged. `_check_commit_verdict` then applies the review condition to it as to any non-ledger token (a sync ticks no task, so it is a no-op).
 
-Both hooks treat `sync-red` like `unit`: echo the allow line, run `gates tests check`, record usage. The git-layer template changes, so the existing `git-hook-refresh` adoption item carries it to adopters.
+`hooks/gate-commit.sh` treats `sync-red` like `unit`: echo the allow line, run `gates tests check`, record usage. `templates/git-hooks/pre-commit` needs no change (amended after the 0.16 audit): it already echoes every allow line and branches only on `ledger`, so a `sync-red` verdict takes the lock and records usage as `marker` and `unit` do. Leaving it untouched also spares every adopter a `git-hook-refresh` prompt that would change nothing.
 
 The audit: `_GreenCiMatcher.__init__` also indexes `sync-red` rows (they are written with `exit: 0`) in both modes, so `rows_for` matches the sync commit, raw or ledger-blind, and `_classify_gated_commit` classifies it by the row's session. `has_unscoped` already filters on `gate == "ci"`, so a `sync-red` row never vouches. `_unrecorded_commits` uses the same matcher and needs nothing else.
 
@@ -104,6 +112,16 @@ In `record-ready`, before the ci-at check: read the change's `sync-red` rows; wh
 
 Added to `LOOP_KEYS`, validated like `loop.ci-at` (any other value fails `gates validate` naming the key and both values), and to `schema/gates.schema.json`. Absent reads `human`. A new adoption catalog item `sync-red` (since 0.16.0, `manifest-key` detector and action) asks "Who may record a known red on a sync?" with three options: leave unset (`human`, recommended), set `human`, set `agent`.
 
+**Enforcing `human` (amended after the 0.16 audit).** D4 check 1 reads the environment (`cmd_agent_session`), and the row's `session` comes from `CLAUDECODE`, so an agent running `CLAUDECODE= gates sync accept-red …` passes check 1 and records `session: human`. The default must hold against that, so a `PreToolUse` Bash hook denies the verb unless the key is `agent`:
+
+- `hooks/_gate_match.py` gains the kind `sync-accept-red`: a simple command with consecutive tokens `sync` `accept-red` preceded, in the same simple command, by a token whose basename is `gates` (covers `gates`, `./bin/gates`, `${CLAUDE_PLUGIN_ROOT}/bin/gates`, `sh bin/gates`). The matcher already skips leading assignments and the `env`/`command`/`nohup`/`time` wrappers, so `CLAUDECODE= gates …` and `env -u CLAUDECODE gates …` match. Its fallback substring for an untokenizable command is `sync accept-red`. `_GIT_CWD_KINDS` gains the kind, so `gates hook git-cwd sync-accept-red` resolves the repository the command runs in.
+- New `gates discipline check-sync-red`: exit 0 when the manifest's `loop.sync-red` is `agent`, else exit 1 printing `gatedloop: \`gates sync accept-red\` is human-only here (loop.sync-red: <value or "human (absent)">) — a human records it from a terminal; the lane halts`. It reads no environment.
+- New `hooks/gate-sync-red.sh`, on the pattern of `hooks/gate-implement.sh` (match, resolve the repository, exit 2 on an unresolvable `cd`, run the check, exit 2 with its message and the repository on 1), registered in `hooks/hooks.json` under `PreToolUse` `Bash`.
+
+A human in a terminal never fires the hook, so `human` keeps its meaning. D4 check 1 stays for hosts without the plugin's hooks. The residual is layer 1's known one (issue #2): a command that reaches the verb by indirection (a script, a subshell the matcher cannot see into) is not caught, and its row then says `session: human`. SETUP states it in those words.
+
+*Alternative considered:* call the default advisory and say so. Rejected: the bypass named is a one-token prefix, the move an agent makes after a refusal (the #2 precedent), and the row it leaves claims a human recorded the red, which is false evidence in the PR. The hook costs one matcher kind and one script on an existing pattern.
+
 *Alternative considered:* default `agent`, so an unattended lane never waits for a person. Rejected: the record lets a red tree onto the branch, and the conservative default matches `approval.plan` defaulting to `review`; a project that runs lanes unattended opts in. *Alternative considered:* an `off` value that disables the verb. Rejected: under `human` the verb only does what a human committing by hand already can, and records it.
 
 ### D9. The prompts
@@ -111,7 +129,8 @@ Added to `LOOP_KEYS`, validated like `loop.ci-at` (any other value fails `gates 
 `skills/tdd-apply/SKILL.md`'s sync paragraph and `agents/tdd-implementer.md`'s sync rule gain:
 
 - run the sync's commit gate with no `--task`: on a pure sync it is recorded as a sync and spends no task's budget;
-- when the commit gate is red on the staged sync and every failing test is one a later, unchecked task of this change makes green (its task line says so): run `gates sync accept-red --until <N.M> --id <each failing test id as printed> --reason "<why task N.M makes it green>"`, stage the ledger with the sync, commit;
+- a sync is pure only with the started task's placed tests unedited and no other work in the working tree: sync before starting implementation edits, or after the task's commit;
+- when the commit gate is red on the staged sync and every failing test is either one of the started task's placed tests (`--until` the started task) or one a later, unchecked task of this change makes green (its task line says so): run `gates sync accept-red --until <N.M> --id <each failing test id as printed> --reason "<why task N.M makes it green>"`, stage the ledger with the sync, commit;
 - when the verb refuses because it is human-only, HALT `other` with detail `sync known-red: <ids> until <N.M> (loop.sync-red: human)`, leaving the merge open and staged; the top-level loop stops for the user instead;
 - any other red on a sync is handled as today.
 
@@ -119,7 +138,8 @@ The implementer's "Halt situation | cause" table gains that row. No prompt names
 
 ### D10. Docs
 
-- SETUP.md: the retry-budget paragraph ("A `gates run ci` or `unit` with no `--task` belongs to …") adds the pure-sync rule and the `sync` field; the sync paragraph in the lock section and the "A sync never commits past the gate" enforcement row add the known-red route; a new `### loop.sync-red` section after `loop.ci-at` with the verb, its refusals, the record, READY and the audit; the command reference adds `gates sync accept-red`.
+- SETUP.md: the retry-budget paragraph ("A `gates run ci` or `unit` with no `--task` belongs to …") adds the pure-sync rule (the started task's unedited placed tests included), the `sync` field, and two limits in plain words: implementation edits made mid-attempt still charge the task, and a sync with a hand-resolved conflict stays charged to the task by design (#367 is fixed only for a sync git resolves); the sync paragraph in the lock section and the "A sync never commits past the gate" enforcement row add the known-red route; a new `### loop.sync-red` section after `loop.ci-at` with the verb, its refusals, the record, READY, the audit, the `PreToolUse` hook that holds `human` and its residual (D8); the captured-output paragraph says rotation runs once per run and never drops the run's own logs (D3); the command reference adds `gates sync accept-red` and `gates discipline check-sync-red`; the hook table adds `gate-sync-red.sh`.
+- The release note: the 0.16.0 `CHANGELOG.md` entry `scripts/release cut` drafts for this change must say that #367 with a hand-resolved conflict stays charged to the task by design. The proposal's Impact carries the sentence for the release editor, since `cut` drafts only the first sentence of `## Why`.
 - README.md: the stopping-rule bullet says a sync's own runs are not a task's attempts; the `ci-at` bullet's neighbour gains one sentence on the known-red sync.
 - AUTOMATION.md: the budget row says sync runs are unbudgeted; a new row "A known-red sync commits only on its record" (`sync-attempt-charging` D4–D7).
 - `docs/candidates.md`: the failing-tests binding (D5).
@@ -128,11 +148,13 @@ The implementer's "Halt situation | cause" table gains that row. No prompt names
 
 - [A sync left open becomes a free retry loop] → Only while the working tree holds nothing but the sync's own result (D1); the moment task code is staged, unstaged or untracked, runs are the task's again.
 - [A recorded run hides another red] → It can't pass READY or the merge (D5, D7); the row is in the PR for review.
-- [The 5-log rotation drops the red run's output before the verb runs] → The verb refuses and names re-running the commit gate; nothing is recorded on missing evidence.
+- [The 5-log rotation drops the red run's output before the verb runs] → A run never rotates away its own logs (D3), however many recipes it ran; only five later runs of the same gate can. Then the verb refuses and names re-running the commit gate; nothing is recorded on missing evidence.
+- [An agent reaches `accept-red` by indirection under `human`] → Layer 1's known residual (D8); the row is in the PR, and READY and the merge still need the full `ci` green.
+- [A mid-task sync halts under `human`] → By construction while the started task's tests are red (D1); the prompt says to sync before implementation edits or after the commit, and `agent` lets the lane record it.
 - [Ids that are substrings of unrelated output lines] → The check is a sanity check, not proof (D5); a reviewer reads the ids.
 - [`merge-tree` unavailable (git < 2.38)] → `_sync_own_paths` already drops that candidate and fails closed, so a sync needing it is not pure and stays the task's, as today.
 - [`logs` on every `unit`/`ci`/`confirm` row grows the ledger] → One short path per run.
 
 ## Migration Plan
 
-None. A ledger without `sync`, `known_red` or `logs` reads them as `None`. Adopters with the git-layer hook get the template change through `git-hook-refresh`. Rollback is a revert; `sync-red` rows already written are then ignored by the old shim, and the sync commits they allowed are classified by the old audit as ungated (tainted until the head's full `ci` clears them).
+None. A ledger without `sync`, `known_red` or `logs` reads them as `None`. The git-layer template is unchanged, so no `git-hook-refresh` is offered; the new `PreToolUse` hook arrives with the plugin and takes effect in a new session. Rollback is a revert; `sync-red` rows already written are then ignored by the old shim, and the sync commits they allowed are classified by the old audit as ungated (tainted until the head's full `ci` clears them).
