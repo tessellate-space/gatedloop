@@ -50,7 +50,7 @@ def _floor_result(at_tag, at_head):
         _git(root, "commit", "-q", "-m", "tag state")
         _git(root, "tag", "v0.1.0")
         page.write_text(_page(at_head))
-        _git(root, "commit", "-q", "-am", "head state")
+        _git(root, "commit", "-q", "--allow-empty", "-am", "head state")
         return release.python_floor_breaking(root, "v0.1.0")
 
 
