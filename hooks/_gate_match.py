@@ -32,7 +32,8 @@ CLI usage (from a hook script):
     # sets: matched=0|1, hook_cwd=<cwd>, and per-kind extras (change=...,
     # branch=..., ref=<merge source ref, git-merge only>)
 
-Kinds: git-commit, git-merge, openspec-archive, implement-branch,
+Kinds: git-commit, git-merge, openspec-archive (`openspec archive` and an
+archive move: `mv`/`git mv` of a change into `changes/archive/`), implement-branch,
 openspec-scaffold.
 
 Stdlib only (`zero-dep-shim`); private, underscore-named helper -- not a
@@ -43,6 +44,7 @@ from __future__ import annotations
 import json
 import shlex
 import sys
+from pathlib import PurePosixPath
 
 OPERATOR_TOKENS = {"&&", "||", ";", "|", "&"}
 _HELP_FLAGS = {"--help", "-h"}
@@ -301,6 +303,31 @@ def _match_openspec_tokens(tokens: list[str], want: list[str]) -> list[str] | No
     return rest[len(want):]
 
 
+def _match_archive_move(tokens: list[str]) -> tuple[str, str] | None:
+    """If this simple command moves a change directory into
+    `changes/archive/` (`mv` or `git mv`, flags dropped, exactly two
+    positionals), return `(change name, source)`; else `None`
+    (openspec-2-compat D4: upstream's archive skill runs such an `mv`)."""
+    prog, rest = _prog_and_rest(tokens)
+    if prog == "git":
+        rest = _skip_git_global_flags(rest)
+        if not rest or rest[0] != "mv":
+            return None
+        rest = rest[1:]
+    elif prog != "mv":
+        return None
+    positionals = [t for t in rest if not t.startswith("-")]
+    if len(positionals) != 2:
+        return None
+    src = positionals[0].rstrip("/")
+    dst = positionals[1].rstrip("/")
+    sp, dp = PurePosixPath(src), PurePosixPath(dst)
+    if (sp.parent.name == "changes" and sp.name != "archive"
+            and dp.parent.name == "archive" and dp.parent.parent.name == "changes"):
+        return sp.name, src
+    return None
+
+
 def _first_non_flag(tokens: list[str]) -> str:
     for t in tokens:
         if not t.startswith("-"):
@@ -551,6 +578,9 @@ def match(kind: str, command: str) -> dict:
             rest = _match_openspec_tokens(c, ["archive"])
             if rest is not None:
                 return {"matched": 1, "change": _first_non_flag(rest)}
+            moved = _match_archive_move(c)
+            if moved is not None:
+                return {"matched": 1, "change": moved[0]}
         return {"matched": 0, "change": ""}
 
     if kind == "implement-branch":
