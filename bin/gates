@@ -115,6 +115,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import datetime
 import difflib
 import fnmatch
 import hashlib
@@ -5738,6 +5739,8 @@ def _approval_meta(data) -> tuple:
         if value is None:
             v = data.get(old)
             value = v if v is not None and str(v).strip() else None
+        if isinstance(value, (datetime.date, datetime.datetime)):
+            value = value.isoformat()
         out.append(value if value is None or isinstance(value, str) else str(value))
     return tuple(out)
 
