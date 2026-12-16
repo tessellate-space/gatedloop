@@ -114,6 +114,7 @@ exec "$py" "$0" "$@"
 from __future__ import annotations
 
 import argparse
+import collections.abc
 import contextlib
 import datetime
 import difflib
@@ -538,12 +539,24 @@ def _bundled_yaml():
 
 
 def _yaml_loader():
-    """The loader class, built once per process: the bundled `SafeLoader`."""
+    """The loader class, built once per process: the bundled `SafeLoader`, refusing
+    a key repeated in one mapping (design D11)."""
     global _YAML_LOADER
     mod = _bundled_yaml()
     if _YAML_LOADER is None or _YAML_LOADER.__mro__[1] is not mod.SafeLoader:
         class _UniqueKeyLoader(mod.SafeLoader):
-            pass
+            def construct_mapping(self, node, deep=False):
+                seen = set()
+                for key_node, _value_node in node.value:
+                    if key_node.tag == "tag:yaml.org,2002:merge":
+                        continue
+                    key = self.construct_object(key_node, deep=True)
+                    if isinstance(key, collections.abc.Hashable) and key in seen:
+                        raise mod.constructor.ConstructorError(
+                            None, None, f"found duplicate key {key!r}", key_node.start_mark)
+                    if isinstance(key, collections.abc.Hashable):
+                        seen.add(key)
+                return super().construct_mapping(node, deep)
         _YAML_LOADER = _UniqueKeyLoader
     return _YAML_LOADER
 
