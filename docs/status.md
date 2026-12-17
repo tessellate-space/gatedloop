@@ -285,7 +285,7 @@ announced in the release before it ([`stability.md`](./stability.md)).
 
 `/gatedloop:gates-init` validates an existing `.gates.yaml` and asks before
 regenerating it, and stops to confirm before `openspec init` regenerates
-locally edited `/opsx:*` command files. Both are prompt rules, not code: back up a
+locally edited generated OpenSpec skill or `/opsx:*` command files. Both are prompt rules, not code: back up a
 hand-tuned manifest before re-running it.
 
 ### Installed workflow packs don't update — *shipped limitation*
@@ -319,7 +319,7 @@ warns, without failing, outside the range.
 | `openspec instructions <artifact> --change <name> --json` | `tdd-apply` step 2 (the context files to read) | the loop reads less context than it should, and nothing refuses |
 | `openspec validate` | the commit hook's check of each staged change in a planning commit; the plan-check job; this repository's close-out | planning commits are denied, or a malformed plan passes |
 | `openspec archive <change> --yes` | `gates merge` (its archive step), `gates record-merged`, `/gatedloop:archive` | the merge stops at its archive step, after the merge row |
-| the generated `/opsx:*` commands | `/gatedloop:propose` delegates to `/opsx:propose`, `/gatedloop:archive` to `/opsx:archive` | propose or archive does whatever the new upstream prompt does; `openspec update --force` regenerates them without asking |
+| OpenSpec's generated skills (`/opsx:*` on 1.x) | `/gatedloop:propose` delegates to `openspec-propose`, `/gatedloop:archive` to `openspec-archive-change` | propose or archive does whatever the new upstream prompt does; `openspec update --force` regenerates them without asking |
 | `.openspec.yaml` accepting `x-` keys | the approval keys (`x-gatedloop-approved-*`) and `x-gatedloop-epic` | `validate --strict` fails on every approved change |
 
 Workflow packs also read `openspec schemas --json` and `openspec schema which`.

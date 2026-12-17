@@ -35,6 +35,7 @@ Everything is exercised by running the shim or the OpenSpec CLI directly. `bin/g
 python3.15 -m unittest discover -s tests   # the whole suite, serially (~14 min)
 python3.15 scripts/test-parallel          # the same suite, one process per module (~3 min); what `ci` runs
 python3.15 scripts/test-parallel --affected   # only modules the branch's changes reach; a surface's scoped `ci`
+PATH=<scratch>/os241/node_modules/.bin:$PATH python3.15 scripts/test-parallel   # the suite against OpenSpec 2.x: an isolated `npm i --prefix <scratch>/os241 @fission-ai/openspec@2.4.1` first on PATH; never change the global install
 python3.15 scripts/eval-prompts           # the model-graded prompt evals under evals/ (~$4; never run by ci)
 ./bin/gates validate               # validate a .gates.yaml (exits 1 with all errors listed)
 ./bin/gates run ci                 # run a declared gate, exit with its code
@@ -124,15 +125,16 @@ LLM; the *selection* does not.
 ### How the components compose
 
 ```
-/opsx:explore       → thinking only, never implements          ┐ upstream's,
-/opsx:propose       → openspec new change + artifacts          │ not ours —
-/opsx:apply         → walks a task list, ungated               │ we ship no
-/opsx:sync          → push edited specs back                   ┘ copy of these
+openspec-explore      → thinking only, never implements        ┐ upstream's,
+openspec-propose      → openspec new change + artifacts        │ not ours —
+openspec-apply-change → walks a task list, ungated             │ we ship no
+openspec-sync-specs   → push edited specs back                 ┘ copy of these
+(OpenSpec's skills; `/opsx:*` on 1.x)
 /gatedloop:tdd-apply → skills/tdd-apply/SKILL.md — the loop itself
       per task: red (gates run unit) → green → gate → atomic commit
       gate = gates run ci green AND convention-review agent clean
       completion: gates run verify → gates run live-check (blocking) → squash-merge
-/gatedloop:propose   → /opsx:propose authors; this adds the plan branch, the plan loop
+/gatedloop:propose   → openspec-propose authors; this adds the plan branch, the plan loop
                       (gates plan check always; under loop.plan-preflight: run, rounds of
                       plan review → preflight test author → dry-run handoff → authored-set review),
                       commit and PR
@@ -142,7 +144,7 @@ LLM; the *selection* does not.
 /gatedloop:planner   → propose in its own worktree, run the plan loop, send `gates handoff`'s payload;
                       never implements
 /gatedloop:orchestrator → verify each handoff, dispatch lanes, merge and archive
-/gatedloop:archive   → delegates to /opsx:archive, then commits the move
+/gatedloop:archive   → delegates to openspec-archive-change, then commits the move
 ```
 
 - `agents/test-author.md` (Sonnet) writes every task's failing tests for the whole change
@@ -204,7 +206,7 @@ fails on drift. The load-bearing ones:
   never an absolute path or a `../` escape (the plugin dir is copied to a cache on
   install).
 - **no-forked-upstream-assets** — ship nothing that reproduces an upstream OpenSpec or
-  community-schema asset; authoring references point at `/opsx:*`, and `/gatedloop:*` is
+  community-schema asset; authoring references point at OpenSpec's `openspec-*` skills (`/opsx:*` on 1.x), and `/gatedloop:*` is
   reserved for what has no upstream equivalent. A command may *delegate* to an upstream
   one to add a guarantee (only `commands/archive.md` does) provided it holds no copy of
   the upstream prompt.
