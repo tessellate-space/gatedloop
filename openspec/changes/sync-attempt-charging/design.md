@@ -24,7 +24,7 @@ See proposal.md for why. This covers only the code paths the change touches, all
 
 - Proving that no test other than the recorded ids failed (D5).
 - `gates attempt grant` and a restart inside an open merge (#213, sync-merge-lock D6).
-- Changing usage attribution (whose window a sync's tokens fall in), the lock, or `_attempt_state`'s counting window.
+- Changing usage attribution (whose window a sync's tokens fall in), the lock (beyond D11's one exemption for a pure sync), or `_attempt_state`'s counting window.
 - Tick conflicts on sync (#365).
 
 ## Decisions
@@ -42,7 +42,7 @@ New helper `_pure_sync_head(root, change) -> str | None`, beside `_sync_own_path
 
 **The placed set (amended after the 0.16 audit).** `gates tests place` writes the started task's held tests into the working tree and stages nothing, and `skills/tdd-apply/SKILL.md` expects them to stay there, unstaged, through a sync ("Stage only the merge's result"). Without an exemption, #367's own sequence (task T started, its tests placed and red, the target merged) is never pure, and the run is charged to T exactly as in 0.15. The placed set is: for the started task (`_current_task_after_handoff(rows)`; none when no task is started), each path of its latest `tests-placed` row (`tests: {task: {path: blob}}`) whose working-tree blob (`_file_blob(root, path)`) equals the blob that row records. Such a path is exempt from conditions 1 and 2 only. Condition 4 is unchanged: a placed test that is staged is not the sync's result, and the skill already tells the lane to unstage it. A placed path whose content has moved since placement (any edit to it), and every other unstaged or untracked project file, keeps the run the task's. That includes the task's own implementation edits made mid-attempt: a sync taken with them in the working tree charges the task, as it does today.
 
-A consequence the reviewer should see: with T's tests placed and red, the sync's commit gate is red on those tests by construction (the gate runs on the working tree). The run no longer spends T's budget, but the sync still commits only through a recorded known red (D4) with `--until T`, which check 3 already allows (T is unchecked). Under the default `loop.sync-red: human`, a lane syncing mid-task therefore halts for a human. D9 tells the lane so.
+A consequence the reviewer should see: with T's tests placed and red, the sync's commit gate is red on those tests by construction (the gate runs on the working tree). The run no longer spends T's budget, but the sync still commits only through a recorded known red (D4) with `--until T`, which check 3 already allows (T is unchecked). Under the default `loop.sync-red: human`, a lane syncing mid-task therefore halts for a human. D9 tells the lane so. The sync commit itself leaves those placed tests unstaged, which the authored-test lock refused until D11.
 
 *Alternative considered:* `_qualifying_merge_head` alone (the issue's ask, literally). Rejected: any edit staged or made during an open merge would then run unbudgeted for as long as the merge stays open, which is the gaming route budget-ticked-task D3 closed for working-tree ticks. A sync with a hand resolution stays the task's, exactly as the lock still reads it as implementing. So #367 with a hand-resolved conflict is not fixed by this change, by design; the docs and the release note say so (D10).
 
@@ -96,7 +96,7 @@ Any other red hidden in the same run still cannot reach READY or the target: REA
 
 In `_commit_grade_verdict`, after both marker rungs fail (under `task`: the `ci` rung; under `ready`: the `ci` then `unit` rungs), and only when the current branch names an active change: when `_pure_sync_head(root, branch)` is `H` and a `sync-red` row has `sync == H`, a `tree` equal ledger-blind to the checked `tree`, and its `known_red.until` unchecked in the staged `tasks.md`, allow with token `sync-red` and the line `gatedloop: known-red sync allowed — <tree> — ids <ids> stay red until task <N.M>; READY needs them green`. Otherwise the denial is today's, unchanged. `_check_commit_verdict` then applies the review condition to it as to any non-ledger token (a sync ticks no task, so it is a no-op).
 
-`hooks/gate-commit.sh` treats `sync-red` like `unit`: echo the allow line, run `gates tests check`, record usage. `templates/git-hooks/pre-commit` needs no change (amended after the 0.16 audit): it already echoes every allow line and branches only on `ledger`, so a `sync-red` verdict takes the lock and records usage as `marker` and `unit` do. Leaving it untouched also spares every adopter a `git-hook-refresh` prompt that would change nothing.
+`hooks/gate-commit.sh` treats `sync-red` like `unit`: echo the allow line, run `gates tests check` (which lets the started task's unstaged placed tests through on a pure sync, D11), record usage. `templates/git-hooks/pre-commit` needs no change (amended after the 0.16 audit): it already echoes every allow line and branches only on `ledger`, so a `sync-red` verdict takes the lock and records usage as `marker` and `unit` do. Leaving it untouched also spares every adopter a `git-hook-refresh` prompt that would change nothing.
 
 The audit: `_GreenCiMatcher.__init__` also indexes `sync-red` rows (they are written with `exit: 0`) in both modes, so `rows_for` matches the sync commit, raw or ledger-blind, and `_classify_gated_commit` classifies it by the row's session. `has_unscoped` already filters on `gate == "ci"`, so a `sync-red` row never vouches. `_unrecorded_commits` uses the same matcher and needs nothing else.
 
@@ -143,6 +143,24 @@ The implementer's "Halt situation | cause" table gains that row. No prompt names
 - README.md: the stopping-rule bullet says a sync's own runs are not a task's attempts; the `ci-at` bullet's neighbour gains one sentence on the known-red sync.
 - AUTOMATION.md: the budget row says sync runs are unbudgeted; a new row "A known-red sync commits only on its record" (`sync-attempt-charging` D4–D7).
 - `docs/candidates.md`: the failing-tests binding (D5).
+- SETUP.md's lock section also says that a pure sync commits with the started task's placed tests unstaged (D11), and that nothing else is exempt.
+
+### D11. The lock lets a pure sync commit with the started task's placed tests unstaged (amended after the 2.3 halt)
+
+D1 and `skills/tdd-apply/SKILL.md` have a lane leave the started task's placed tests unstaged through a sync, but the lock's condition 1 (`_lock_problems`, "every placed path is staged with exactly its placed blob") refuses any commit in that state with "task T's placed test is not staged — `git add <path>`", whatever the commit's verdict token: a plain green sync and a recorded known-red sync (D6) alike. Telling the lane to stage the tests instead would make the sync impure (D1 condition 4) and put T's tests into a commit that is not T's.
+
+In `_lock_problems`, condition 1, staged mode only (`at is None`), in the branch that today appends "placed test is not staged" (`have is None or _file_blob(root, path) == blob`), the problem is skipped when all four hold:
+
+1. `task` is the started task, `_current_task_after_handoff(rows)`;
+2. `_pure_sync_head(root, change)` is not `None` (D1, computed at most once per call, and only when a candidate path reaches this branch);
+3. the path is not staged: its index entry equals `HEAD`'s (`staged.get(path) == _tree_blobs(root, "HEAD").get(path)`, both absent counting as equal);
+4. its working-tree blob equals the placed blob (`_file_blob(root, path) == blob`).
+
+Nothing else changes. A placed path that is staged with any content other than its placed blob, or whose working-tree copy was edited, is refused with today's message; so is a placed path of any task other than the started one; so is every case with no open qualifying merge, or with anything in the working tree or index that is not the sync's own result (D1). Conditions 2 and 3 are untouched; the in-flight half already treats a pure sync as not implementing. The at-commit mode (`--ref`, the push check, the merge's head check, the forge status) is unchanged: it judges a head, and a change's head carries each finished task's tests, so a sync commit made mid-task is never the head those checks judge once the task commits.
+
+This holds for any pure sync, green or recorded known-red: the exemption is about which paths a sync commit may leave out, not about why the commit gate allowed it.
+
+*Alternative considered:* exempt only a commit whose verdict token is `sync-red`. Rejected: the same lane, the same placed tests and a green sync hit the same refusal, and the lock has no verdict token to read (the hooks call `gates tests check` separately). *Alternative considered:* stage the placed tests with the sync. Rejected: the sync stops being pure (D1 condition 4), so its gate runs are charged to T again, and T's tests land in a commit that is not T's (done ⟺ committed).
 
 ## Risks / Trade-offs
 
@@ -151,6 +169,7 @@ The implementer's "Halt situation | cause" table gains that row. No prompt names
 - [The 5-log rotation drops the red run's output before the verb runs] → A run never rotates away its own logs (D3), however many recipes it ran; only five later runs of the same gate can. Then the verb refuses and names re-running the commit gate; nothing is recorded on missing evidence.
 - [An agent reaches `accept-red` by indirection under `human`] → Layer 1's known residual (D8); the row is in the PR, and READY and the merge still need the full `ci` green.
 - [A mid-task sync halts under `human`] → By construction while the started task's tests are red (D1); the prompt says to sync before implementation edits or after the commit, and `agent` lets the lane record it.
+- [D11 lets a commit through with an authored test missing from it] → Only the started task's, only unedited and unstaged, only on a pure sync; the task's own commit still needs it staged at its placed blob, and every head check still needs it committed.
 - [Ids that are substrings of unrelated output lines] → The check is a sanity check, not proof (D5); a reviewer reads the ids.
 - [`merge-tree` unavailable (git < 2.38)] → `_sync_own_paths` already drops that candidate and fails closed, so a sync needing it is not pure and stays the task's, as today.
 - [`logs` on every `unit`/`ci`/`confirm` row grows the ledger] → One short path per run.
