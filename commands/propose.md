@@ -119,7 +119,7 @@ somewhere a human can grant it — this command is that somewhere.
       `gates plan record <name> --checker dry-run`: the shim runs the dry run itself and
       records its exit. A finding or a refusal ends the round: go to (f).
    e. **Full tier only: the authored-set review.** Dispatch the `convention-review`
-      agent in authored-set mode, told it is a **preflight** for `<name>`. A finding
+      agent in authored-set mode, told it is a **preflight** for `<name>`, its brief naming this worktree as `lane: <git rev-parse --show-toplevel>`. A finding
       against a test goes back to the test author for one revision of that task within
       the round (it ends with `gates tests handoff <name> --dry-run` again), then to one
       more review. Record the review's verdict with
