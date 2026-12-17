@@ -8708,6 +8708,45 @@ def _tests_check_ref(root: Path, args, m: dict | None = None) -> int:
     return 0
 
 
+def _merge_carries_authored(root: Path, held: list[str]) -> list[str]:
+    """merge-carries-authored D1/D2: the staged held paths that are NOT allowed.
+
+    While a live `gates merge <change>` record exists on a detached HEAD, staged
+    `authored/<change>/` paths whose blob equals the change branch's are carried by
+    the squash. Anything else (no record, dead pid, attached HEAD, another change's
+    path, altered content) stays refused. An unreadable record grants nothing."""
+    try:
+        rec = json.loads(_merge_state_path(root).read_text())
+        change = rec["change"]
+        pid = int(rec["pid"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return held
+    if not isinstance(change, str) or not change:
+        return held
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return held
+    except PermissionError:
+        pass
+    except OSError:
+        return held
+    if _current_branch(root) is not None:
+        return held
+    own = _state_rel(root, "authored", change) + "/"
+    refused = []
+    for path in held:
+        if not path.startswith(own):
+            refused.append(path)
+            continue
+        staged = _git(root, "rev-parse", f":{path}")
+        branch = _git(root, "rev-parse", f"refs/heads/{change}:{path}")
+        if (staged.returncode != 0 or branch.returncode != 0
+                or staged.stdout.strip() != branch.stdout.strip()):
+            refused.append(path)
+    return refused
+
+
 def _tests_check(m: dict, root: Path, args) -> int:
     if getattr(args, "ref", None):
         return _tests_check_ref(root, args, m)
@@ -8724,6 +8763,12 @@ def _tests_check(m: dict, root: Path, args) -> int:
             return 1
         prefix = _state_rel(root, "authored") + "/"
         held = [p for p in staged.stdout.splitlines() if p.startswith(prefix)]
+        carried = len(held)
+        held = _merge_carries_authored(root, held) if held else held
+        if carried and not held:
+            print(f"gatedloop: tests check — carried by the merge of this change "
+                  f"({carried} held path(s))")
+            return 0
         if held:
             print(f"gatedloop: tests check — {len(held)} held test path(s) staged with no "
                   "change branch checked out:", file=sys.stderr)
