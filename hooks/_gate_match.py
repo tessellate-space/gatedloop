@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -626,6 +627,9 @@ def _is_worktree_of(path: str, cwd: str) -> bool:
     )
 
 
+_BRACE_LIST = re.compile(r"\{[^{}]*(,|\.\.)[^{}]*\}")
+
+
 def _lexer_tokens(command: str) -> list[str]:
     lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
@@ -648,6 +652,12 @@ def reviewer_command_allowed(command: str, cwd: str = "") -> bool:
             return False
     except ValueError:
         return False
+    # Bash expands `$` and `{a,b}` after this parse, so a word carrying either
+    # is not the word the allowlist judged (harden-review-locks D1, D2).
+    for word in _lexer_tokens(command):
+        if ("$" in word and word != "${CLAUDE_PLUGIN_ROOT}/bin/gates") \
+                or _BRACE_LIST.search(word):
+            return False
     simple = _split_simple_commands(command)
     if not simple:
         return False
