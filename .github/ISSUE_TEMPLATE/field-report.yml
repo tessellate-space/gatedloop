@@ -38,7 +38,7 @@ body:
     id: command-or-gate
     attributes:
       label: Command or gate exercised
-      description: The `/gatedloop:*` or `/opsx:*` command, or the abstract gate name. The gate NAME only — never the command it maps to.
+      description: The `/gatedloop:*` command, the OpenSpec skill (`openspec-*`, or `/opsx:*` on 1.x), or the abstract gate name. The gate NAME only — never the command it maps to.
     validations:
       required: false
   - type: input

@@ -9,7 +9,7 @@
 <!-- How a reviewer exercises this change. Where relevant, contrast before/after:
      - Before: what wasn't possible / didn't work without this change
      - After: the exact commands to run and the expected result
-     e.g. `gates validate`, `/plugin install gatedloop`, `/opsx:propose <name>` -->
+     e.g. `gates validate`, `/plugin install gatedloop`, `/openspec-propose <name>` -->
 
 ## Output / screenshots
 

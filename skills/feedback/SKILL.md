@@ -69,7 +69,7 @@ an allowlist: if a datum is not named here, it is not collected.
 | Plugin version | the `version` field of the same `plugin.json` read in step 2 |
 | OpenSpec CLI version | `openspec --version` |
 | `gates` diagnostics | `gates validate` output; also `gates doctor` **if the installed `gates` provides it** — tolerate its absence, do not treat a missing `doctor` as an error |
-| The command or gate the report concerns | ask the reporter; record the `/gatedloop:*` or `/opsx:*` command name, or the abstract gate **name** (`ci`, `unit`, …) |
+| The command or gate the report concerns | ask the reporter; record the `/gatedloop:*` command, the OpenSpec skill (`openspec-*`) or `/opsx:*` command, or the abstract gate **name** (`ci`, `unit`, …) |
 | `.gates.yaml` **shape** | the gate **names** (the keys under `gates:`) and each surface's `name` + `match` glob — see the carve-out below |
 | OS / platform | `uname -sm` (or the platform equivalent) |
 
