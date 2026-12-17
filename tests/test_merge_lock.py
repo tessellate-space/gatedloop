@@ -47,7 +47,7 @@ class MergeLockTest(unittest.TestCase):
         self._tmp.cleanup()
 
     def _manifest(self, extra: str = "") -> dict:
-        m = gates._mini_yaml(BASE_MANIFEST + extra)
+        m = gates._parse_yaml_text(BASE_MANIFEST + extra)
         m["__root__"] = str(self.root)
         return m
 

@@ -91,7 +91,7 @@ class MergeStepNotRunTest(unittest.TestCase):
     def _merge_in_process(self, repo: MergeRepo) -> tuple[int, str]:
         """`gates merge` in this process, on a fake clock, so a busy lock's
         wait reaches its bound without waiting."""
-        m = gates._mini_yaml(repo.manifest)
+        m = gates._parse_yaml_text(repo.manifest)
         m["__root__"] = str(repo.primary)
         fake = FakeTime()
         out, err = io.StringIO(), io.StringIO()

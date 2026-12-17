@@ -24,15 +24,8 @@ BASE_MANIFEST = 'gatesVersion: 1\ngates:\n  ci: "true"\n'
 
 
 def _parsers():
-    """Both manifest parsers: the built-in fallback always, PyYAML when
-    importable. A regression in either corrupts validation for someone."""
-    out = [("mini", gates._mini_yaml)]
-    try:
-        import yaml
-        out.append(("pyyaml", yaml.safe_load))
-    except ImportError:
-        pass
-    return out
+    """The manifest parser, as (name, parse) pairs."""
+    return [("bundled", gates._parse_yaml_text)]
 
 
 class TestLoopTestAuthorValidation(unittest.TestCase):
@@ -111,7 +104,7 @@ class TestTestsIsAReviewOnlyTarget(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "docs").mkdir()
             (Path(tmp) / "docs" / "conventions.md").write_text(RULES_DOC)
-            m = gates._mini_yaml(MANIFEST_WITH_SURFACE)
+            m = gates._parse_yaml_text(MANIFEST_WITH_SURFACE)
             self.assertEqual(gates._errors(m, Path(tmp)), [])
 
     def test_rules_lists_tests_rules_when_no_surface_is_hot(self):

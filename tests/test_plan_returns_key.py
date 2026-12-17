@@ -31,8 +31,7 @@ class TestValidation(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_on_and_true_fail_naming_the_key_and_both_values(self):
-        # `on` is a boolean to PyYAML and a string to the zero-dependency parser;
-        # both must be refused.
+        # YAML reads `on` as a boolean and `off`/`yes` likewise; all must be refused.
         for value in ("on", "true", "off", "yes", "maybe"):
             with self.subTest(value=value):
                 r = self.validate(value)
@@ -86,7 +85,7 @@ class TestAdoptionCatalogue(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.plugin = Path(self._tmp.name) / "plugin"
         self.plugin.mkdir()
-        for name in ("bin", "adoption", ".claude-plugin", "schema", "rules"):
+        for name in ("bin", "vendor", "adoption", ".claude-plugin", "schema", "rules"):
             shutil.copytree(REPO / name, self.plugin / name)
 
     def status(self, version, loop_lines):
