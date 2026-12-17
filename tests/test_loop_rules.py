@@ -17,6 +17,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _plugin_copy import copy_shim  # noqa: E402
+
 REPO = Path(__file__).resolve().parent.parent
 GATES_SHIM = REPO / "bin" / "gates"
 LOOP_RULES = REPO / "rules" / "loop-rules.md"
@@ -61,7 +64,7 @@ def installed_plugin(rules_text):
     with tempfile.TemporaryDirectory() as tmp:
         plugin = Path(tmp) / "plugin-cache" / "gatedloop"
         (plugin / "bin").mkdir(parents=True)
-        shutil.copy(GATES_SHIM, plugin / "bin" / "gates")
+        copy_shim(plugin)
         if rules_text is not None:
             (plugin / "rules").mkdir()
             (plugin / "rules" / "loop-rules.md").write_text(rules_text)

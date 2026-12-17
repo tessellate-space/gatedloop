@@ -323,30 +323,6 @@ change. The interactive path SHALL remain listed; neither path is started unprom
 - **THEN** the brief does not offer the implementer for it and instead names the
   approval step that is missing
 
-### Requirement: The doctor preflight reports the optional YAML dependency
-
-`gates doctor` SHALL report whether PyYAML is importable. Its absence SHALL be an
-advisory warning, never a failure, because every gate, hook and dispatch decision works
-without it. The warning SHALL name what does need it and give an install hint that
-works under an externally managed Python.
-
-#### Scenario: PyYAML is present
-
-- **WHEN** `gates doctor` runs where PyYAML is importable
-- **THEN** it reports the dependency as ok
-
-#### Scenario: PyYAML is absent
-
-- **WHEN** `gates doctor` runs where PyYAML is not importable
-- **THEN** it warns that full schema inspection needs it, states that the loop and its
-  dispatch do not, and gives an install hint that does not rely on a plain
-  `pip install` into a system Python
-
-#### Scenario: The prerequisite is documented
-
-- **WHEN** an adopter reads the setup prerequisites
-- **THEN** PyYAML is listed as optional, with what it enables
-
 ### Requirement: Onboarding records the adoption decisions it covered
 
 When `gates-init` finishes, it SHALL record a decision for every adoption catalogue item
@@ -445,3 +421,22 @@ When `gates doctor` exits 78 at `/gatedloop:gates-init`'s first step and `uv` is
 
 - **WHEN** `gates doctor` exits 78 and the adopter declines the install
 - **THEN** the command says gatedloop cannot run without it and stops, with no `.gates.yaml` or rules-doc written
+
+### Requirement: The doctor preflight names the bundled YAML parser
+
+`gates doctor` SHALL report, as an ok row, the YAML parser the shim uses: the bundled PyYAML and its pinned version. It SHALL NOT report a system PyYAML or ask for one to be installed, because nothing in gatedloop needs one. When the bundled parser is missing from the plugin, the row SHALL warn, name the path it looked in and say to reinstall the plugin.
+
+#### Scenario: The bundled parser is present
+
+- **WHEN** `gates doctor` runs from an installed plugin
+- **THEN** it reports an ok `yaml` row naming the bundled PyYAML version, whether or not a system PyYAML is importable
+
+#### Scenario: The bundled parser is missing
+
+- **WHEN** `gates doctor` runs from a plugin copy whose bundled parser directory is absent
+- **THEN** the `yaml` row warns, naming the missing path and saying to reinstall the plugin, and the doctor still exits 0
+
+#### Scenario: The prerequisite is documented
+
+- **WHEN** an adopter reads the setup prerequisites
+- **THEN** they list Python and no YAML library, and say the plugin bundles its YAML parser

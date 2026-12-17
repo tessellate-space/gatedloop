@@ -32,7 +32,10 @@
 # "Allow GitHub Actions to create and approve pull requests". No required
 # approving review: this repo has one maintainer, and GitHub does not let an
 # account approve its own pull request. `requireApproval: true` still withholds
-# auto-merge, so every merge stays the maintainer's click.
+# auto-merge from change PRs, so every plan and code merge stays the
+# maintainer's click. The record job's follow-up PR is the exception: it only
+# writes down a merge already made, so it queues itself for squash auto-merge
+# ("Allow auto-merge" must be on in the repository settings).
 name: gatedloop
 
 on:
@@ -118,3 +121,10 @@ jobs:
           gh pr create --head "$branch" --base main \
             --title "$(git log -1 --format=%s)" \
             --body "Recorded by \`gates record-merged $GITHUB_SHA\`: the merge row and the archive of the change that commit merged."
+          # Bookkeeping only: the record restates a merge the maintainer already
+          # made, so it merges itself once its required status is green. The
+          # statuses above are already published, so the PR is usually mergeable
+          # now, and GitHub refuses auto-merge on a PR that is (`clean status`):
+          # merge it directly then, and queue auto-merge only while it is not.
+          gh pr merge "$branch" --squash --delete-branch \
+            || gh pr merge "$branch" --auto --squash --delete-branch

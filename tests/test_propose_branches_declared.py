@@ -54,7 +54,7 @@ def _init_repo(root: Path, manifest: str = BASE_MANIFEST) -> None:
 
 class TestManifestValidation(unittest.TestCase):
     def _validate(self, text: str) -> list[str]:
-        parsed = gates._mini_yaml(text)
+        parsed = gates._parse_yaml_text(text)
         with tempfile.TemporaryDirectory() as tmp:
             return gates._errors(parsed, Path(tmp))
 

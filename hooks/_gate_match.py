@@ -42,7 +42,9 @@ Stdlib only (`zero-dep-shim`); private, underscore-named helper -- not a
 from __future__ import annotations
 
 import json
+import os
 import shlex
+import subprocess
 import sys
 from pathlib import PurePosixPath
 
@@ -632,10 +634,40 @@ def _reviewer_flag_forbidden(arg: str) -> bool:
                for full, shortest in _REVIEWER_FORBIDDEN_FLAGS.items())
 
 
-def reviewer_command_allowed(command: str) -> bool:
+def _is_worktree_of(path: str, cwd: str) -> bool:
+    """Whether `path` is a worktree of the repository `cwd` is in, by
+    `git worktree list --porcelain`. No `cwd`, a failing git or a missing
+    git all mean no."""
+    if not cwd:
+        return False
+    try:
+        out = subprocess.run(
+            ["git", "-C", cwd, "worktree", "list", "--porcelain"],
+            capture_output=True, text=True,
+        )
+    except OSError:
+        return False
+    if out.returncode != 0:
+        return False
+    want = os.path.realpath(path)
+    return any(
+        os.path.realpath(line[len("worktree "):]) == want
+        for line in out.stdout.splitlines() if line.startswith("worktree ")
+    )
+
+
+def _lexer_tokens(command: str) -> list[str]:
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    return list(lexer)
+
+
+def reviewer_command_allowed(command: str, cwd: str = "") -> bool:
     """Whether `command` is made only of the reviewer's read commands. Anything
     the parse cannot vouch for (a newline, a redirection, a substitution, a
-    leading assignment or wrapper, an unparsable string) is denied."""
+    leading assignment or wrapper, an unparsable string) is denied. One leading
+    `cd <absolute path> &&` is accepted when the path is a worktree of the
+    repository `cwd` is in (reviewer-lane-cwd D2)."""
     if not command.strip() or "\n" in command or "`" in command or "$(" in command \
             or "<(" in command or ">(" in command:
         return False
@@ -649,6 +681,18 @@ def reviewer_command_allowed(command: str) -> bool:
     simple = _split_simple_commands(command)
     if not simple:
         return False
+    if simple[0][:1] == ["cd"]:
+        tokens = list(_lexer_tokens(command))
+        if len(tokens) < 3 or tokens[2] != "&&" or simple[0] != tokens[:2]:
+            return False
+        path = tokens[1]
+        if not path.startswith("/") or any(c in path for c in "$~*?["):
+            return False
+        if not _is_worktree_of(path, cwd):
+            return False
+        simple = simple[1:]
+        if not simple:
+            return False
     for toks in simple:
         prog = toks[0]
         if prog == "git":
@@ -671,7 +715,8 @@ def main(argv: list[str]) -> int:
         except Exception:
             data = {}
         command = ((data.get("tool_input") or {}).get("command")) or ""
-        print(f"allowed={1 if reviewer_command_allowed(command) else 0}")
+        cwd = data.get("cwd") or ""
+        print(f"allowed={1 if reviewer_command_allowed(command, cwd) else 0}")
         return 0
     if len(argv) != 2 or argv[1] not in _FALLBACK_SUBSTRINGS:
         kinds = ", ".join(sorted(_FALLBACK_SUBSTRINGS))

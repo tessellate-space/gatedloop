@@ -111,7 +111,7 @@ def _wait_for_lock(root: Path, holder_pid: int, wait_seconds: float) -> list[str
     started, released after `wait_seconds`; return the stderr lines."""
     held = _HeldLock(root, holder_pid, held_since=WALL_BASE - 192)
     fake = _FakeTime(wait_seconds, held.release)
-    m = gates._mini_yaml(MANIFEST_SERIALIZED_CI)
+    m = gates._parse_yaml_text(MANIFEST_SERIALIZED_CI)
     err = io.StringIO()
     try:
         with contextlib.redirect_stderr(err):
@@ -174,7 +174,7 @@ class TestWaitBound(unittest.TestCase):
             with mock.patch.object(gates.time, "monotonic", fake.clock), \
                  mock.patch.object(gates.time, "sleep", fake.sleep), \
                  contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
-                rc = gates.cmd_run(gates._mini_yaml(manifest), root, args)
+                rc = gates.cmd_run(gates._parse_yaml_text(manifest), root, args)
         finally:
             os.chdir(cwd)
         rows = [json.loads(line) for line in

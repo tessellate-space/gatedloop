@@ -218,6 +218,7 @@ def _generate() -> str:
         "documents": _document_keys(),
         "ledger_fields": list(shim.LEDGER_ROW_FIELDS),
         "ledger_row_version": shim.LEDGER_ROW_VERSION,
+        "yaml_parser": f"PyYAML {shim.BUNDLED_YAML_VERSION} (bundled)",
     }
     return _dumps(snapshot)
 
@@ -259,6 +260,12 @@ class ContractTest(unittest.TestCase):
         message = compare(json.loads(CONTRACT_PATH.read_text()), copy.deepcopy(generate()))
         if message:
             self.fail(message)
+
+    def test_the_snapshot_records_the_bundled_yaml_parser(self):
+        shim = _shim()
+        self.assertEqual(generate()["yaml_parser"], f"PyYAML {shim.BUNDLED_YAML_VERSION} (bundled)")
+        self.assertEqual(json.loads(CONTRACT_PATH.read_text())["yaml_parser"],
+                         f"PyYAML {shim.BUNDLED_YAML_VERSION} (bundled)")
 
     def test_the_snapshot_records_the_python_floor_exit_code(self):
         snapshot = json.loads(CONTRACT_PATH.read_text())

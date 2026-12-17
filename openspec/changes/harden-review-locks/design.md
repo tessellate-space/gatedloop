@@ -1,0 +1,88 @@
+# Design
+
+## Context
+
+See proposal.md for the three defects. The code they live in:
+
+- `hooks/_gate_match.py` `reviewer_command_allowed(command, cwd)` lexes with `shlex.shlex(command, posix=True, punctuation_chars=True)` and `whitespace_split = True` (`_lexer_tokens`), which removes quotes and backslash escapes but leaves `$`, `{` and `}` in the word. It already denies `` ` ``, `$(`, `<(`, `>(`, a newline and any redirection, and for the lane path any of `$ ~ * ? [`. `_reviewer_flag_forbidden` judges each word after `git <sub>` by its text. `_is_worktree_of(path, cwd)` compares `os.path.realpath(path)` with the `realpath` of each `worktree <path>` line of `git -C <cwd> worktree list --porcelain`, ignoring the rest of each entry.
+- `hooks/gate-reviewer-bash.sh` prints the denial as one double-quoted `echo` to stderr and exits 2.
+- `bin/gates` runs git with `text=True` and splits `--name-only` output on newlines in the readers listed under D5.
+
+In-flight work in the same files: `reviewer-lane-cwd` (complete, not yet archived) MODIFIES the review-provenance requirement "The reviewer cannot run commands outside a read-only set"; this change ADDS requirements instead, so the two deltas never touch the same block. `openspec-2-compat` edits `hooks/_gate_match.py` outside the reviewer section. `sync-attempt-charging` calls `_staged_diff_paths(root)`; its signature and return shape are unchanged here. Whichever lands second rebases textually.
+
+## Goals / Non-Goals
+
+**Goals:** a reviewer command is judged on the text bash will run; a lane path is judged on the directory bash will enter; every changed-file set that a lock or a surface selection reads holds plain paths.
+
+**Non-Goals:** glob characters (`* ? [`) and `~` in a reviewer's non-`cd` words (D2); the approval hash's `ls-tree` reader and the other readers D5 leaves alone; `git diff --name-status` readers; any change to what the reviewer may run when no expansion is involved.
+
+## Decisions
+
+### D1. Deny `$` in any word, except the one shim spelling
+
+In `reviewer_command_allowed`, after the redirection check and before `_split_simple_commands`, deny when any word of `_lexer_tokens(command)` contains `$` and is not exactly `${CLAUDE_PLUGIN_ROOT}/bin/gates`. Every form of expansion bash starts with `$` (`$x`, `${x}`, `$'…'` ANSI-C quoting, `$"…"` locale quoting, `$((…))`, `$(…)`), so one character covers them all, including in a word that is not a flag: `git diff $x` could expand to a flag too. The lexer drops single quotes, so `'$x'` (which bash would not expand) is denied as well; a reviewer has no reason to pass a literal `$`, and denying it costs nothing. The exception is compared against the whole word, so `${CLAUDE_PLUGIN_ROOT}/bin/gates` is accepted wherever it appears (as an argument it is a harmless path); `_REVIEWER_SHIM` still decides whether it is the program.
+
+Alternative rejected: expanding the word in Python and checking the result. The hook does not have the reviewer's environment, and a second shell parser is a second place to be wrong.
+
+### D2. Deny a brace list; leave globs and `~`
+
+Bash brace expansion runs before every other expansion and needs no `$`: `--{output=/p,stat}` becomes `--output=/p --stat`. Deny when any word matches `\{[^{}]*(,|\.\.)[^{}]*\}` (a `{`, then a `,` or `..`, then a `}`, with no brace between). That is a superset of what bash expands (bash also skips a quoted brace, which the lexer can no longer tell), so it only errs toward denial. `@{u}`, `HEAD@{1}` and `@{-1}` hold no `,` or `..` between their braces and stay allowed; `@{u}..HEAD` is not matched because `[^{}]*` cannot cross the `}`.
+
+Globs and `~` stay allowed in non-`cd` words. Pathname expansion replaces a word only with names of files that already exist in the working directory; producing `--output=x` needs a file of that name to be present, and the reviewer's own Bash cannot create one. Reviewers legitimately pass pathspecs such as `-- 'docs/*.md'`. `~` expands to a home path, never to a flag. Recording this boundary here is the point: a later change that finds a way to plant such a file reopens it.
+
+### D3. No `.` or `..` component in the lane path
+
+Deny the lane prefix when `"." in path.split("/")` or `".." in path.split("/")`, checked with the existing `$ ~ * ? [` test and before `_is_worktree_of`. Bash `cd` (without `-P`) collapses `..` against the text, `realpath` against the filesystem; with no dot component the two agree. A trailing `/` and a repeated `/` produce empty components and stay allowed, as both resolutions agree on them. Alternative rejected: resolving the path textually with `os.path.normpath` before `realpath` and comparing both. It is longer and still judges a spelling nobody needs; a brief names its lane as `git rev-parse --show-toplevel` prints it, which has no dot component.
+
+### D4. Read porcelain entries whole; skip `prunable` and `bare`
+
+`_is_worktree_of` splits `git worktree list --porcelain` stdout into entries on blank lines (`out.stdout.split("\n\n")`), and for each entry takes its lines; an entry counts only when it has a line starting `worktree `, no line equal to `bare`, and no line equal to `prunable` or starting `prunable `. The comparison of `realpath`s is unchanged. A prunable entry names a directory that is gone (any `cd` there would fail, or land in a directory that is no longer the worktree); a bare entry names a repository with no working tree, where `gates rules` would read no manifest of the lane.
+
+### D5. A `_nul_paths` helper and `-z` on five readers
+
+Add to `bin/gates`, directly above `_working_set_files`:
+
+```python
+def _nul_paths(text: str) -> list[str]:
+    """The paths of a git `-z` listing, in order: NUL-separated, never quoted."""
+    return [p for p in text.split("\0") if p]
+```
+
+With `-z`, git neither quotes nor escapes a path, and terminates each with NUL. The shim already decodes git output as text in the locale's encoding, which under the 3.15 floor is UTF-8 by default, so a `-z` path is the same `str` as the file's name on disk. Five readers change, each adding `-z` and replacing its newline split with `_nul_paths(<stdout>)`; every other line stays:
+
+| Reader | Command after the change | Why it matters |
+|---|---|---|
+| `_tests_check` (the `change is None` branch) | `git diff --cached --name-only -z --diff-filter=d` | the held-test lock (#400) |
+| `_working_set_files` | `git diff --name-only -z HEAD`, `git diff --name-only -z --staged`, `git ls-files -z --others --exclude-standard` | `gates surfaces`, `gates rules`, `unit` scoping, the working half of the change-level set |
+| `_merge_base_diff` | `git diff --name-only -z <merge-base>..HEAD` | the branch half of the change-level set: which `live-check` probes run |
+| `_staged_diff_paths` | `git diff --cached --name-only -z` | `ci` scoping |
+| `_merged_diff_for_confirm` | `git diff --name-only -z <tip> HEAD` | `confirm` scoping |
+
+The audit of the other readers, and why each is left alone:
+
+- `_approval_sha_ref` and `_BatchPlanReader` (`ls-tree -r`): they hash plan artifacts into the approval sha. Changing how they read paths changes the sha of any plan with a quoted artifact path and must change both readers together; a plan artifact path is OpenSpec's own (`proposal.md`, `specs/<capability>/spec.md`, kebab-case), so no such plan exists. Left for a change of its own if one ever does.
+- `_ledger_rows_at` and `_acceptance_rows_for` (`ls-tree -r --name-only` under the ledger prefixes): they read `.gatedloop/runs/<change>.jsonl`, named by a kebab-case change name.
+- `_active_changes_at` (`ls-tree -d --name-only`): change directory names, kebab-case.
+- `_merge_integrate`'s conflict list and emptiness check, step 6's emptiness check, and `_record_merged_plan`'s file count: display, emptiness or a count, never a path match.
+- `_push_merge_row` (the `git diff --name-only <named> <sha>` that accepts a named commit when every path between is a ledger or planning path): a quoted path matches neither test, so it refuses the base, the safe direction.
+- `_brief_acceptance_titles` (`ls-files`): a quoted acceptance file is not read, so its scenarios are reported missing, which fails loud rather than passing.
+- `--name-status` readers (staleness, dirty paths, plan drift): out of the issue's scope; their quoted path is reported, not used to pass a lock.
+
+### D6. The denial message
+
+`hooks/gate-reviewer-bash.sh`'s `echo` becomes, as printed:
+
+`gatedloop: the convention-review agent is read-only — this command is denied. Allowed: git diff, git show, git log, git status, gates rules, gates tests show (the shim as gates, ./bin/gates or ${CLAUDE_PLUGIN_ROOT}/bin/gates; to read another worktree of this repository, prefix the reads with cd <absolute worktree path> &&; any flags except --output, --ext-diff and --textconv; no redirection, no substitution, no $ expansion except ${CLAUDE_PLUGIN_ROOT}/bin/gates, no {a,b} brace list, no . or .. component in the cd path, no global git option such as -C or -c).`
+
+In the script's double-quoted string each `$` is written `\$`, as the existing `\${CLAUDE_PLUGIN_ROOT}` already is.
+
+### D7. Tests drive the real hook and the real shim
+
+Hook tests send `hooks/gate-reviewer-bash.sh` a `PreToolUse` payload on stdin with `CLAUDE_PLUGIN_ROOT` set to this repository and `GIT_*` stripped, through one shared helper, `tests/_reviewer_hook.py` (added by task 1.1), so the three new hook test modules do not each carry a copy; `tests/test_gate_reviewer_bash.py` and `tests/test_reviewer_lane.py` keep their own and are not rewritten. The denial message is pinned by one golden phrase, the whole added clause, in one test; the behaviour behind each limit is pinned by the allow/deny tests, not by the wording. Shim tests build real repositories, set `core.quotePath true` in each (a developer's global config may set it false, which would hide the defect), set `CLAUDECODE` explicitly, and run `bin/gates` as a subprocess; only `_merged_diff_for_confirm`, which runs inside `gates merge` after a squash, is called directly, through the module loader `tests/_plan_fixture.py` uses.
+
+## Risks / Trade-offs
+
+- [A reviewer prompt that passes a literal `$`] → none of the shipped prompts do (the shim spelling is the exception); a denied reviewer command ends with no verdict, which the loop already handles.
+- [The brace pattern denies a quoted `'{a,b}'`] → errs toward denial, by D2; no reviewer read needs one.
+- [`-z` and a non-UTF-8 locale] → the 3.15 floor runs in UTF-8 mode unless an adopter forces it off; the same decoding already applies to every other git read in the shim.
+- [Collision with `reviewer-lane-cwd`'s unarchived delta] → this change only ADDS requirements to `review-provenance`.

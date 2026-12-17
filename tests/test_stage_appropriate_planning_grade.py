@@ -240,8 +240,8 @@ class TestMalformedOpenspecYamlIsUnreadable(unittest.TestCase):
             (d / "proposal.md").write_text("plan\n")
             # A DIRECTORY at the `.openspec.yaml` path: `Path.exists()`
             # reports it present, but reading it raises `IsADirectoryError`
-            # -- a parse failure `_mini_yaml`'s permissive line-based parser
-            # can't paper over the way it would a merely-odd YAML string.
+            # -- a read failure no parser can paper over, unlike a merely-odd
+            # YAML string.
             (d / ".openspec.yaml").mkdir()
             _git(root, "add", "-A")
             path = _install_fake_openspec(Path(bin_tmp), FAKE_OPENSPEC_FAILS_ON_WRONG_CALL)
