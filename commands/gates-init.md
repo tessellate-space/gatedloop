@@ -7,7 +7,7 @@ tags: [workflow, setup, onboarding]
 
 Onboard the current project onto gatedloop in **one guided command**, covering the whole prerequisite chain rather than assuming most of it is already in place: it runs a doctor preflight, ensures the OpenSpec CLI and `openspec init --tools claude`, binds gates, captures conventions, offers permission scaffolding, then validates. The deliverable is the project's **seam** — the single `.gates.yaml` manifest plus the rules-doc it references. This is a guided fill-in-the-blanks, not a rewrite of the project, and every new step is decline-able so a project already set up moves through quickly.
 
-**Goal**: after this command, `gates validate` passes and the project is ready for `/opsx:propose` (OpenSpec authors the artifacts) → `/gatedloop:tdd-apply` (gatedloop runs the loop).
+**Goal**: after this command, `gates validate` passes and the project is ready for OpenSpec's `openspec-propose` skill (OpenSpec authors the artifacts) → `/gatedloop:tdd-apply` (gatedloop runs the loop).
 
 ---
 
@@ -92,11 +92,12 @@ the adopter to run it by hand.
 
 **First, guard against overwriting local edits — a stop-and-confirm gate, not a
 warning that proceeds regardless (design D7).** `openspec init --tools claude` (like
-`openspec update`) regenerates the files under `.claude/commands/opsx/` in place — no
-backup, no prompt — so a re-run can silently overwrite edits an adopter made to them.
-Before invoking it, check whether those generated files look locally modified:
+`openspec update`) regenerates the files it installed — `.claude/commands/opsx/` and the
+skills under `.claude/skills/` and `.agents/skills/` — in place, no backup, no prompt, so
+a re-run can silently overwrite edits an adopter made to them. Before invoking it,
+check whether those generated files look locally modified:
 ```bash
-git log --oneline -- .claude/commands/opsx/
+git log --oneline -- .claude/commands/opsx/ .claude/skills/ .agents/skills/
 ```
 More commits than the one that introduced them means someone edited them. If
 `.claude/` is untracked, treat the check as inconclusive rather than reporting a pass.
@@ -114,29 +115,36 @@ More commits than the one that introduced them means someone edited them. If
   - *Confirmed* → proceed.
 - **No local edits detected** → proceed without asking.
 
-**Then run the initializer** (unless it was declined above):
+**Before running it, read what it would change.** Run `gates openspec steps --json` and
+`openspec --version`. When `legacy_commands` is true and the version is 2.0.0 or later,
+say that the run deletes `.claude/commands/opsx/` and that gatedloop uses OpenSpec's
+skills instead, then proceed unless the local-edit rule above asks first.
+
+**Then run the initializer** (unless it was declined above): the `init` line the
+resolver printed.
 ```bash
-openspec init --tools claude    # creates openspec/ AND .claude/commands/opsx/*
+openspec init --tools claude --scope project   # 2.1 and later; 1.x and 2.0 take no --scope
 ```
+Say why `--scope project`: gatedloop runs agents in worktrees, in CI and on teammates'
+machines, and project-scoped skills are committed with the repository, so every one of
+them resolves the same version of the upstream step. `openspec init --tools claude`
+without it installs globally, which the check below also accepts.
 Running it is safe on a project that already has OpenSpec — it reconciles rather than
 clobbers untouched files — which is why first onboarding runs it (subject only to the
 gate above) instead of first testing whether OpenSpec was already initialized and
 stopping if not.
 
 **Completion condition — confirm the authoring half is really there.** OpenSpec
-authors the artifacts gatedloop's loop consumes; confirm the specific commands the
-prompts name actually resolve, not merely that a directory exists (adopters
-legitimately prune commands they have replaced):
+authors the artifacts gatedloop's loop consumes; confirm the steps the prompts name
+actually resolve, not merely that a directory exists:
 ```bash
-for c in explore propose apply sync archive; do
-  [ -f ".claude/commands/opsx/$c.md" ] || echo "missing: /opsx:$c"
-done
+gates openspec steps
 ```
-- **All five present** → the integration is complete; continue to gate binding.
-- **Any missing** → name exactly which, and report that the loop's prompts would
-  point at commands that do not resolve. If `openspec init` was declined above, this
-  is the expected consequence of that decline; otherwise re-run it and re-check. Do
-  not write a `.gates.yaml` while the authoring half is incomplete.
+- **Exit 0** → the integration is complete; continue to gate binding.
+- **Exit 1** → name each step and its remedy from the output, and report that the
+  loop's prompts would point at steps that do not resolve. If `openspec init` was
+  declined above, this is the expected consequence of that decline; otherwise re-run it
+  once and re-check. Never write a `.gates.yaml` while it exits 1.
 
 ### 2b. Select workflow schemas
 `openspec/config.yaml`'s `schema:` defaults to `spec-driven` from step 2 — fine for
@@ -300,7 +308,7 @@ confirming every entry. It runs on **every** onboarding pass, not only when aske
   adopted later; the pass is the only copy.
 - **Then offer the task-oracle line** (the `task-oracle` adoption item). Ask (AskUserQuestion)
   whether the plan should declare each task's oracle. On yes, the line that makes
-  `/opsx:propose` write the tags is:
+  OpenSpec's propose step write the tags is:
 
   > End each task line with its oracle tag: `[oracle: <gate>]` (red first on that gate),
   > `[oracle: <gate> characterization]` (green first) or `[oracle: none]` (no tests), where
@@ -525,7 +533,7 @@ gates validate
     will refuse to commit until `ci` is green, and that this is expected
     and does not block finishing onboarding.
 - Print the final manifest and a short next-steps note:
-  > `.gates.yaml` is valid. Run `/opsx:propose <change>` to author a change, then `/gatedloop:tdd-apply` to run the loop.
+  > `.gates.yaml` is valid. Run OpenSpec's `openspec-propose` skill (`/openspec-propose`; `/opsx:propose` on 1.x) to author a change, then `/gatedloop:tdd-apply` to run the loop.
 
 ## Guardrails
 - Never invent a gate command that doesn't correspond to a real target — leave it as a `# TODO` for the user rather than a command that will fail at gate time.
