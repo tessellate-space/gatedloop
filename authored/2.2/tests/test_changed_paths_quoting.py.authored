@@ -1,5 +1,4 @@
-"""Changed-path lists survive git's path quoting (change harden-review-locks,
-D5). Stdlib only, per `zero-dep-shim`."""
+"""Changed-file readers see plain paths for non-ASCII names (git `-z`)."""
 
 import importlib.machinery
 import importlib.util
@@ -20,7 +19,7 @@ gates:
   ci: "echo FULL-CI"
 surfaces:
   - name: src
-    paths: ["src/**"]
+    match: "src/**"
     live-check: "echo LIVE-SRC; exit 3"
     gates:
       ci: "echo SCOPED-CI"
@@ -36,10 +35,10 @@ def _env(**extra):
 
 def git(cwd, *args):
     return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True,
-                          text=True, env=_env()).stdout
+                          text=True, env=_env())
 
 
-def make_repo(tmp):
+def make_repo(tmp) -> Path:
     root = Path(tmp)
     git(root, "init", "-b", "main")
     git(root, "config", "core.quotePath", "true")
@@ -48,11 +47,16 @@ def make_repo(tmp):
     git(root, "config", "commit.gpgsign", "false")
     (root / ".gitignore").write_text(".gatedloop/\n")
     (root / ".gates.yaml").write_text(MANIFEST)
-    (root / "src").mkdir()
-    (root / "src" / "keep.py").write_text("X = 1\n")
     git(root, "add", "-A")
     git(root, "commit", "-m", "init")
     return root
+
+
+def write_src(root: Path, name="é.py") -> str:
+    p = root / "src" / name
+    p.parent.mkdir(exist_ok=True)
+    p.write_text("x = 1\n")
+    return f"src/{name}"
 
 
 def gates(root, *args):
@@ -60,51 +64,47 @@ def gates(root, *args):
                           capture_output=True, text=True)
 
 
-class ChangedPathQuoting(unittest.TestCase):
+class ChangedPathsQuoting(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = make_repo(self._tmp.name)
 
-    def test_untracked_selects_surface(self):
-        (self.root / "src" / "é.py").write_text("Y = 1\n")
-        out = gates(self.root, "surfaces").stdout
-        # fails if the untracked quoted path never matches `src/**`
-        self.assertTrue(any(l.startswith("src:") for l in out.splitlines()), out)
+    def test_untracked_path_selects_surface(self):
+        write_src(self.root)
+        r = gates(self.root, "surfaces")
+        self.assertTrue(any(l.startswith("src:") for l in r.stdout.splitlines()), r.stdout)
 
-    def test_staged_selects_surface_and_scopes_ci(self):
-        (self.root / "src" / "é.py").write_text("Y = 1\n")
-        git(self.root, "add", "src/é.py")
-        out = gates(self.root, "surfaces").stdout
-        self.assertTrue(any(l.startswith("src:") for l in out.splitlines()), out)
+    def test_staged_path_selects_surface_and_scopes_ci(self):
+        rel = write_src(self.root)
+        git(self.root, "add", rel)
+        r = gates(self.root, "surfaces")
+        self.assertTrue(any(l.startswith("src:") for l in r.stdout.splitlines()), r.stdout)
         ci = gates(self.root, "run", "ci")
-        text = ci.stdout + ci.stderr
-        # fails if a staged quoted path is lost and ci runs full
-        self.assertIn("ci[src]", text)
-        self.assertNotIn("ci[full]", text)
+        self.assertIn("ci[src]", ci.stdout + ci.stderr)
+        self.assertNotIn("ci[full]", ci.stdout + ci.stderr)
 
-    def test_branch_diff_runs_live_check(self):
+    def test_branch_diff_runs_surface_live_check(self):
         git(self.root, "checkout", "-b", "feat")
-        (self.root / "src" / "é.py").write_text("Y = 1\n")
-        git(self.root, "add", "src/é.py")
+        rel = write_src(self.root)
+        git(self.root, "add", rel)
         git(self.root, "commit", "-m", "add")
         r = gates(self.root, "run", "live-check")
-        # fails if the merge-base diff misses the quoted path so no probe runs
         self.assertIn("LIVE-SRC", r.stdout + r.stderr)
         self.assertEqual(r.returncode, 3)
 
     def test_merged_diff_for_confirm(self):
-        tip = git(self.root, "rev-parse", "HEAD").strip()
-        (self.root / "src" / "é.py").write_text("Y = 1\n")
-        runs = self.root / ".gatedloop" / "runs"
-        runs.mkdir(parents=True)
-        (runs / "x.jsonl").write_text("{}\n")
-        git(self.root, "add", "-f", "src/é.py", ".gatedloop/runs/x.jsonl")
-        git(self.root, "commit", "-m", "merged")
+        tip = git(self.root, "rev-parse", "HEAD").stdout.strip()
+        rel = write_src(self.root)
+        ledger = self.root / ".gatedloop" / "runs" / "x.jsonl"
+        ledger.parent.mkdir(parents=True, exist_ok=True)
+        ledger.write_text("{}\n")
+        git(self.root, "add", rel)
+        git(self.root, "add", "-f", ".gatedloop/runs/x.jsonl")
+        git(self.root, "commit", "-m", "merge")
         loader = importlib.machinery.SourceFileLoader("gates_shim_quoting", str(SHIM))
         mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
         loader.exec_module(mod)
-        # fails if the quoted path is returned as "src/\303\251.py"
         self.assertEqual(mod._merged_diff_for_confirm(self.root, "x", tip), (["src/é.py"], None))
 
 

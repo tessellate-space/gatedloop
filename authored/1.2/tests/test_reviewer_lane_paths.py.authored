@@ -1,7 +1,5 @@
-"""The reviewer's cd lane refuses dot components and non-worktrees (change
-harden-review-locks, D3/D4). Stdlib only, per `zero-dep-shim`."""
+"""The reviewer's `cd` lane: dot components, prunable and bare worktrees."""
 
-import json
 import os
 import shutil
 import subprocess
@@ -9,80 +7,71 @@ import tempfile
 import unittest
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parent.parent
-HOOK = REPO / "hooks" / "gate-reviewer-bash.sh"
-
-
-def _env():
-    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+from _reviewer_hook import call
 
 
 def git(cwd, *args):
-    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, env=_env())
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True,
+                          text=True, env=env)
 
 
 class LanePaths(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls._tmp = tempfile.TemporaryDirectory()
-        t = cls.tmp = Path(cls._tmp.name).resolve()
-        cls.main = t / "main"
+        cls.tmp = Path(cls._tmp.name).resolve()
+        cls.main = cls.tmp / "main"
         cls.main.mkdir()
         git(cls.main, "init", "-b", "main")
         git(cls.main, "config", "user.email", "t@example.com")
         git(cls.main, "config", "user.name", "T")
         git(cls.main, "config", "commit.gpgsign", "false")
-        (cls.main / "f.txt").write_text("x\n")
+        (cls.main / "a.txt").write_text("a\n")
         git(cls.main, "add", "-A")
         git(cls.main, "commit", "-m", "init")
-        cls.lane_b = t / "lane-b"
-        git(cls.main, "worktree", "add", str(cls.lane_b))
+        cls.lane_b = cls.tmp / "lane-b"
+        git(cls.main, "worktree", "add", "-b", "b", str(cls.lane_b), "main")
         (cls.lane_b / "sub").mkdir()
-        (t / "link").symlink_to(cls.lane_b / "sub")
-        cls.lane_gone = t / "lane-gone"
-        git(cls.main, "worktree", "add", str(cls.lane_gone))
+        cls.link = cls.tmp / "link"
+        os.symlink(cls.lane_b / "sub", cls.link)
+        cls.lane_gone = cls.tmp / "lane-gone"
+        git(cls.main, "worktree", "add", "-b", "gone", str(cls.lane_gone), "main")
         shutil.rmtree(cls.lane_gone)
-        cls.bare = t / "bare.git"
-        git(t, "clone", "--bare", str(cls.main), str(cls.bare))
-        cls.lane_x = t / "lane-x"
-        git(cls.bare, "worktree", "add", "-b", "x", str(cls.lane_x))
+        cls.bare = cls.tmp / "bare.git"
+        git(cls.tmp, "clone", "--bare", str(cls.main), str(cls.bare))
+        cls.lane_x = cls.tmp / "lane-x"
+        git(cls.tmp, "-C", str(cls.bare), "worktree", "add", "-b", "x", str(cls.lane_x))
 
     @classmethod
     def tearDownClass(cls):
         cls._tmp.cleanup()
 
-    def hook(self, cwd, command):
-        env = _env()
-        env["CLAUDE_PLUGIN_ROOT"] = str(REPO)
-        payload = {"agent_type": "convention-review", "tool_name": "Bash",
-                   "tool_input": {"command": command}, "cwd": str(cwd)}
-        return subprocess.run(["bash", str(HOOK)], input=json.dumps(payload), cwd=REPO,
-                              env=env, capture_output=True, text=True).returncode
-
     def test_denied_from_main(self):
-        t = self.tmp
-        for cmd in [f"cd {t}/link/.. && git diff",
-                    f"cd {self.lane_b}/. && git diff",
-                    f"cd {self.lane_b}/./ && git status",
-                    f"cd {self.lane_b}/sub/.. && git diff",
-                    f"cd {self.lane_gone} && git diff"]:
-            with self.subTest(cmd=cmd):
-                # fails if a dot component or a prunable entry reaches a non-worktree dir
-                self.assertEqual(self.hook(self.main, cmd), 2)
+        b = self.lane_b
+        for command in [
+            f"cd {self.tmp}/link/.. && git diff",       # symlink resolves into lane-b
+            f"cd {b}/. && git diff",
+            f"cd {b}/./ && git status",
+            f"cd {b}/sub/.. && git diff",
+            f"cd {self.lane_gone} && git diff",         # prunable entry
+        ]:
+            with self.subTest(command=command):
+                self.assertEqual(call(command, self.main).returncode, 2)
 
     def test_allowed_from_main(self):
-        for cmd in [f"cd {self.lane_b} && git diff", f"cd {self.lane_b}/ && git diff"]:
-            with self.subTest(cmd=cmd):
-                # fails if the real lane is refused
-                self.assertEqual(self.hook(self.main, cmd), 0)
+        for command in [f"cd {self.lane_b} && git diff", f"cd {self.lane_b}/ && git diff"]:
+            with self.subTest(command=command):
+                self.assertEqual(call(command, self.main).returncode, 0)
 
-    def test_bare_repository_refused(self):
-        # fails if the bare entry of the shared repository counts as a worktree
-        self.assertEqual(self.hook(self.lane_x, f"cd {self.bare} && git log -1"), 2)
+    def test_bare_repository_is_not_a_lane(self):
+        # fails if the bare entry of `git worktree list` counts as a worktree
+        r = call(f"cd {self.bare} && git log -1", self.lane_x)
+        self.assertEqual(r.returncode, 2)
 
-    def test_worktree_of_bare_allowed(self):
-        # fails if the bare/prunable filtering drops real worktrees
-        self.assertEqual(self.hook(self.lane_x, f"cd {self.lane_x} && git status"), 0)
+    def test_real_worktree_of_bare_repository_allowed(self):
+        r = call(f"cd {self.lane_x} && git status", self.lane_x)
+        self.assertEqual(r.returncode, 0)
 
 
 if __name__ == "__main__":
