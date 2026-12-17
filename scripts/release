@@ -257,7 +257,8 @@ def _snapshot_at(root, ref):
 
 def contract_breaking(root, tag):
     """(breaking entries, note): the public entries of the snapshot at `tag`
-    that `HEAD`'s no longer has, plus a raised ledger row version. Additions
+    that `HEAD`'s no longer has, plus a raised ledger row version and a changed
+    YAML parser (what a manifest means depends on it). Additions
     are never breaking. A side with no snapshot skips the comparison, said in
     the note, rather than reporting everything as removed."""
     old = _snapshot_at(root, tag)
@@ -273,6 +274,11 @@ def contract_breaking(root, tag):
     old_v, new_v = old.get("ledger_row_version"), new.get("ledger_row_version")
     if isinstance(old_v, int) and isinstance(new_v, int) and new_v > old_v:
         breaking.append(f"ledger row version raised from {old_v} to {new_v}")
+    new_parser = new.get("yaml_parser")
+    if new_parser:
+        old_parser = old.get("yaml_parser") or "PyYAML when importable, otherwise _mini_yaml"
+        if new_parser != old_parser:
+            breaking.append(f"YAML parser changed from {old_parser} to {new_parser}")
     return breaking, None
 
 

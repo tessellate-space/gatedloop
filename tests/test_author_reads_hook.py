@@ -53,7 +53,7 @@ class FastPathTest(unittest.TestCase):
         stub.write_text(f"#!/bin/sh\n: > '{self.sentinel}'\nexit 0\n")
         stub.chmod(0o755)
         self.plugin = self.tmp / "plugin"
-        for part in ("bin", "hooks"):
+        for part in ("bin", "hooks", "vendor"):
             shutil.copytree(REPO / part, self.plugin / part)
 
     def project(self, files: dict) -> Path:

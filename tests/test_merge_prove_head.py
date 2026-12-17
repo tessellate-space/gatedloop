@@ -141,7 +141,7 @@ class ProveHeadTest(unittest.TestCase):
         repo.prove_head()
         origin_before, head_before = repo.origin_main(), repo.head_state()
         held = HeldLock(repo.primary / ".git", "merge", os.getpid())
-        m = gates._mini_yaml(repo.manifest + "concurrency:\n  max-wait-seconds: 5\n")
+        m = gates._parse_yaml_text(repo.manifest + "concurrency:\n  max-wait-seconds: 5\n")
         m["__root__"] = str(repo.primary)
         fake = FakeTime()
         err = io.StringIO()

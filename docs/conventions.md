@@ -104,11 +104,14 @@ candidate.
 
 ### zero-dep-shim
 Applies to: code
-Rule: Keep `bin/gates` stdlib-only — never add a hard third-party runtime dependency.
+Rule: Keep `bin/gates` to the Python standard library plus its pinned, bundled parser (`vendor/pyyaml`): never add a runtime install or an unbundled third-party dependency.
 
-`bin/gates` uses only the Python standard library. YAML parsing falls back
-to the built-in minimal parser when PyYAML is absent; never introduce a hard
-third-party runtime dependency.
+`bin/gates` uses only the Python standard library and the PyYAML copy bundled
+under `vendor/pyyaml/`. The parser is bundled so every machine and every
+supported Python reads a manifest identically and an adopter installs nothing.
+It loads only through `_bundled_yaml()`, by path under a private module name,
+never from the system `yaml`; never introduce a runtime install or an
+unbundled third-party dependency.
 
 ### plugin-relative-paths
 Applies to: code
@@ -156,6 +159,15 @@ Rule: Keep every runtime asset inside the plugin directory — never read from o
 Every asset a component needs at runtime lives inside the plugin directory.
 No component reads from outside the plugin root (e.g. `~/.claude/`), and the
 manifests keep `plugin.json` in `.claude-plugin/` with all other dirs at root.
+
+### vendored-verbatim
+Applies to: code
+Rule: Keep every file under `vendor/` byte-identical to its pinned upstream release; change it only by the update procedure in its README, which updates its SHA256SUMS and the version pin together.
+
+`ci` checks the vendored files against their checksums and the version pin, so
+a hand edit fails it. Review checks that a diff under `vendor/` follows the
+procedure: a new version, new sums, new pinned hashes in the test, and the
+README updated.
 
 ### docs-follow-surface
 Applies to: tasks, code

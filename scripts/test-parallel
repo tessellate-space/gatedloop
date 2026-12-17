@@ -78,8 +78,10 @@ def run_module(path: Path) -> tuple[Path, int, str, float]:
     return path, out.returncode, out.stdout, time.monotonic() - start
 
 
-# A change to any of these can reach every module.
-EVERYTHING = ("bin/gates", "tests/_*.py", "schema/*", ".gates.yaml", "scripts/test-parallel")
+# A change to any of these can reach every module. `vendor/*` is the bundled
+# YAML parser: `*` crosses `/`, so every vendored file runs the whole suite.
+EVERYTHING = ("bin/gates", "tests/_*.py", "schema/*", ".gates.yaml", "scripts/test-parallel",
+              "vendor/*")
 
 
 def _git(*args: str) -> str | None:

@@ -121,13 +121,11 @@ class PlanTierTest(unittest.TestCase):
         self.assertEqual(self.high(doc), ["costly-oracle"])
         self.assertEqual(doc["signals"][4]["value"], ["1.2"])
 
-    def test_the_oracles_list_reads_alike_under_both_parsers(self):
+    def test_the_oracles_list_reads_from_the_manifest(self):
         text = BASE + SURFACES + preflight("    full-at:\n      oracles: [e2e, integration]\n")
         r = self.repo(manifest=text, tasks="- [ ] 1.1 Drive [oracle: integration]\n")
-        docs = [gates._plan_tier_doc(m, r.root, CHANGE)
-                for m in (gates._parse_yaml_text(text), gates._mini_yaml(text))]
-        self.assertEqual(docs[0], docs[1])
-        self.assertEqual(docs[0]["floor"], "full")
+        doc = gates._plan_tier_doc(gates._parse_yaml_text(text), r.root, CHANGE)
+        self.assertEqual(doc["floor"], "full")
 
     def test_a_threshold_override_from_the_manifest(self):
         tasks = "- [ ] 1.1 Edit `src/a.py` and `docs/a.md` [oracle: unit]\n"

@@ -59,7 +59,7 @@ loader = importlib.machinery.SourceFileLoader("gates_waiter", shim)
 spec = importlib.util.spec_from_loader(loader.name, loader)
 gates = importlib.util.module_from_spec(spec)
 loader.exec_module(gates)
-m = gates._mini_yaml((root / ".gates.yaml").read_text())
+m = gates._parse_yaml_text((root / ".gates.yaml").read_text())
 with gates._gate_lock(root, m, "ci", max_wait=120, priority=priority):
     with open(root / "order.log", "a") as f:
         f.write(name + "\n")
@@ -101,7 +101,7 @@ class LockPriorityTest(unittest.TestCase):
         self.root = Path(self._tmp.name)
         git(self.root, "init", "-q", "-b", "main")
         (self.root / ".gates.yaml").write_text(MANIFEST)
-        self.m = gates._mini_yaml(MANIFEST)
+        self.m = gates._parse_yaml_text(MANIFEST)
         self.m["__root__"] = str(self.root)
         self.held = None
         self.children: list[subprocess.Popen] = []

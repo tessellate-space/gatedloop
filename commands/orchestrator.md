@@ -84,7 +84,7 @@ first dispatch.
    that task, then the lane resumes. A halt whose detail begins `re-author` is
    routed the same way, in the lane's worktree: dispatch the `test-author` agent for
    each named task (it ends with `gates tests handoff <change> --task <N.M>`), then
-   the `convention-review` agent in authored-set mode over those tasks, then commit
+   the `convention-review` agent in authored-set mode over those tasks, its brief naming the lane as `lane: <the lane worktree's absolute path>`, then commit
    the holding area and the ledger's handoff rows alone on the change branch, then
    resume the lane. Every other cause goes to the user, with its detail.
 

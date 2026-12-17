@@ -23,6 +23,9 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _plugin_copy import copy_shim  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _usage_fixture import GATES_SHIM, REPO, env  # noqa: E402
 
 TEMPLATE = REPO / "templates" / "git-hooks" / "pre-commit"
@@ -35,7 +38,7 @@ def installed(version, manifest):
     with tempfile.TemporaryDirectory() as tmp:
         plugin, project = Path(tmp) / "plugin", Path(tmp) / "project"
         (plugin / "bin").mkdir(parents=True)
-        shutil.copy(GATES_SHIM, plugin / "bin" / "gates")
+        copy_shim(plugin)
         (plugin / "adoption").mkdir()
         shutil.copy(REPO / "adoption" / "catalog.json", plugin / "adoption" / "catalog.json")
         (plugin / "templates" / "git-hooks").mkdir(parents=True)
