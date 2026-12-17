@@ -2,21 +2,25 @@
 
 gatedloop ships the **process** (the loop, agents, skills, session brief, the `gates` shim). Your project provides the **bindings**. This document is the contract between them, and it covers both things gatedloop owns: **getting a project onto the loop** (`/gatedloop:gates-init` and this document) and **running it** (everything after). Onboarding is not a smaller version of the real product — setup friction is the main reason a project never reaches a working spec-driven loop at all, so it gets the same weight here as enforcement does.
 
-gatedloop does not author artifacts — OpenSpec does, through its own `/opsx:` commands, and keeps them current. gatedloop runs the gated loop over what they produce. That split is why the first prerequisite below is two things rather than one.
+gatedloop does not author artifacts — OpenSpec does, through its own `openspec-*` skills (`/opsx:` commands on OpenSpec 1.x), and keeps them current. gatedloop runs the gated loop over what they produce. That split is why the first prerequisite below is two things rather than one.
 
 ## Prerequisites
 
 1. **OpenSpec, initialized *with its Claude Code integration*:**
 
    ```bash
-   openspec init --tools claude     # creates openspec/ AND .claude/commands/opsx/*
+   openspec init --tools claude     # creates openspec/ and OpenSpec's authoring skills (1.x: also .claude/commands/opsx/*)
    ```
 
    Supported: OpenSpec `1.14.3` to `2.4.1`, on macOS or Linux (Windows is not supported; the hooks are bash). [`docs/stability.md`](./docs/stability.md) declares the range, and `gates doctor` warns outside it. OpenSpec's npm install needs Node.js 22.12+ from 1.16; the standalone binary doesn't. `gates openspec steps` reports whether OpenSpec's five authoring steps resolve for Claude Code (exit 0 when they all do).
 
-   Non-negotiable — the workflow is built around it. `openspec list --json` working proves the first half; `.claude/commands/opsx/` existing proves the second. Without the `--tools claude` half you get the CLI but no way to author a change, and the loop has nothing to consume. `/gatedloop:gates-init` checks both and offers to fix the second.
+   Non-negotiable — the workflow is built around it. `openspec list --json` working proves the first half; `gates openspec steps` exiting 0 proves the second. Without the `--tools claude` half you get the CLI but no way to author a change, and the loop has nothing to consume. `/gatedloop:gates-init` checks both and offers to fix the second.
 2. **A task runner** — any of `just` / `npm` / `make` / `cargo` / … You write the recipe bodies; gatedloop only calls their names.
 3. **Python 3.15+** for the `gates` shim; [How the shim finds its Python](#how-the-shim-finds-its-python) says where it looks. Python only: the plugin bundles its YAML parser (PyYAML 6.0.4, pure Python, nothing to install), and [How the shim reads YAML](#how-the-shim-reads-yaml) lists what that changes for a manifest written for a looser reader.
+
+#### OpenSpec 2.x
+
+OpenSpec 2.x installs skills (`openspec-explore`, `openspec-propose`, and so on) in place of the `/opsx:*` commands. `openspec init --tools claude` installs them globally unless you pass `--scope project`, which `/gatedloop:gates-init` does so that the project's skills are committed with it and every lane resolves the same ones; a global install is also accepted. `openspec update` on a 1.x project deletes `.claude/commands/opsx/`, which gatedloop no longer needs. `gates doctor`'s `openspec-skills` row checks that the five authoring steps resolve, and `gates openspec steps` prints how.
 
 #### How the shim finds its Python
 
@@ -105,11 +109,11 @@ The other case: gatedloop's commands, skills and session brief all appear, and i
 
 Adding gatedloop to an existing project with none of this yet — no OpenSpec, no `.gates.yaml`. One command per step, in order:
 
-1. `openspec init --tools claude` — creates `openspec/` and the `/opsx:` authoring commands. Prerequisite; nothing below works without it.
+1. `openspec init --tools claude` — creates `openspec/` and OpenSpec's authoring skills. Prerequisite; nothing below works without it.
 2. `/gatedloop:gates-init` — detects your task runner from the repo layout, proposes gates + surfaces, offers to write a starter conventions doc, and asks you to confirm anything it can't infer. Writes `.gates.yaml`.
 3. `gates validate` — confirms the manifest itself is well-formed (`gates-init` already runs this before finishing, but it's yours to re-run any time you hand-edit).
 4. `gates run ci` — confirms whether the gate you just bound currently passes on this project's actual code. `gates-init` runs this once automatically and reports the result either way: **red here is not a setup failure** — a brownfield project commonly binds a gate it doesn't pass yet, and that gap is often exactly why you're adopting gatedloop. The point of this step is that you find out *now*, from onboarding, rather than from a confusing refusal the first time `/gatedloop:tdd-apply` tries to commit.
-5. `/opsx:propose <change>` — author your first change (OpenSpec's job: proposal, specs, design, tasks).
+5. `/openspec-propose <change>` (`/opsx:propose` on 1.x) — author your first change (OpenSpec's job: proposal, specs, design, tasks).
 6. `/gatedloop:tdd-apply` — run the gated loop over it.
 
 Steps 2–4 are what `/gatedloop:gates-init` does end to end; running it once takes you from step 1 to step 5's starting line.
@@ -1254,7 +1258,7 @@ not read one.
 - **An epic archives after its children.** `gates discipline check-archive`, run by
   the hook at `openspec archive <change>`, keeps its merge check and also refuses
   while any child is not archived. It lists each open child with its state. That
-  covers `/opsx:archive` and `/gatedloop:archive`. `gates merge` and `gates
+  covers `openspec archive`, an `mv`/`git mv` archive move, `/gatedloop:archive` and the upstream archive skill. `gates merge` and `gates
   record-merged` run `openspec archive` themselves, outside the hook, but only for a
   change integrated from a branch named after it, and an epic never gets one.
 
@@ -1483,13 +1487,13 @@ Both ship in this plugin at `packs/bugfix/` and `packs/architecture/` (kept out 
 
 **Installed schemas have no upstream update path.** Whether bundled (`spec-driven`) or copied from the community catalog into `openspec/schemas/<name>/`, a schema is a snapshot at install time — there is no registry, no version pin, and no `openspec schema update` today. A later improvement to the schema you installed reaches you only by re-copying it (and re-applying any local fork changes by hand). This is an ecosystem-wide limitation, not a gatedloop gap.
 
-Editing `.claude/commands/opsx/*.md` is **not** supported. Those files are generated: `openspec update` regenerates them in place — no backup, no prompt — whenever the recorded version differs *or* the tool/workflow profile has drifted, and `openspec update --force` does so unconditionally. `/gatedloop:gates-init` warns once if it spots local edits there, but it cannot protect them.
+Editing the generated skills or `.claude/commands/opsx/*.md` is **not** supported. Those files are generated: `openspec update` regenerates them in place — no backup, no prompt — whenever the recorded version differs *or* the tool/workflow profile has drifted, and `openspec update --force` does so unconditionally. `/gatedloop:gates-init` warns once if it spots local edits there, but it cannot protect them.
 
 ## What gatedloop never touches
 
 Your task runner, application code, existing rules prose, secrets, and any project config outside `.gates.yaml`. Adoption is additive: one manifest, optionally a rules-doc. Removing the plugin leaves your project intact.
 
-It also holds no copy of OpenSpec's commands. `/opsx:*` is installed and maintained by OpenSpec; the one place gatedloop delegates to it — `/gatedloop:archive`, which adds the archive commit — adds a step and reproduces nothing.
+It also holds no copy of OpenSpec's skills or commands. They are installed and maintained by OpenSpec; the one place gatedloop delegates to it — `/gatedloop:archive`, which adds the archive commit — adds a step and reproduces nothing.
 
 ## Running headless
 
@@ -1545,7 +1549,7 @@ stalled there (issue #44). `gates doctor`'s `merge-checkpoint` row warns while
 your yes.
 
 **Archiving is out of scope for a headless run.** `/gatedloop:archive` delegates to
-`/opsx:archive`, which blocks on an interactive confirmation upstream owns — a wrapper
+OpenSpec's archive skill, which blocks on an interactive confirmation upstream owns — a wrapper
 can only be as unattended as the thing it wraps. If an automated pipeline genuinely
 needs to archive, call the OpenSpec CLI directly (`openspec archive <name> -y --json`,
 observed to complete in seconds) rather than routing through `/gatedloop:archive`.

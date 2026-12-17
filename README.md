@@ -14,7 +14,7 @@ It does not write the plan, and it does not deploy. [OpenSpec](https://github.co
 
 | Stage | Who does it | gatedloop's part |
 |---|---|---|
-| Intent, requirements, design | You, with OpenSpec (`/opsx:propose`) | None. It neither authors nor judges the plan. `/gatedloop:propose` only opens the pull request you review it in. |
+| Intent, requirements, design | You, with OpenSpec (`openspec-propose`) | None. It neither authors nor judges the plan. `/gatedloop:propose` only opens the pull request you review it in. |
 | **Plan approval** | A person, in the plan PR | Records the approval and pins it to the plan's content. Implementation cannot start without it, or after the plan is edited. |
 | **Implementation and testing** | The agent | The loop: tests written and locked first, then red, green, `ci`, convention review, one atomic commit per task. |
 | **Integration** | gatedloop, then a person | Proves the branch head, publishes the evidence, opens the PR or squashes. Stops wherever your declared process needs a person. |
@@ -61,14 +61,14 @@ You need Claude Code, the OpenSpec CLI (1.14.3 to 2.4.1, the range [`docs/stabil
 Start a new session, because hooks load at session start. Then, in the project you want to use it on:
 
 ```bash
-openspec init --tools claude    # OpenSpec's openspec/ directory and its /opsx:* commands
+openspec init --tools claude    # OpenSpec's openspec/ directory and its authoring skills
 /gatedloop:gates-init           # binds your real commands in .gates.yaml; ends only when ci is bound and gates validate passes
 ```
 
 Then take one small change through the loop:
 
 ```bash
-/gatedloop:propose add-a-small-thing    # /opsx:propose writes the plan; this opens the plan PR
+/gatedloop:propose add-a-small-thing    # OpenSpec's propose step writes the plan; this opens the plan PR
 # review the plan PR and merge it; then, on main:
 gates approval attest add-a-small-thing --pr <n>    # records the approval from the PR's approving review; commit what it writes
 /gatedloop:tdd-apply add-a-small-thing  # red, green, ci and review, one commit per task; then verify, live-check and the merge
@@ -105,7 +105,7 @@ flowchart TD
     idea(["An idea or an issue"])
 
     subgraph OS["OpenSpec: authoring"]
-        propose["/opsx:propose<br/>proposal, specs,<br/>design, tasks"]
+        propose["openspec-propose<br/>proposal, specs,<br/>design, tasks"]
         preflight["Optional plan loop<br/>plan review, preflight<br/>tests, adopted after approval"]
     end
 
@@ -187,11 +187,11 @@ gatedloop owns exactly two surfaces — getting a project onto the loop, and run
 
 | Piece | What it does |
 |---|---|
-| `/gatedloop:propose` | Authors a change through `/opsx:propose`, then adds the one step upstream leaves out: the branch, the commit and the pull request a human reviews the plan in. Implementation can't start until that plan is merged and approved. |
+| `/gatedloop:propose` | Authors a change through OpenSpec's `openspec-propose` skill, then adds the one step upstream leaves out: the branch, the commit and the pull request a human reviews the plan in. Implementation can't start until that plan is merged and approved. |
 | Plan approval | `gates approval attest <change>` writes the approval keys from the plan PR's `APPROVED` review (`--pr <n>`), or, under `approval.plan: self`, from the merge of the plan PR (`--merged <n>`: the forge's merger and merge time) or machine-side (`--local`). In pull-request mode under `self`, `gates record-merged` attests a merged `plan/<change>` PR itself, and re-attests a merged amendment whose `approved_sha` no longer matches. `gates handoff <change> [--json]` prints the payload a planner session sends the orchestrator, only once the plan is approved on the merge target. |
 | `/gatedloop:planner` and `/gatedloop:orchestrator` | Role commands for running planning and implementation in separate sessions. A planner authors and proposes in its own worktree, and sends `gates handoff`'s payload to the orchestrator only when it exits 0; it never dispatches, implements, merges or archives. The orchestrator is the only session that dispatches, merges and archives: it runs each handoff's `verify` before queueing, and rebuilds its queue from git, never from messages. Both are prompts over the shipped commands, with no code of their own, and each tells the agent to re-run it after a compaction. |
 | `/gatedloop:tdd-apply` | The loop: branch-per-change, red→green→gate→atomic-commit per task, then verify + live self-check + squash-merge. |
-| `/gatedloop:archive` | Delegates to `/opsx:archive`, then **commits the move** — upstream leaves it in the working tree, and a loop that ends "verified on main" cannot end dirty. |
+| `/gatedloop:archive` | Delegates to OpenSpec's `openspec-archive-change` skill, then **commits the move** — upstream leaves it in the working tree, and a loop that ends "verified on main" cannot end dirty. |
 | `/gatedloop:merge` | Integrates a finished change for a person: shows the acceptance brief, asks once, runs `gates merge <change>` and reports the step it ended on. `gates merge` does the whole `local-squash-merge` in code — prove the head, squash onto the target's tip, an unscoped `ci` on the merged tree, the merge row, the optional `confirm` gate, scoped per surface where declared, archive — and pushes once, only after every step passed. Under `integration.mode: pull-request` it proves the head the same way, pushes the branch, publishes its markers as `gatedloop/*` commit statuses (`gates marker publish`; `gates marker check-remote` verifies one; it is unstable, see `docs/stability.md`) and opens or updates the PR with the brief as its body, enabling squash auto-merge only where nothing the declared process names stands in the way. After the forge merges it, `gates record-merged <sha>` records the merge and archives the change in one local commit; under `approval.acceptance: self` the same commit records the owner's merge as the acceptance (`gates acceptance attest <change> --merged <pr>` is the same writer by hand). |
 | `test-author` agent | Writes every task's failing tests for a change before any of it is implemented (Sonnet), from the specs, the design, public interfaces and your `tests` rules — never from the implementation. Dispatched once per change by whoever dispatches the implementer; where the plan tags a task `[oracle: <gate>]`, `[oracle: <gate> characterization]`, `[oracle: <gate> preserve]` or `[oracle: none]`, the brief tells it so and the handoff refuses a contradiction, so the author never guesses a task's kind. A tag may also end `rewrites: <path>` to name the existing tests a task rewrites: the author reads exactly those files, from its brief, and no other existing test, and the authored-set review reads each rewrite's diff (`gates tests show --diff`). Its tests are locked, so the implementer can only make them pass on the task's oracle gate (`unit` by default) or send one back as a defect. The lock is checked at every commit by the commit hooks, which refuse held tests on any branch but their change's except in that change's own merge squash, verified again at the merge (`gates merge` step 1 runs `gates tests check --ref` on the head) and at the forge (`gates marker publish tests` posts a `gatedloop/tests` status branch protection can require). |
 | `tdd-implementer` agent | Runs the whole loop autonomously (Sonnet), resumable, halts-and-reports on ambiguity, **stops before the merge**. |
@@ -203,7 +203,7 @@ gatedloop owns exactly two surfaces — getting a project onto the loop, and run
 | `verify` skill | Spec→acceptance coverage + runs your acceptance suite. |
 | `gates` shim | Deterministically runs your gates/live-checks and computes which rules/probes apply to a diff, and keeps `openspec/config.yaml`'s artifact rules in sync with your conventions source. For a plan before approval, `gates plan check` reports what the handoff would refuse after it (tag problems, untagged tasks, rewrites of files absent at the base and on the change branch, added or retagged tasks an amendment left untested (`amendment-untested`, under `loop.plan-preflight: run`), approval files the declared `approval.plan` policy requires and the change lacks (`attest-absent`), and as an advisory that never fails it, a `rewrites:` path that doesn't look like a test; with `--against <ref>`, also each path the plan names that moved since the plan's base), and `gates tests brief --preflight`, `gates tests handoff --dry-run` and `gates tests show --preflight` let the test author work against a git-ignored preflight store, with the handoff's refusals and no ledger row; `gates plan save` snapshots that store onto its own branch, `gatedloop/preflight/<change>` (pushed with the plan branch, deleted when the change is archived), `gates tests adopt` writes its approved tests into the holding area after approval instead of authoring them again, and `gates plan restore` rebuilds it on another machine; `gates plan returned` records a send-back and `gates stats --plans` reports them. |
 
-Alongside, from OpenSpec: `/opsx:explore` (think), `/opsx:propose` (proposal + specs + design + tasks), `/opsx:apply` (walk a task list, ungated — `tdd-apply` is the gated one), `/opsx:sync` (push edited specs back), `/opsx:archive`, plus stores and schemas.
+Alongside, from OpenSpec: `openspec-explore` (think), `openspec-propose` (proposal + specs + design + tasks), `openspec-apply-change` (walk a task list, ungated — `tdd-apply` is the gated one), `openspec-sync-specs` (push edited specs back), `openspec-archive-change`, plus stores and schemas (`/opsx:*` on OpenSpec 1.x).
 
 The loop scales to N agents running concurrently in their own `git worktree`, one
 serialized merge lane in the primary checkout — see
@@ -249,26 +249,26 @@ This ladder scores *SDLC phases*, not the organisation.
 
 ## Install
 
-The quickstart above is the whole install. `openspec init` on its own gives you the CLI but no authoring commands, so `gates-init` checks for `.claude/commands/opsx/` and offers to fix it.
+The quickstart above is the whole install. `openspec init` on its own gives you the CLI but no authoring commands, so `gates-init` checks with `gates openspec steps` that the authoring steps resolve, as skills or as 1.x commands, and offers to fix it.
 
 ### Migrating from an earlier gatedloop
 
 | Was | Now |
 |---|---|
-| `/gatedloop:explore` | `/opsx:explore` |
-| `/gatedloop:propose` | `/gatedloop:propose` — same name; authoring is now `/opsx:propose`'s, and this command adds the plan PR |
-| `/gatedloop:archive` | `/gatedloop:archive` — same name, now a thin delegation to `/opsx:archive` plus the commit |
+| `/gatedloop:explore` | `openspec-explore` (`/opsx:explore` on 1.x) |
+| `/gatedloop:propose` | `/gatedloop:propose` — same name; authoring is now `openspec-propose`'s, and this command adds the plan PR |
+| `/gatedloop:archive` | `/gatedloop:archive` — same name, now a thin delegation to `openspec-archive-change` plus the commit |
 | `/gatedloop:harness-init` | `/gatedloop:gates-init` |
 | `.harness.yaml`, `harnessVersion` | `.gates.yaml`, `gatesVersion` |
 | `harness` (the `bin/` shim) | `gates` |
 
-Run `openspec init --tools claude` once if you don't already have the `/opsx:` commands. The upstream versions are *newer* than the copies they replace: they support `--store`, resolve paths from the CLI rather than assuming `openspec/changes/<name>/`, and add `/opsx:sync`, which had no gatedloop equivalent at all.
+Run `openspec init --tools claude` once if you don't already have OpenSpec's authoring skills. The upstream versions are *newer* than the copies they replace: they support `--store`, resolve paths from the CLI rather than assuming `openspec/changes/<name>/`, and add `openspec-sync-specs`, which had no gatedloop equivalent at all.
 
 The `harness`/`.harness.yaml` names no longer work at all: `bin/harness` is gone, and a `.harness.yaml` (or `harnessVersion` key) fails validation like any other malformed manifest. Rename to `gates`/`.gates.yaml`/`gatesVersion` if you haven't already.
 
 ### Customising how artifacts are authored
 
-Fork the schema — `openspec schema fork <source> <name>` — and point `openspec/config.yaml` at it. Editing `.claude/commands/opsx/*.md` is not supported: those files are generated, and `openspec update --force` (or any version bump) regenerates them in place with no backup and no prompt.
+Fork the schema — `openspec schema fork <source> <name>` — and point `openspec/config.yaml` at it. Editing the generated skills or `.claude/commands/opsx/*.md` is not supported: those files are generated, and `openspec update --force` (or any version bump) regenerates them in place with no backup and no prompt.
 
 ### Choosing a workflow pack
 
