@@ -122,5 +122,9 @@ jobs:
             --title "$(git log -1 --format=%s)" \
             --body "Recorded by \`gates record-merged $GITHUB_SHA\`: the merge row and the archive of the change that commit merged."
           # Bookkeeping only: the record restates a merge the maintainer already
-          # made, so it merges itself once its required status is green.
-          gh pr merge "$branch" --auto --squash --delete-branch
+          # made, so it merges itself once its required status is green. The
+          # statuses above are already published, so the PR is usually mergeable
+          # now, and GitHub refuses auto-merge on a PR that is (`clean status`):
+          # merge it directly then, and queue auto-merge only while it is not.
+          gh pr merge "$branch" --squash --delete-branch \
+            || gh pr merge "$branch" --auto --squash --delete-branch
