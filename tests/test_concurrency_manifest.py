@@ -25,7 +25,7 @@ BASE_MANIFEST = 'gatesVersion: 1\ngates:\n  ci: "true"\n  unit: "true"\n'
 
 class TestConcurrencyValidation(unittest.TestCase):
     def _validate(self, text: str) -> list[str]:
-        parsed = gates._mini_yaml(text)
+        parsed = gates._parse_yaml_text(text)
         with tempfile.TemporaryDirectory() as tmp:
             return gates._errors(parsed, Path(tmp))
 
@@ -63,15 +63,10 @@ class TestConcurrencyValidation(unittest.TestCase):
         )
 
     def test_max_wait_seconds_must_be_a_positive_integer(self):
-        """lock-and-ledger-hygiene D2: the wait bound is validated by both
-        parsers' output -- a zero, negative, fractional, boolean or string
+        """lock-and-ledger-hygiene D2: the wait bound is validated from the
+        parser's output -- a zero, negative, fractional, boolean or string
         bound would disable or nonsense the bound the loop relies on."""
-        parsers = [("mini_yaml", gates._mini_yaml)]
-        try:
-            import yaml
-            parsers.append(("pyyaml", yaml.safe_load))
-        except ImportError:
-            pass
+        parsers = [("bundled", gates._parse_yaml_text)]
         cases = (("480", True), ("0", False), ("1.5", False), ("true", False),
                  ('"480"', False))
         for parser_name, parse in parsers:

@@ -27,7 +27,7 @@ BASE = 'gatesVersion: 1\ngates:\n  ci: "true"\n'
 
 
 def _loop_errors(loop_block):
-    m = gates._mini_yaml(BASE + loop_block)
+    m = gates._parse_yaml_text(BASE + loop_block)
     with tempfile.TemporaryDirectory() as tmp:
         return [e for e in gates._errors(m, Path(tmp)) if "loop" in e]
 

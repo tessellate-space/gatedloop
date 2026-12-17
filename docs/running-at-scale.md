@@ -157,6 +157,7 @@ jobs:
           gates marker publish ci --sha "$(git rev-parse HEAD)"   # the follow-up PR's required status; only after the push
           gates marker publish tests --sha "$(git rev-parse HEAD)"
           gh pr create --head "$branch" --base main --title "$(git log -1 --format=%s)" --body "Recorded by \`gates record-merged $GITHUB_SHA\`."
+          gh pr merge "$branch" --auto --squash --delete-branch   # optional: the record merges itself once green
 ```
 
 Notes on the sample:
@@ -171,8 +172,10 @@ Notes on the sample:
   `gatedloop/record-merged-<sha>` branch, which names no change, so when it merges and
   this job runs again, `record-merged` skips it. A PR opened with the workflow's token
   triggers no new workflow run, so the job publishes that branch's `gatedloop/ci` and
-  `gatedloop/tests` itself.
-  Where your protection lets this job push to `main`, replace the last step with
+  `gatedloop/tests` itself. The follow-up only restates a merge a person already made, so
+  the sample queues it for squash auto-merge (allow auto-merge in the repository
+  settings); drop that line to merge each record by hand.
+  Where your protection lets this job push to `main`, replace the last two steps with
   `git push origin HEAD:main`.
 - **`gatedloop/live-check`** is published by `gates merge` from where the lane ran. To
   require it from CI as well, run `gates run live-check && gates marker publish

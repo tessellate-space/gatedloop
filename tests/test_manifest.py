@@ -50,32 +50,34 @@ class TestProseRulesWithColons(unittest.TestCase):
     """A prose rule containing a colon must stay a string.
 
     Inline prose is a documented alternative to rule-ids, and prose routinely
-    contains colons. The stdlib fallback only runs when PyYAML is absent, so a
-    regression here corrupts for adopters while working for the author.
+    contains colons. The one parser must keep it a string, since a prose rule
+    reinterpreted as a mapping would be dropped from the review.
     """
 
     def test_block_list_prose_rule_is_a_string(self):
-        rules = gates._mini_yaml(BLOCK_LIST)["surfaces"][0]["rules"]
+        rules = gates._parse_yaml_text(BLOCK_LIST)["surfaces"][0]["rules"]
         self.assertEqual(rules, [PROSE])
         for item in rules:
             self.assertNotIsInstance(item, dict, "prose rule was reinterpreted as a mapping")
 
     def test_inline_flow_prose_rule_is_a_string(self):
-        rules = gates._mini_yaml(FLOW_LIST)["surfaces"][0]["rules"]
+        rules = gates._parse_yaml_text(FLOW_LIST)["surfaces"][0]["rules"]
         self.assertEqual(rules, [PROSE])
 
-    def test_fallback_agrees_with_pyyaml(self):
-        try:
-            import yaml
-        except ImportError:
-            self.skipTest("PyYAML not importable; fallback is the only parser here")
+    def test_both_forms_parse_to_the_same_manifest(self):
+        want_rules = [PROSE]
         for name, text in (("block", BLOCK_LIST), ("flow", FLOW_LIST)):
             with self.subTest(form=name):
-                self.assertEqual(gates._mini_yaml(text), yaml.safe_load(text))
+                parsed = gates._parse_yaml_text(text)
+                self.assertEqual(parsed, {
+                    "gatesVersion": 1,
+                    "gates": {"ci": "true"},
+                    "surfaces": [{"name": "all", "match": "**", "rules": want_rules}],
+                })
 
     def test_genuine_block_list_mapping_still_parses_as_mapping(self):
         """Guard against the naive fix: `- name: all` must remain a mapping."""
-        surfaces = gates._mini_yaml(BLOCK_LIST)["surfaces"]
+        surfaces = gates._parse_yaml_text(BLOCK_LIST)["surfaces"]
         self.assertIsInstance(surfaces[0], dict)
         self.assertEqual(surfaces[0]["name"], "all")
         self.assertEqual(surfaces[0]["match"], "**")
@@ -85,7 +87,7 @@ class TestShippedTemplate(unittest.TestCase):
     """`gates init` drops this file; `gates validate` must then pass."""
 
     def test_shipped_template_validates(self):
-        parsed = gates._mini_yaml(TEMPLATE.read_text())
+        parsed = gates._parse_yaml_text(TEMPLATE.read_text())
         with tempfile.TemporaryDirectory() as tmp:
             errs = gates._errors(parsed, Path(tmp))
         self.assertEqual(errs, [], f"shipped template does not validate: {errs}")
@@ -126,14 +128,14 @@ class TestVersionKey(unittest.TestCase):
 
     def test_harness_version_key_no_longer_validates(self):
         legacy = BLOCK_LIST.replace("gatesVersion: 1", "harnessVersion: 1")
-        parsed = gates._mini_yaml(legacy)
+        parsed = gates._parse_yaml_text(legacy)
         with tempfile.TemporaryDirectory() as tmp:
             errs = gates._errors(parsed, Path(tmp))
         self.assertIn("gatesVersion must be 1", errs)
 
     def test_wrong_version_number_still_rejected(self):
         bad = BLOCK_LIST.replace("gatesVersion: 1", "gatesVersion: 2")
-        parsed = gates._mini_yaml(bad)
+        parsed = gates._parse_yaml_text(bad)
         with tempfile.TemporaryDirectory() as tmp:
             errs = gates._errors(parsed, Path(tmp))
         self.assertIn("gatesVersion must be 1", errs)
@@ -145,7 +147,7 @@ class TestRuleIdHeadingResolution(unittest.TestCase):
     dangling id mentioned only in another section's prose must fail loud."""
 
     def _manifest(self, rule_id):
-        return gates._mini_yaml(f"""\
+        return gates._parse_yaml_text(f"""\
 gatesVersion: 1
 gates:
   ci: "true"
@@ -192,7 +194,7 @@ conventions:
         manifest_path = REPO / ".gates.yaml"
         if not manifest_path.exists():
             self.skipTest("no .gates.yaml at repo root")
-        m = gates._mini_yaml(manifest_path.read_text())
+        m = gates._parse_yaml_text(manifest_path.read_text())
         errs = gates._errors(m, REPO)
         self.assertEqual(errs, [], f"repo's own manifest failed to validate: {errs}")
 
@@ -204,7 +206,7 @@ class TestIntegrationField(unittest.TestCase):
     manifest with or without it."""
 
     def _validate(self, text: str) -> list[str]:
-        parsed = gates._mini_yaml(text)
+        parsed = gates._parse_yaml_text(text)
         with tempfile.TemporaryDirectory() as tmp:
             return gates._errors(parsed, Path(tmp))
 
@@ -248,7 +250,7 @@ class TestAcceptanceMatchBlock(unittest.TestCase):
     scenarios live -- the only thing the shim knows about them."""
 
     def _validate(self, text: str) -> list[str]:
-        parsed = gates._mini_yaml(text)
+        parsed = gates._parse_yaml_text(text)
         with tempfile.TemporaryDirectory() as tmp:
             return gates._errors(parsed, Path(tmp))
 
@@ -296,7 +298,7 @@ surfaces:
 """
 
     def _validate(self, text: str) -> list[str]:
-        parsed = gates._mini_yaml(text)
+        parsed = gates._parse_yaml_text(text)
         with tempfile.TemporaryDirectory() as tmp:
             return gates._errors(parsed, Path(tmp))
 

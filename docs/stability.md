@@ -41,7 +41,9 @@ fails when the code and that file disagree, so no change to it lands unreviewed:
 - the top-level keys of `.gates.yaml`;
 - the top-level keys of `gates handoff --json`, `gates stats --json` and
   `gates approval check --json`;
-- the ledger row fields, and the row version `v`.
+- the ledger row fields, and the row version `v`;
+- the YAML parser the shim reads every file with, and its version (`yaml_parser` in
+  `tests/contract.json`): a change of either ships under `### Breaking`.
 
 Three things outside that file are covered too: the `tasks.md` oracle tag syntax
 (`[oracle: <gate>]`, `[oracle: <gate> characterization]`, `[oracle: none]`, from

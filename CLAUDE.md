@@ -7,13 +7,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 gatedloop is a **Claude Code plugin**, not an application. Its deliverable is prompt
 assets (commands, skills, agents), hook scripts, and one Python shim. There is no
 build step, no package manager and no dependency install. "Editing the product"
-means editing markdown prompts, `hooks/*.sh`, or `bin/gates`.
+means editing markdown prompts, `hooks/*.sh`, or `bin/gates`. The one vendored
+dependency is `vendor/pyyaml/`, the YAML parser the shim reads every file with,
+kept byte-identical to its pinned upstream release.
 
 The one exception is `tests/` — a stdlib-only `unittest` suite covering the shim
 (`bin/gates`) and the hook scripts, which it drives with real git repositories and
-worktrees. It began with `_mini_yaml`, a *conditional* code path (it runs only where
-PyYAML is absent), so a defect there is invisible to anyone whose machine has PyYAML
-and corrupts silently for everyone whose machine does not. Branching Python is
+worktrees. It began with the manifest parser, whose branching code
+was where a silent defect hid. Branching Python is
 unit-tested; prompts are not. Tests set `CLAUDECODE` explicitly rather than inheriting
 it, so they behave the same locally and in CI.
 
@@ -196,9 +197,9 @@ fails on drift. The load-bearing ones:
 - **stack-agnostic-prompts** — no project-specific tool name (pytest, npm test,
   keycloak, shadcn, …) may appear in a shipped prompt. All invocation goes through
   `gates run <gate>`. This is the single most important rule in the repo.
-- **zero-dep-shim** — `bin/gates` is stdlib-only. PyYAML is used *if importable*,
-  otherwise `_mini_yaml` (a minimal parser for the manifest subset) handles it.
-  Never add a hard third-party runtime dependency.
+- **zero-dep-shim** — `bin/gates` is the Python standard library plus its pinned,
+  bundled parser (`vendor/pyyaml`), loaded only through `_bundled_yaml()`. Never add a
+  runtime install or an unbundled third-party dependency.
 - **plugin-relative-paths** — reference bundled files via `${CLAUDE_PLUGIN_ROOT}`,
   never an absolute path or a `../` escape (the plugin dir is copied to a cache on
   install).
@@ -213,6 +214,8 @@ fails on drift. The load-bearing ones:
   explicit message. Never silently skip.
 - **self-contained-plugin** — nothing reads from outside the plugin root;
   `plugin.json` stays in `.claude-plugin/`, everything else at root.
+- **vendored-verbatim** — every file under `vendor/` stays byte-identical to its pinned
+  upstream release; change it only by the update procedure in its README.
 
 ### The rejection test (scope arbiter)
 

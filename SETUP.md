@@ -16,7 +16,7 @@ gatedloop does not author artifacts — OpenSpec does, through its own `/opsx:` 
 
    Non-negotiable — the workflow is built around it. `openspec list --json` working proves the first half; `.claude/commands/opsx/` existing proves the second. Without the `--tools claude` half you get the CLI but no way to author a change, and the loop has nothing to consume. `/gatedloop:gates-init` checks both and offers to fix the second.
 2. **A task runner** — any of `just` / `npm` / `make` / `cargo` / … You write the recipe bodies; gatedloop only calls their names.
-3. **Python 3.15+** for the `gates` shim; [How the shim finds its Python](#how-the-shim-finds-its-python) says where it looks. No required third-party dependencies; PyYAML is optional and enables full schema inspection. Every gate, hook and the loop's dispatch decision (`gates schema dispatch`) work without it — the shim falls back to a built-in minimal parser for the manifest (a `.gates.json` manifest needs nothing either way) and to a scoped reader for the two schema keys dispatch needs. Only `gates schema inspect`, which parses a whole third-party `schema.yaml`, requires it. `gates doctor` reports whether it is importable. To install: `python3 -m pip install --user pyyaml`, or `pipx`/`uv` if your Python is externally managed (PEP 668), where a plain `pip install` is refused.
+3. **Python 3.15+** for the `gates` shim; [How the shim finds its Python](#how-the-shim-finds-its-python) says where it looks. Python only: the plugin bundles its YAML parser (PyYAML 6.0.4, pure Python, nothing to install), and [How the shim reads YAML](#how-the-shim-reads-yaml) lists what that changes for a manifest written for a looser reader.
 
 #### How the shim finds its Python
 
@@ -30,6 +30,56 @@ gatedloop does not author artifacts — OpenSpec does, through its own `/opsx:` 
 `gates doctor` names the one it found. The quickest install is `uv python install 3.15`; python.org and Homebrew work too. macOS's `/usr/bin/python3` is older than the floor, so a Mac with no other Python needs one of these. If none is found, the shim exits `78` with a message that says where it looked and how to install one; `/gatedloop:gates-init` offers the install.
 
 The `gates` command itself needs no setup: the plugin's `bin/` directory is added to the Bash tool's PATH automatically while gatedloop is enabled, so `gates …` just works once the plugin is installed. Where that injection is missing, gatedloop's SessionStart hook adds a fallback PATH entry (see "Troubleshooting: the plugin is active but `gates` is not found" below).
+
+#### How the shim reads YAML
+
+The shim reads every YAML file (`.gates.yaml`, `openspec/config.yaml`, `.openspec.yaml`, a schema's `schema.yaml`) with one parser: the PyYAML 6.0.4 copy under `vendor/pyyaml/`, loaded by path under a private name, so a `yaml` on your machine is neither used nor disturbed. Earlier releases read a manifest with a minimal built-in parser when PyYAML was absent. These are the differences for a file that parser read:
+
+| Written | The minimal parser read | Now |
+|---|---|---|
+| multi-line `[...]` flow list | a string plus a stray key | the list |
+| `surfaces:` with `- ` items at column 0 | `surfaces: None` (all dropped) | every surface |
+| `context: \|` block, then `rules:` | `context: '\|'`, everything after it dropped | both read |
+| `cmd: make test#1` | `make test` | `make test#1` |
+| `created: 2026-12-16`, an unquoted timestamp | strings | `date` / `datetime` |
+| plain multi-line values, `\t`/`''` escapes, anchors, `---` | wrong or dropped | as YAML |
+| **Stops parsing** (one line naming the position) | | |
+| a tab in indentation, or after `key:` | read leniently | parse error: indent with spaces |
+| `match: **/*.py`, `match: [*.md, docs/**]` (a glob starting with `*`) | the glob | parse error: YAML reads `*` as an alias |
+| `match: !vendor/**` | the glob | parse error: YAML reads `!` as a tag |
+| `ci: npm test && echo "status: ok"`, `ci: make test:` (`: ` or a trailing `:` inside a value) | the command | parse error: mapping values are not allowed here |
+| `ci: [ -f Makefile ] && make test`, `ci: &&true` | the command | parse error: an anchor (`&`) inside a flow list or at the start |
+| `ci: "make" test`, `ci: 'make' test` | the command | parse error: the quote ends the value |
+| a value starting with `@`, `%` or a backtick | the value | parse error: reserved character |
+| `ci: "grep '\d+'"` (an escape YAML does not define) | the text with `\d` | parse error: unknown escape character |
+| a key repeated in one mapping | the last one kept | parse error: found duplicate key |
+| **Silently changes value** | | |
+| `on` / `off` / `yes` / `no` as values | strings | booleans |
+| `on:` / `yes:` as a key | the key `'on'` | the key `True` |
+| a key `1.1` | `'1.1'` | the float `1.1` |
+| `1:30`, `12:30:00` (unquoted, colon-separated digits) | strings | `90`, `45000` (base 60) |
+| `010`, `012`, `0x1F` | `10`, `12`, `'0x1F'` | `8`, `10`, `31` |
+
+Consequences you can hit:
+
+- a surface, rule or gate that was silently ignored now applies, so a review or a gate that never ran now runs and can fail;
+- `gates validate` can newly fail on `openspec/config.yaml` drift, on a tab, on an unquoted glob or command from the "stops parsing" rows, or on a repeated key;
+- a key, name, glob or rule the shim expects as text now holds a boolean, a number or a date, and `gates validate` fails naming where it is;
+- a lane in flight when you upgrade, with a manifest that hits a "stops parsing" row, gets a manifest every command refuses, `gates validate` included. Nothing runs wrongly: the lane halts at its next gate with the one line naming the position, and the fix is to quote the value in `.gates.yaml`.
+
+After upgrading gatedloop, run `gates validate` before resuming a lane.
+
+#### Quoting values in YAML
+
+Quote a value rather than rely on how YAML reads it bare:
+
+- **Start with a special character.** Put a glob, a command or any value that starts with `*`, `!`, `&`, `@`, `%`, `` ` ``, `[`, `{`, `"` or `'`, or holds `: ` or ` #`, in single quotes. Wrong: `match: **/*.py`. Right: `match: '**/*.py'`.
+- **Inside single quotes** write a `'` as `''` and nothing else is special. Wrong: `ci: echo "a: b"`. Right: `ci: 'echo "a: b"'`.
+- **Double quotes only for an escape** such as `\n`. Wrong: `ci: "grep '\d+'"`. Right: `ci: 'grep ''\d+'''`.
+- **Words YAML turns into booleans.** Quote `on`, `off`, `yes`, `no`. Wrong: `mode: off`. Right: `mode: 'off'`.
+- **Colon-separated digits.** Wrong: `match: 1:30`. Right: `match: '1:30'`.
+- **A key that looks like a number.** Wrong: `1.1: x`. Right: `'1.1': x`.
+- **Indent with spaces**, never a tab.
 
 ### Troubleshooting: nothing from gatedloop appears at all
 
@@ -445,7 +495,7 @@ The rows go to `.gatedloop/runs/<change>.jsonl` on any branch and are committed 
 
 **An approved plan binds the snapshot, and the loop adopts its tests.** `gates plan save` records the snapshot's tree as `x-gatedloop-preflight-tree` in the change's `.openspec.yaml`; commit it with the plan, and the approval covers it (`gates approval check` fails when the key moves). After approval, on the change's branch and before any handoff, `gates tests adopt <change>` writes the snapshot's held tests into the holding area instead of authoring them again. It refuses (exit 1, writing nothing) off the change's branch, when `gates approval check` fails, when the change already has a `tests-handoff` row, or when no snapshot with the bound tree is found (it searches the local and `origin` branch history and fetches once). With no key it prints `nothing to adopt.` and exits 0. Otherwise it prints three lines: `adopted:` (tasks whose snapshot tests were written), `stale:` (tasks whose inputs moved since the snapshot, which still go to the author) and `present:` (tasks whose holding directory already exists, left untouched). The handoff then records `preflight_tree` and `adopted` on its `tests-handoff` row. Adopted tests are placed, run red and locked like any other.
 
-Per task, `gates tests place <N.M>` moves that task's tests onto their real paths (over the file as it was before the change, as main last delivered it at `git merge-base HEAD <target>`, or as an earlier placement left it — any other content is a test defect), `gates run unit --task <N.M>` must fail, and the commit hooks run `gates tests check`, which refuses a placed or held test that differs from the handoff and a placement with no failing `unit` run after it (exit 75, a precondition failure, does not count). For a `characterization` task the check is reversed: the first `unit` run after placement must be **green**, and a red one there is a defect, because a characterization test never seen to pass on the tree as it was pins nothing. Only the author declares it, the declaration is locked like the tests, and authored-set review judges it. A sync of the merge target's own result (`git merge --no-commit <target>` of a commit the target contains) does not count as implementing, so it commits at a task boundary with the current task unplaced; a project file edited by hand or beyond the merge still counts. Placement also refuses held tests that contradict the task's current `[oracle: …]` tag (a new `rewrites:` path with no held full file, a move to or from `none`, a move to or from `characterization`), before it moves anything, and names the route: re-dispatch the author, then `gates tests handoff <change> --task <N.M>`. A held file whose working copy matches the handoff but is not staged is reported as not staged, naming `git add .gatedloop` (the state directory); a missing one names the command that restores it (a per-task handoff for a behaviour-free reason, `git checkout HEAD -- <path>` where `HEAD` holds the file, otherwise its author). Off a change branch (a `plan/*` branch, the merge target, any branch naming no active change) `gates tests check` refuses any staged path under `.gatedloop/authored/`, naming each one: held tests are committed only on their change's branch. The check gives one verdict on one commit wherever it runs (lock-parity): the merge target resolves from `origin/HEAD`, local `main` or `master`, then remote-tracking `origin/main` or `origin/master`, so a detached CI checkout reads the same target as the lane; where no target resolves or the commit shares no merge-base with it (a shallow checkout), the check refuses and names the cause and the remedy (fetch the full history, or `git remote set-head origin --auto`) instead of reading every task as incomplete. `--task` keeps the red-run condition for every task. A byte-identical per-task re-handoff of a reopened task keeps its placement and removes its holding files (stage the removal with `git add -A`). During a sync, a placed test the target also changed is refused with its route (commit the ledger rows, `git merge --abort`, a `setup` defect citing the test, the author's re-handoff, `gates tests place`, sync again), and a restarted task's leftovers staged with the merge are named with `git restore --staged <paths>`.
+Per task, `gates tests place <N.M>` moves that task's tests onto their real paths (over the file as it was before the change, as main last delivered it at `git merge-base HEAD <target>`, or as an earlier placement left it — any other content is a test defect), `gates run unit --task <N.M>` must fail, and the commit hooks run `gates tests check`, which refuses a placed or held test that differs from the handoff and a placement with no failing `unit` run after it (exit 75, a precondition failure, does not count). For a `characterization` task the check is reversed: the first `unit` run after placement must be **green**, and a red one there is a defect, because a characterization test never seen to pass on the tree as it was pins nothing. Only the author declares it, the declaration is locked like the tests, and authored-set review judges it. A sync of the merge target's own result (`git merge --no-commit <target>` of a commit the target contains) does not count as implementing, so it commits at a task boundary with the current task unplaced; a project file edited by hand or beyond the merge still counts. Placement also refuses held tests that contradict the task's current `[oracle: …]` tag (a new `rewrites:` path with no held full file, a move to or from `none`, a move to or from `characterization`), before it moves anything, and names the route: re-dispatch the author, then `gates tests handoff <change> --task <N.M>`. A held file whose working copy matches the handoff but is not staged is reported as not staged, naming `git add .gatedloop` (the state directory); a missing one names the command that restores it (a per-task handoff for a behaviour-free reason, `git checkout HEAD -- <path>` where `HEAD` holds the file, otherwise its author). Off a change branch (a `plan/*` branch, the merge target, any branch naming no active change) `gates tests check` refuses any staged path under `.gatedloop/authored/`, naming each one: held tests are committed only on their change's branch. The one exception is `gates merge <change>`: its squash may carry that change's own `.gatedloop/authored/<change>/` files unchanged, and never another change's. The check gives one verdict on one commit wherever it runs (lock-parity): the merge target resolves from `origin/HEAD`, local `main` or `master`, then remote-tracking `origin/main` or `origin/master`, so a detached CI checkout reads the same target as the lane; where no target resolves or the commit shares no merge-base with it (a shallow checkout), the check refuses and names the cause and the remedy (fetch the full history, or `git remote set-head origin --auto`) instead of reading every task as incomplete. `--task` keeps the red-run condition for every task. A byte-identical per-task re-handoff of a reopened task keeps its placement and removes its holding files (stage the removal with `git add -A`). During a sync, a placed test the target also changed is refused with its route (commit the ledger rows, `git merge --abort`, a `setup` defect citing the test, the author's re-handoff, `gates tests place`, sync again), and a restarted task's leftovers staged with the merge are named with `git restore --staged <paths>`.
 
 A test the implementer judges wrong, or placed tests that pass before anything is implemented, go back to the author with `gates tests defect <N.M> --kind setup|assertion|green --detail …`. A `setup` or `assertion` defect also cites its evidence with one or more `--cite` (a path, `path:line`, `path:a-b` or `spec:<capability>#<scenario>`), which the shim resolves before recording it; a `green` defect takes no citation, and instead needs a passing run of the task's oracle gate recorded since its latest placement. The author answers with `gates tests handoff <change> --task <N.M> --defend "<why>" --cite …` over unchanged tests, which records a `test-defence` row; `gates tests show` lists each defect with its citations and the defence that answered it. A change handed off before this keeps the old rules until it is next handed off. The kind is required, and each has its own cap per task:
 
@@ -756,7 +806,7 @@ loop:
     dimensions:                # optional overrides of the shipped blast-radius dimensions
       persisted-data: 0.3      # a raise threshold, or `off`
 ```
-An absent key, or a partial mapping, takes every default above for what it leaves out. `gates validate` refuses: any mode other than `run` or `skip` (the values are `run`/`skip`, never `on`/`off`: PyYAML reads `on` as true while the zero-dependency parser reads the string, so one manifest would mean two things, and `on` is refused under both); an unknown key in the mapping or in `full-at`; a `rounds`, `classifier-timeout`, `classifier-input-limit` or `full-at` count that is not a positive integer (a boolean included); an empty `classifier`; `full-at.oracles` that is not a list of gate names; a `dimensions` id that `rules/plan-tier-dimensions.json` does not list, or a threshold outside its range; and `run`, in either form, with `loop.test-author: inline`, naming both keys, because a planner authoring tests against its own plan loses the cold read that makes the loop worth its usage. `gates plan check --json` reports the effective mode as `preflight`.
+An absent key, or a partial mapping, takes every default above for what it leaves out. `gates validate` refuses: any mode other than `run` or `skip` (the values are `run`/`skip`, never `on`/`off`: YAML reads `on` as true); an unknown key in the mapping or in `full-at`; a `rounds`, `classifier-timeout`, `classifier-input-limit` or `full-at` count that is not a positive integer (a boolean included); an empty `classifier`; `full-at.oracles` that is not a list of gate names; a `dimensions` id that `rules/plan-tier-dimensions.json` does not list, or a threshold outside its range; and `run`, in either form, with `loop.test-author: inline`, naming both keys, because a planner authoring tests against its own plan loses the cold read that makes the loop worth its usage. `gates plan check --json` reports the effective mode as `preflight`.
 
 **The oracle chosen, and why, is announced** in the run's own output (`ci[frontend]
 — hot surface 'frontend' declares an override`, or `ci[full] — nothing scoped
@@ -1188,7 +1238,7 @@ x-gatedloop-epic: autonomous-dev
 
 The `x-` prefix is the form OpenSpec 1.14 reserves for tool metadata, so the key
 passes `openspec validate --strict`. A bare `epic:` would fail it, and gatedloop does
-not read one. The shim reads the key without PyYAML.
+not read one.
 
 **Validation.** `gates validate` fails, naming the child, when an active change names:
 - an epic that is neither an active nor an archived change;
@@ -1551,6 +1601,13 @@ the hook cannot evaluate — another variable such as `cd "$LANE"`, `~user`, or 
 substitution — is **denied** rather than judged against the session's checkout: the
 message names the `cd` and says to use an absolute path or `git -C <dir>`. (`gates hook
 git-cwd` exits 3 for it; every guarding hook turns that into the denial.)
+
+**The reviewer's lane.** The `convention-review` agent starts in the top-level
+session's directory, so every review brief names its lane as `lane: <absolute path>`
+and the reviewer prefixes its reads with `cd <lane> && `. The hook accepts only a
+literal absolute path that is a worktree of the same repository; `git -C` stays
+denied, and a session whose working directory is outside the repository can name no
+lane.
 
 **A merge counts the lane's evidence.** Markers stay per worktree, so a lane's green
 `live-check` and unscoped `ci` are recorded in the lane's own store. When a merge brings
