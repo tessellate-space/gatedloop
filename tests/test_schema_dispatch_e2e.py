@@ -1,11 +1,11 @@
-"""End-to-end: `gates schema dispatch` on a machine without PyYAML
-(schema-declared-flow task 3.3, issue #32).
+"""End-to-end: `gates schema dispatch` (schema-declared-flow task 3.3,
+issue #32; openspec change `bundle-pyyaml`).
 
-Each case runs the real shim in a subprocess whose `import yaml` raises
-ImportError, against a temporary project holding project-local schemas. It
-guards the two regressions #32 reported on the dispatch path: a fork of the
-bugfix pack under another name falling through to the per-task loop, and
-`tdd-apply` failing at dispatch because the only route decision needed PyYAML.
+Each case runs the real shim in a subprocess, against a temporary project
+holding project-local schemas. It guards the regressions #32 reported on the
+dispatch path: a fork of the bugfix pack under another name falling through to
+the per-task loop, and an unreadable schema being routed anyway instead of
+refused in one line.
 
 Stdlib only. Run with:  python3 -m unittest discover -s tests
 """
@@ -20,13 +20,6 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 GATES_SHIM = REPO / "bin" / "gates"
-
-# Run the shim as __main__ with PyYAML made unimportable.
-_NO_YAML_RUNNER = (
-    "import runpy, sys; sys.modules['yaml'] = None; "
-    "sys.argv = ['gates'] + sys.argv[1:]; "
-    f"runpy.run_path({str(GATES_SHIM)!r}, run_name='__main__')"
-)
 
 FORK = """\
 name: acme-bugfix
@@ -68,7 +61,7 @@ apply:
 """
 
 
-class TestDispatchWithoutPyYAML(unittest.TestCase):
+class TestDispatchEndToEnd(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls._tmp = tempfile.TemporaryDirectory()
@@ -84,17 +77,9 @@ class TestDispatchWithoutPyYAML(unittest.TestCase):
 
     def _dispatch(self, *argv):
         return subprocess.run(
-            [sys.executable, "-c", _NO_YAML_RUNNER, "schema", "dispatch", *argv, "--json"],
+            [sys.executable, str(GATES_SHIM), "schema", "dispatch", *argv, "--json"],
             cwd=self.project, capture_output=True, text=True, timeout=60,
         )
-
-    def test_pyyaml_is_really_hidden(self):
-        out = subprocess.run(
-            [sys.executable, "-c", "import sys; sys.modules['yaml'] = None\n"
-             "try:\n import yaml\nexcept ImportError:\n print('hidden')"],
-            capture_output=True, text=True, timeout=60,
-        )
-        self.assertEqual(out.stdout.strip(), "hidden")
 
     def test_fork_under_another_name_routes_regression_first(self):
         r = self._dispatch("--path", "openspec/schemas/acme-bugfix")
@@ -109,14 +94,17 @@ class TestDispatchWithoutPyYAML(unittest.TestCase):
         self.assertTrue(obj["has_apply"])
         self.assertFalse(obj["implementable"])
 
-    def test_unrecognised_shape_fails_loud_not_absent(self):
+    def test_invalid_yaml_fails_loud_in_one_line(self):
         d = self.project / "openspec" / "schemas" / "odd"
         d.mkdir(parents=True, exist_ok=True)
-        (d / "schema.yaml").write_text("name: odd\napply: {tracks: tasks.md}\n")
+        (d / "schema.yaml").write_text("name: odd\napply: [unclosed\n")
         r = self._dispatch("--path", "openspec/schemas/odd")
         self.assertNotEqual(r.returncode, 0)
         self.assertEqual(r.stdout, "")
-        self.assertIn("line 2", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+        lines = r.stderr.strip().splitlines()
+        self.assertEqual(len(lines), 1, r.stderr)
+        self.assertTrue(lines[0].startswith("gatedloop: cannot decide a route"), lines[0])
 
     def test_fork_resolved_by_name_through_openspec(self):
         if shutil.which("openspec") is None:

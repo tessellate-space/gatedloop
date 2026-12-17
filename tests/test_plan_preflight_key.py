@@ -3,10 +3,8 @@ design D12; task 4.1).
 
 A scalar (`run` | `skip`) or a mapping with `mode`, `rounds`, `full-at`,
 `classifier`, `classifier-timeout`, `classifier-input-limit` and
-`dimensions`. Both forms must read the same under PyYAML and under the
-zero-dependency `_mini_yaml` fallback (a conditional path: a defect there is
-invisible wherever PyYAML is installed), and `on`, which the two parsers
-read differently, is refused under both.
+`dimensions`. Both forms must read as the single bundled parser reads them,
+and `on`, which YAML reads as a boolean, is refused.
 
 Stdlib only, per `zero-dep-shim`. Run with:
 python3 -m unittest discover -s tests
@@ -60,8 +58,8 @@ loop:
 
 
 def parsers(text: str):
-    """The manifest read by PyYAML and by `_mini_yaml` (the fallback forced)."""
-    return (("pyyaml", gates._parse_yaml_text(text)), ("mini", gates._mini_yaml(text)))
+    """The manifest as the one parser reads it, as (name, manifest) pairs."""
+    return (("bundled", gates._parse_yaml_text(text)),)
 
 
 def errors(m) -> list[str]:
@@ -118,7 +116,7 @@ class PlanPreflightKeyTest(unittest.TestCase):
                 self.assertEqual(len(errs), 1, (name, errs))
                 self.assertIn("'run' or 'skip'", errs[0])
                 results.append(gates._plan_preflight_settings(m)["mode"])
-            self.assertEqual(results, ["skip", "skip"])
+            self.assertEqual(results, ["skip"])
 
     def assert_refused(self, block: str, *needles: str):
         for name, m in parsers(loop(block)):

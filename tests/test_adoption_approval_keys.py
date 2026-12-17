@@ -28,6 +28,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _plugin_copy import copy_shim  # noqa: E402
+
 REPO = Path(__file__).resolve().parent.parent
 GATES_SHIM = REPO / "bin" / "gates"
 
@@ -86,7 +89,7 @@ def _installed(version: str):
     with tempfile.TemporaryDirectory() as tmp:
         plugin, project = Path(tmp) / "plugin", Path(tmp) / "project"
         (plugin / "bin").mkdir(parents=True)
-        shutil.copy(GATES_SHIM, plugin / "bin" / "gates")
+        copy_shim(plugin)
         (plugin / "adoption").mkdir()
         shutil.copy(REPO / "adoption" / "catalog.json", plugin / "adoption" / "catalog.json")
         (plugin / "templates" / "git-hooks").mkdir(parents=True)

@@ -48,7 +48,7 @@ class MergeWaitValidationTest(unittest.TestCase):
         self._tmp.cleanup()
 
     def _errors_naming_the_key(self, value: str) -> list[str]:
-        m = gates._mini_yaml(BASE + f"  merge-wait-seconds: {value}\n")
+        m = gates._parse_yaml_text(BASE + f"  merge-wait-seconds: {value}\n")
         m["__root__"] = str(self.root)
         return [e for e in gates._errors(m, self.root) if "merge-wait-seconds" in e]
 
@@ -79,7 +79,7 @@ class MergeWaitBoundTest(unittest.TestCase):
         repo.task_commit("one.txt", "1\n", "add the thing")
         repo.prove_head()
         self.held = HeldLock(repo.primary / ".git", "ci", os.getpid())
-        m = gates._mini_yaml(repo.manifest)
+        m = gates._parse_yaml_text(repo.manifest)
         m["__root__"] = str(repo.primary)
         fake = FakeTime()
         out = io.StringIO()

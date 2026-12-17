@@ -51,67 +51,43 @@ gates:
 
 
 class TestFlowMappingAgreesWithBlockForm(unittest.TestCase):
-    """design D1: the stdlib fallback parses the gate mapping form (block and
-    single-level inline flow) to the same structure PyYAML would."""
+    """design D1: the gate mapping form (block and single-level inline
+    flow) parses to one structure."""
 
     def test_block_mapping_form_parses_to_a_dict(self):
-        parsed = gates._mini_yaml(BLOCK_MAPPING_GATE)
+        parsed = gates._parse_yaml_text(BLOCK_MAPPING_GATE)
         gate = parsed["gates"]["integration"]
         self.assertEqual(gate, {"run": "just it", "requires": "just stack-check"})
 
     def test_inline_flow_mapping_form_parses_to_the_same_dict(self):
-        parsed = gates._mini_yaml(FLOW_MAPPING_GATE)
+        parsed = gates._parse_yaml_text(FLOW_MAPPING_GATE)
         gate = parsed["gates"]["integration"]
         self.assertEqual(gate, {"run": "just it", "requires": "just stack-check"})
 
     def test_flow_mapping_with_quoted_commas_and_colons(self):
-        parsed = gates._mini_yaml(FLOW_MAPPING_WITH_QUOTED_COMMAS_AND_COLONS)
+        parsed = gates._parse_yaml_text(FLOW_MAPPING_WITH_QUOTED_COMMAS_AND_COLONS)
         gate = parsed["gates"]["integration"]
         self.assertEqual(
             gate, {"run": "echo 'a, b: c'", "requires": "test -f flag: ok"}
         )
 
     def test_scalar_gate_is_unaffected(self):
-        parsed = gates._mini_yaml(BLOCK_MAPPING_GATE)
+        parsed = gates._parse_yaml_text(BLOCK_MAPPING_GATE)
         self.assertEqual(parsed["gates"]["ci"], "true")
 
-    def test_fallback_agrees_with_pyyaml(self):
-        try:
-            import yaml
-        except ImportError:
-            self.skipTest("PyYAML not importable; fallback is the only parser here")
-        for name, text in (
-            ("block", BLOCK_MAPPING_GATE),
-            ("flow", FLOW_MAPPING_GATE),
-            ("flow-quoted", FLOW_MAPPING_WITH_QUOTED_COMMAS_AND_COLONS),
+    def test_all_three_forms_parse_to_the_expected_gate(self):
+        for name, text, want in (
+            ("block", BLOCK_MAPPING_GATE, {"run": "just it", "requires": "just stack-check"}),
+            ("flow", FLOW_MAPPING_GATE, {"run": "just it", "requires": "just stack-check"}),
+            ("flow-quoted", FLOW_MAPPING_WITH_QUOTED_COMMAS_AND_COLONS,
+             {"run": "echo 'a, b: c'", "requires": "test -f flag: ok"}),
         ):
             with self.subTest(form=name):
-                self.assertEqual(gates._mini_yaml(text), yaml.safe_load(text))
-
-
-class TestUnsupportedFlowMappingSubset(unittest.TestCase):
-    """design D1: a nested flow structure inside a flow mapping is out of the
-    supported subset and must fail loudly — it must never silently degrade
-    to a literal string that would then be executed as a shell command."""
-
-    def test_nested_flow_list_value_raises(self):
-        with self.assertRaises(ValueError):
-            gates._scalar('{run: [a, b], requires: "y"}')
-
-    def test_nested_flow_mapping_value_raises(self):
-        with self.assertRaises(ValueError):
-            gates._scalar('{run: {a: b}, requires: "y"}')
-
-    def test_result_is_never_a_string(self):
-        try:
-            result = gates._scalar('{run: [a, b]}')
-        except ValueError:
-            return
-        self.assertNotIsInstance(result, str)
+                self.assertEqual(gates._parse_yaml_text(text)["gates"]["integration"], want)
 
 
 def _validate(text: str) -> list[str]:
-    parsed = gates._mini_yaml(text)
+    parsed = gates._parse_yaml_text(text)
     with tempfile.TemporaryDirectory() as tmp:
         return gates._errors(parsed, Path(tmp))
 
