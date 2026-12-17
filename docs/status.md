@@ -169,7 +169,10 @@ reply (`verdict: clean` or `verdict: findings`) into the `review-provenance` row
 contradicting verdict is refused (#309, `review-verdict-binding`). The implementer
 re-dispatches a no-verdict review once, then halts `environment`. A reviewer can still be
 dispatched with a prompt that dictates its last line; the transcript the row names records
-that prompt.
+that prompt. On a host that hands a subagent's reply back through a tool call, the shim
+reads the last hand-back message from the transcript instead of the text before it, and the
+no-verdict note says whose record lacked the verdict, so a caller whose reply had one
+continues (#366, `review-verdict-handback`).
 
 Since 0.15.0 (`preserve-oracle-gaps`), under `loop.review: isolated` a commit that ticks a
 task is refused unless the task's latest review row is clean, `via: subagent` and on the
