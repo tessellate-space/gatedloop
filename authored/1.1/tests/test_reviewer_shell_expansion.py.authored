@@ -1,0 +1,65 @@
+"""The reviewer hook refuses shell expansion (change harden-review-locks, D1/D2).
+
+Stdlib only, per `zero-dep-shim`.
+"""
+
+import json
+import os
+import subprocess
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+HOOK = REPO / "hooks" / "gate-reviewer-bash.sh"
+
+DENIED = [
+    "git diff --ou${x}tput=/tmp/p",
+    "git diff --ou$x",
+    'git diff "--ext${x}-diff"',
+    "git diff $'--output=/tmp/p'",
+    "git log -1 $HOME",
+    "${CLAUDE_PLUGIN_ROOT}/bin/gates rules ${x}",
+    "git diff --{output=/tmp/p,stat}",
+    "git diff {--output=/tmp/p,HEAD}",
+    "git diff --ext-{diff,x}",
+    "git log {1..3}",
+]
+ALLOWED = [
+    "${CLAUDE_PLUGIN_ROOT}/bin/gates rules",
+    "${CLAUDE_PLUGIN_ROOT}/bin/gates tests show add-thing",
+    "git log @{u}..HEAD",
+    "git show HEAD@{1}",
+    "git diff -- 'docs/*.md'",
+]
+
+
+def run_hook(agent, command):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env["CLAUDE_PLUGIN_ROOT"] = str(REPO)
+    payload = {"agent_type": agent, "tool_name": "Bash",
+               "tool_input": {"command": command}, "cwd": str(REPO)}
+    return subprocess.run(["bash", str(HOOK)], input=json.dumps(payload), cwd=REPO,
+                          env=env, capture_output=True, text=True)
+
+
+class ShellExpansion(unittest.TestCase):
+    def test_denied(self):
+        for cmd in DENIED:
+            with self.subTest(cmd=cmd):
+                # fails if an expansion can smuggle a forbidden flag past the lexer
+                self.assertEqual(run_hook("convention-review", cmd).returncode, 2)
+
+    def test_allowed(self):
+        for cmd in ALLOWED:
+            with self.subTest(cmd=cmd):
+                # fails if the denial over-reaches onto git revision syntax or the shim spelling
+                self.assertEqual(run_hook("convention-review", cmd).returncode, 0)
+
+    def test_other_agent_untouched(self):
+        # fails if the restriction leaks to an agent that is not the reviewer
+        r = run_hook("tdd-implementer", "git diff --ou${x}tput=/tmp/p")
+        self.assertNotEqual(r.returncode, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

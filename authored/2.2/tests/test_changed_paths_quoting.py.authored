@@ -1,0 +1,112 @@
+"""Changed-path lists survive git's path quoting (change harden-review-locks,
+D5). Stdlib only, per `zero-dep-shim`."""
+
+import importlib.machinery
+import importlib.util
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+SHIM = REPO / "bin" / "gates"
+
+MANIFEST = """\
+gatesVersion: 1
+taskSource: openspec
+gates:
+  ci: "echo FULL-CI"
+surfaces:
+  - name: src
+    paths: ["src/**"]
+    live-check: "echo LIVE-SRC; exit 3"
+    gates:
+      ci: "echo SCOPED-CI"
+"""
+
+
+def _env(**extra):
+    e = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    e["CLAUDECODE"] = ""
+    e.update(extra)
+    return e
+
+
+def git(cwd, *args):
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True,
+                          text=True, env=_env()).stdout
+
+
+def make_repo(tmp):
+    root = Path(tmp)
+    git(root, "init", "-b", "main")
+    git(root, "config", "core.quotePath", "true")
+    git(root, "config", "user.email", "t@example.com")
+    git(root, "config", "user.name", "T")
+    git(root, "config", "commit.gpgsign", "false")
+    (root / ".gitignore").write_text(".gatedloop/\n")
+    (root / ".gates.yaml").write_text(MANIFEST)
+    (root / "src").mkdir()
+    (root / "src" / "keep.py").write_text("X = 1\n")
+    git(root, "add", "-A")
+    git(root, "commit", "-m", "init")
+    return root
+
+
+def gates(root, *args):
+    return subprocess.run([sys.executable, str(SHIM), *args], cwd=root, env=_env(),
+                          capture_output=True, text=True)
+
+
+class ChangedPathQuoting(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = make_repo(self._tmp.name)
+
+    def test_untracked_selects_surface(self):
+        (self.root / "src" / "é.py").write_text("Y = 1\n")
+        out = gates(self.root, "surfaces").stdout
+        # fails if the untracked quoted path never matches `src/**`
+        self.assertTrue(any(l.startswith("src:") for l in out.splitlines()), out)
+
+    def test_staged_selects_surface_and_scopes_ci(self):
+        (self.root / "src" / "é.py").write_text("Y = 1\n")
+        git(self.root, "add", "src/é.py")
+        out = gates(self.root, "surfaces").stdout
+        self.assertTrue(any(l.startswith("src:") for l in out.splitlines()), out)
+        ci = gates(self.root, "run", "ci")
+        text = ci.stdout + ci.stderr
+        # fails if a staged quoted path is lost and ci runs full
+        self.assertIn("ci[src]", text)
+        self.assertNotIn("ci[full]", text)
+
+    def test_branch_diff_runs_live_check(self):
+        git(self.root, "checkout", "-b", "feat")
+        (self.root / "src" / "é.py").write_text("Y = 1\n")
+        git(self.root, "add", "src/é.py")
+        git(self.root, "commit", "-m", "add")
+        r = gates(self.root, "run", "live-check")
+        # fails if the merge-base diff misses the quoted path so no probe runs
+        self.assertIn("LIVE-SRC", r.stdout + r.stderr)
+        self.assertEqual(r.returncode, 3)
+
+    def test_merged_diff_for_confirm(self):
+        tip = git(self.root, "rev-parse", "HEAD").strip()
+        (self.root / "src" / "é.py").write_text("Y = 1\n")
+        runs = self.root / ".gatedloop" / "runs"
+        runs.mkdir(parents=True)
+        (runs / "x.jsonl").write_text("{}\n")
+        git(self.root, "add", "-f", "src/é.py", ".gatedloop/runs/x.jsonl")
+        git(self.root, "commit", "-m", "merged")
+        loader = importlib.machinery.SourceFileLoader("gates_shim_quoting", str(SHIM))
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(mod)
+        # fails if the quoted path is returned as "src/\303\251.py"
+        self.assertEqual(mod._merged_diff_for_confirm(self.root, "x", tip), (["src/é.py"], None))
+
+
+if __name__ == "__main__":
+    unittest.main()
