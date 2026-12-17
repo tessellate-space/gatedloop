@@ -157,7 +157,8 @@ jobs:
           gates marker publish ci --sha "$(git rev-parse HEAD)"   # the follow-up PR's required status; only after the push
           gates marker publish tests --sha "$(git rev-parse HEAD)"
           gh pr create --head "$branch" --base main --title "$(git log -1 --format=%s)" --body "Recorded by \`gates record-merged $GITHUB_SHA\`."
-          gh pr merge "$branch" --auto --squash --delete-branch   # optional: the record merges itself once green
+          gh pr merge "$branch" --squash --delete-branch \
+            || gh pr merge "$branch" --auto --squash --delete-branch   # optional: the record merges itself (now if green, else once green)
 ```
 
 Notes on the sample:
