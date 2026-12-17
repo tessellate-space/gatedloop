@@ -1,1 +1,0 @@
-An integration run of existing gates and commands (suite, contract, release status, plugin validate, schema inspect, the #369 repro); it adds no behaviour a test could pin.
