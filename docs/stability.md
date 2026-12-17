@@ -6,7 +6,7 @@ retired. When gatedloop reaches 1.0 is not decided here; [`status.md`](./status.
 
 ## Supported environment
 
-- **OpenSpec CLI:** `1.14.3` (minimum) to `1.16.0` (highest tested)
+- **OpenSpec CLI:** `1.14.3` (minimum) to `2.4.1` (highest tested)
 - **Python:** 3.15 or later
 - **Operating systems:** macOS and Linux
 
@@ -21,7 +21,7 @@ decided with no earlier release to announce it in.
 Pull-request ci runs `gates run ci` on the operating systems with the floor and the
 newest stable Python (one leg each while they are the same minor, so one Python per
 operating system today), all against the minimum OpenSpec (`1.14.3`). One further
-leg runs the highest tested OpenSpec (`1.16.0`) on Ubuntu with Python 3.15 only, so
+leg runs the highest tested OpenSpec (`2.4.1`) on Ubuntu with Python 3.15 only, so
 that end of the range is not crossed with the other operating system or Python. A weekly job runs
 the same `ci` against OpenSpec's latest release, outside the range, as an early
 warning. It is not a required check. `gates doctor` warns, without failing, when the

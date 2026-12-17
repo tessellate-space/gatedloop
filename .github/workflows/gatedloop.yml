@@ -58,10 +58,10 @@ jobs:
         os: [ubuntu-latest, macos-latest]
         python: ['3.15']
         openspec: ['1.14.3']   # OPENSPEC_MIN .. OPENSPEC_MAX_TESTED in bin/gates
-        include:   # the highest tested on one leg; the primary leg stays on the minimum (openspec-1-16 D2)
+        include:   # the highest tested on one leg; the primary leg stays on the minimum (openspec-1-16 D2, openspec-2-compat D1)
           - os: ubuntu-latest
             python: '3.15'
-            openspec: '1.16.0'
+            openspec: '2.4.1'
     runs-on: ${{ matrix.os }}
     env:
       PRIMARY: ${{ matrix.os == 'ubuntu-latest' && matrix.python == '3.15' && matrix.openspec == '1.14.3' }}
