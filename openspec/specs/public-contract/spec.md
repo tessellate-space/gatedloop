@@ -13,7 +13,8 @@ The repository SHALL hold `tests/contract.json`, a snapshot of the public surfac
 - status contexts;
 - manifest keys;
 - the `handoff`, `stats` and `approval check --json` document keys;
-- ledger fields.
+- ledger fields;
+- the YAML parser the shim reads every file with, and its version.
 
 Each subcommand SHALL be marked `public`, `internal` or `unstable`. It is `internal` only when it is listed, with a reason, as invoked solely by bundled hooks or prompts. It is `unstable` only when it is listed, with a reason, as a subcommand that works but that nothing bundled calls and no release promises. A subcommand takes the class of the longest listed path that is it or a parent of it, and a path listed as both `internal` and `unstable` SHALL fail the snapshot's generation.
 
@@ -35,7 +36,7 @@ Each subcommand SHALL be marked `public`, `internal` or `unstable`. It is `inter
 #### Scenario: The snapshot names every listed surface
 
 - **WHEN** `tests/contract.json` is generated
-- **THEN** it holds the reserved exit codes, every `gatedloop/<gate>` context, the top-level keys of `schema/gates.schema.json`, the top-level keys of `gates handoff --json`, `gates stats --json` and `gates approval check --json`, the ledger row fields and the row version
+- **THEN** it holds the reserved exit codes, every `gatedloop/<gate>` context, the top-level keys of `schema/gates.schema.json`, the top-level keys of `gates handoff --json`, `gates stats --json` and `gates approval check --json`, the ledger row fields and the row version, and `yaml_parser` naming the bundled PyYAML and its version
 
 ### Requirement: ci fails when the code and the snapshot disagree
 

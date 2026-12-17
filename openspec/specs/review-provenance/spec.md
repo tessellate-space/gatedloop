@@ -7,7 +7,7 @@ Makes a convention review's isolation checkable: the host, not the reviewer or i
 
 ### Requirement: Review provenance is recorded by the host, never by the caller
 
-When the `convention-review` subagent stops, a plugin hook SHALL append a `review-provenance` row to the change's ledger with the subagent's id, its transcript path, the tree it stopped on, and the verdict its final message gives. The verdict SHALL be read from the last non-empty line of the host's `last_assistant_message`: after trimming whitespace, removing one trailing `.`, stripping every `*`, `_` and `` ` `` character at either end, as one set, so a mixed run such as `_**` is stripped whole, and removing one trailing `.` again, a line reading `verdict: clean` or `verdict: findings` (case-insensitive, zero or more whitespace after the colon and none before it) gives `clean` or `findings`; any other last line, or no message, gives no verdict, and the row is still written. No prompt SHALL instruct an agent to record provenance itself.
+When the `convention-review` subagent stops, a plugin hook SHALL append a `review-provenance` row to the change's ledger with the subagent's id, its transcript path, the tree it stopped on, and the verdict its reply gives. The reply SHALL be the message of the last hand-back tool call (a `tool_use` named `SubagentHandback` whose input carries a string `message`) in the transcript at `agent_transcript_path`, when no assistant text follows that call there; otherwise the reply SHALL be the host's `last_assistant_message`. A transcript line that is not JSON SHALL be skipped, and a transcript that cannot be read SHALL leave the reply as `last_assistant_message`. The verdict SHALL be read from the last non-empty line of the reply: after trimming whitespace, removing one trailing `.`, stripping every `*`, `_` and `` ` `` character at either end, as one set, so a mixed run such as `_**` is stripped whole, and removing one trailing `.` again, a line reading `verdict: clean` or `verdict: findings` (case-insensitive, zero or more whitespace after the colon and none before it) gives `clean` or `findings`; any other last line, or no reply, gives no verdict, and the row is still written. No prompt SHALL instruct an agent to record provenance itself.
 
 #### Scenario: A subagent review leaves provenance
 - **WHEN** the `convention-review` subagent stops on a change branch
@@ -26,8 +26,32 @@ When the `convention-review` subagent stops, a plugin hook SHALL append a `revie
 - **THEN** the `review-provenance` row is written with no verdict
 
 #### Scenario: A payload with no final message records none
-- **WHEN** the host's payload has no `last_assistant_message`, or one that is not a string
+- **WHEN** the host's payload has no `last_assistant_message`, or one that is not a string, and the transcript holds no hand-back call
 - **THEN** the `review-provenance` row is written with no verdict
+
+#### Scenario: A reply handed back through a tool is read from the transcript
+- **WHEN** the subagent's transcript ends with assistant text that has no verdict line, then a `SubagentHandback` call whose message ends with the line `verdict: clean`, then its tool result, and the payload's `last_assistant_message` is that earlier text
+- **THEN** the `review-provenance` row carries `verdict: clean`
+
+#### Scenario: The hand-back's message outranks the payload's text
+- **WHEN** the payload's `last_assistant_message` ends with `verdict: clean` and the transcript's last hand-back call, with no assistant text after it, carries a message ending with `verdict: findings`
+- **THEN** the `review-provenance` row carries `verdict: findings`
+
+#### Scenario: A hand-back with no verdict line records none
+- **WHEN** the transcript's last hand-back call, with no assistant text after it, carries a message with no verdict line, whatever the payload's `last_assistant_message` says
+- **THEN** the `review-provenance` row is written with no verdict
+
+#### Scenario: Text after the hand-back is the reply
+- **WHEN** the transcript holds a hand-back call followed by assistant text, and the payload's `last_assistant_message` is that text, ending with `verdict: findings`
+- **THEN** the `review-provenance` row carries `verdict: findings`
+
+#### Scenario: A host that replies in text is read as before
+- **WHEN** the transcript holds no hand-back call and the payload's `last_assistant_message` ends with `verdict: clean`
+- **THEN** the `review-provenance` row carries `verdict: clean`
+
+#### Scenario: An unreadable transcript falls back to the payload
+- **WHEN** the transcript file's contents are not valid UTF-8 or none of its lines is JSON, and the payload's `last_assistant_message` ends with `verdict: findings`
+- **THEN** the `review-provenance` row is written and carries `verdict: findings`
 
 #### Scenario: Another subagent leaves none
 - **WHEN** any other subagent (for example `test-author` or `merge-runner`) stops
@@ -59,7 +83,7 @@ When the `convention-review` subagent stops, a plugin hook SHALL append a `revie
 
 ### Requirement: Every review row states how the review ran
 
-`gates review record` SHALL read the latest `review-provenance` row in the change's ledger for the tree it is about to stamp. It SHALL stamp the row `via: subagent` only when that provenance row's verdict equals the verdict being recorded. It SHALL stamp `via: inline` when there is no such provenance row, or when that row carries no verdict, and in the second case SHALL say on stderr that the subagent `returned no verdict` and to `re-dispatch` the review. It SHALL refuse, exiting 1 and writing no row and no marker, a verdict that differs from the provenance row's verdict, naming on stderr the tree, the subagent's verdict and its agent id. It SHALL print which `via` it stamped. Rows recorded before `via` existed carry none and SHALL read as `inline`.
+`gates review record` SHALL read the latest `review-provenance` row in the change's ledger for the tree it is about to stamp. It SHALL stamp the row `via: subagent` only when that provenance row's verdict equals the verdict being recorded. It SHALL stamp `via: inline` when there is no such provenance row, or when that row carries no verdict. In the second case it SHALL say on stderr that the subagent `returned no verdict` the host recorded; that when `the reply you received` ends with a verdict line, the row stands and the caller should `continue`; and that a reply with no verdict line is a reason to `re-dispatch` the review. It SHALL refuse, exiting 1 and writing no row and no marker, a verdict that differs from the provenance row's verdict, naming on stderr the tree, the subagent's verdict and its agent id. It SHALL print which `via` it stamped. Rows recorded before `via` existed carry none and SHALL read as `inline`.
 
 #### Scenario: A review after a subagent run
 - **WHEN** a `review-provenance` row with `verdict: clean` exists for tree T and `gates review record clean --task 1.2` runs on tree T
@@ -75,7 +99,7 @@ When the `convention-review` subagent stops, a plugin hook SHALL append a `revie
 
 #### Scenario: A subagent that returned no verdict
 - **WHEN** the only `review-provenance` row for tree T carries no verdict and `gates review record clean --task 1.2` runs on tree T
-- **THEN** it exits 0, the review row carries `via: inline`, and stderr contains `returned no verdict` and `re-dispatch`
+- **THEN** it exits 0, the review row carries `via: inline`, and stderr contains `returned no verdict`, `the reply you received`, `continue` and `re-dispatch`
 
 #### Scenario: A verdict that contradicts the subagent's is refused
 - **WHEN** the latest `review-provenance` row for tree T carries `verdict: findings` and `gates review record clean --task 1.2` runs on tree T
@@ -95,7 +119,7 @@ When the `convention-review` subagent stops, a plugin hook SHALL append a `revie
 
 ### Requirement: The reviewer cannot run commands outside a read-only set
 
-A `PreToolUse` hook SHALL deny any `Bash` call made from inside the `convention-review` agent unless the command is one of `git diff`, `git show`, `git log`, `git status`, `gates rules` or `gates tests show`, and SHALL name the allowed set when it denies, together with the denied flags (`--output`, `--ext-diff`, `--textconv`) and the three accepted shim spellings. The shim SHALL be named as the bare `gates`, `./bin/gates` or `${CLAUDE_PLUGIN_ROOT}/bin/gates`; a path to any other file that happens to be called `gates` is not the shim. A git command SHALL be denied when it carries a flag that makes git write a file (`--output`) or run a configured program (`--ext-diff`, `--textconv`), each also in the abbreviations git accepts. Calls from any other agent or the main session SHALL be unaffected.
+A `PreToolUse` hook SHALL deny any `Bash` call made from inside the `convention-review` agent unless the command is one of `git diff`, `git show`, `git log`, `git status`, `gates rules` or `gates tests show`, optionally preceded by one lane prefix, and SHALL name the allowed set when it denies, together with the denied flags (`--output`, `--ext-diff`, `--textconv`), the three accepted shim spellings and the lane prefix form. The shim SHALL be named as the bare `gates`, `./bin/gates` or `${CLAUDE_PLUGIN_ROOT}/bin/gates`; a path to any other file that happens to be called `gates` is not the shim. A git command SHALL be denied when it carries a flag that makes git write a file (`--output`) or run a configured program (`--ext-diff`, `--textconv`), each also in the abbreviations git accepts. The lane prefix SHALL be `cd <path> && ` at the very start of the command, where `<path>` is a literal absolute path that resolves to a worktree of the same repository as the hook's working directory; the commands after it SHALL be held to the same rules as a command without it. A `cd` anywhere else in the command, a `cd` followed by any operator other than `&&`, a `cd` with an option, a relative, `~` or variable path, and a path that is not a worktree of that repository SHALL be denied, as SHALL any lane prefix when the hook's working directory is not inside a git repository. Calls from any other agent or the main session SHALL be unaffected.
 
 #### Scenario: A read command is allowed
 - **WHEN** the `convention-review` agent runs `git diff --staged`
@@ -126,7 +150,7 @@ A `PreToolUse` hook SHALL deny any `Bash` call made from inside the `convention-
 - **THEN** the call is denied, and the reason lists the allowed commands, the denied flags and the three accepted shim spellings
 
 #### Scenario: A global option before the subcommand is denied
-- **WHEN** the `convention-review` agent runs `git -C . diff`
+- **WHEN** the `convention-review` agent runs `git -C . diff`, or `git -C <path> diff` naming another worktree of the same repository
 - **THEN** the call is denied
 
 #### Scenario: Other agents are untouched
@@ -136,6 +160,34 @@ A `PreToolUse` hook SHALL deny any `Bash` call made from inside the `convention-
 #### Scenario: A compound command with one denied part is denied
 - **WHEN** the `convention-review` agent runs `git diff && git commit -m x`
 - **THEN** the call is denied, and the reason lists the allowed commands
+
+#### Scenario: A read in another worktree of the same repository is allowed
+- **WHEN** the hook's working directory is the repository's main checkout, a second worktree of that repository is at `/w/lane-b`, and the `convention-review` agent runs `cd /w/lane-b && git diff --staged`, `cd /w/lane-b && gates rules` or `cd /w/lane-b && git diff && git diff --staged`
+- **THEN** the call proceeds
+
+#### Scenario: The hook's own worktree may be named
+- **WHEN** the `convention-review` agent runs `cd <the absolute path of the hook's own worktree> && git status`
+- **THEN** the call proceeds
+
+#### Scenario: A directory that is not a worktree of the repository is denied
+- **WHEN** the `convention-review` agent runs `cd <path> && git diff`, where `<path>` is a git repository unrelated to the hook's, a plain directory, a subdirectory of a worktree, or a path that does not exist
+- **THEN** the call is denied, and the reason names the lane prefix form
+
+#### Scenario: A path the hook cannot read literally is denied
+- **WHEN** the `convention-review` agent runs `cd lanes/b && git diff`, `cd ~/lanes/b && git diff`, `cd "$LANE" && git diff` or `cd -P /w/lane-b && git diff`
+- **THEN** the call is denied
+
+#### Scenario: The prefix is only a prefix
+- **WHEN** the `convention-review` agent runs `cd /w/lane-b; git diff`, `cd /w/lane-b || git diff`, `cd /w/lane-b`, `git diff && cd /w/lane-b && git diff` or `cd /w/lane-b && cd /w/lane-c && git diff`
+- **THEN** the call is denied
+
+#### Scenario: The prefix does not widen the allowlist
+- **WHEN** the `convention-review` agent runs `cd /w/lane-b && git commit -m x`, `cd /w/lane-b && git diff --ext-diff`, `cd /w/lane-b && git diff > out` or `cd /w/lane-b && git -C /w/lane-c diff`
+- **THEN** the call is denied
+
+#### Scenario: A hook outside any repository allows no lane
+- **WHEN** the hook's working directory is not inside a git repository and the `convention-review` agent runs `cd /w/lane-b && git diff`
+- **THEN** the call is denied
 
 ### Requirement: The reviewer does not load the project's memory files
 
@@ -271,7 +323,7 @@ When `loop.review` is `isolated` and a commit on a branch naming an active chang
 
 ### Requirement: The reviewer ends a completed review with a verdict line
 
-The shipped `convention-review` agent SHALL end every reply in which it completed its review with one last plain-text line, `verdict: clean` or `verdict: findings`: `findings` when the reply holds at least one hard-rule violation, or in authored-set mode any finding against a test or any plan question for its caller, and `clean` otherwise. When it could not complete its review, it SHALL say what failed and SHALL NOT write a verdict line.
+The shipped `convention-review` agent SHALL end every reply in which it completed its review with one last plain-text line, `verdict: clean` or `verdict: findings`: `findings` when the reply holds at least one hard-rule violation, or in authored-set mode any finding against a test or any plan question for its caller, and `clean` otherwise. When it returns its reply through a hand-back tool call, the hand-back's message SHALL end with that line, and the last plain-text line it writes before the hand-back SHALL be the same line. When it could not complete its review, it SHALL say what failed and SHALL NOT write a verdict line.
 
 #### Scenario: A clean review ends with the line
 - **WHEN** the `convention-review` agent reviews a staged diff with no rule violation
@@ -280,6 +332,10 @@ The shipped `convention-review` agent SHALL end every reply in which it complete
 #### Scenario: A review with a violation ends with the line
 - **WHEN** the `convention-review` agent reviews a staged diff that violates a rule it was given
 - **THEN** its reply's last line is `verdict: findings`
+
+#### Scenario: A reply handed back through a tool carries the line twice
+- **WHEN** the `convention-review` agent completes a clean review on a host where it returns its reply through a hand-back tool call
+- **THEN** the hand-back's message ends with `verdict: clean`, and so does the last plain text it wrote before the hand-back
 
 #### Scenario: An authored-set review with only a plan question
 - **WHEN** the `convention-review` agent in authored-set mode finds no test defect but reports a plan question for its caller
@@ -291,11 +347,15 @@ The shipped `convention-review` agent SHALL end every reply in which it complete
 
 ### Requirement: The implementer records only the verdict the review returned
 
-The implementer (the `tdd-apply` loop and the `tdd-implementer` agent) SHALL record exactly the verdict the review's last line names, for a per-task review and for the authored-set review. A reply with no verdict line SHALL be re-dispatched once, then halted. The implementer SHALL NOT judge the diff itself in place of a subagent that ran and returned no verdict.
+The implementer (the `tdd-apply` loop and the `tdd-implementer` agent) SHALL record exactly the verdict the last line of the reply it received names, for a per-task review and for the authored-set review. A reply with no verdict line SHALL be re-dispatched once, then halted. When the reply it received has a verdict line and `gates review record` notes that the host recorded none, the implementer SHALL keep the recorded row (`via: inline`) and continue, without a re-dispatch or a halt. The implementer SHALL NOT judge the diff itself in place of a subagent that ran and returned no verdict.
 
 #### Scenario: A review with no verdict is re-dispatched, then halted
 - **WHEN** the `convention-review` subagent returns a reply with no verdict line, twice, for task 1.1, with nothing staged between the two dispatches
 - **THEN** the implementer records a halt with cause `environment` for task 1.1 whose detail quotes the second reply's last line in double quotes, and records no review verdict of its own for that tree
+
+#### Scenario: A verdict the host did not record is kept
+- **WHEN** the reply the implementer received for task 1.1 ends with `verdict: clean`, and `gates review record clean --task 1.1` stamps `via: inline` with the note that the subagent returned no verdict the host recorded
+- **THEN** the implementer keeps that row, does not re-dispatch the review and does not halt, and goes on to the commit
 
 #### Scenario: The inline fallback is not a stand-in
 - **WHEN** nested subagents are available and the review subagent returned no verdict
@@ -308,3 +368,31 @@ The implementer (the `tdd-apply` loop and the `tdd-implementer` agent) SHALL rec
 #### Scenario: The authored-set review halts without a task
 - **WHEN** the authored-set review returns no verdict line twice within one round
 - **THEN** the implementer records a halt with cause `environment` and no task
+
+### Requirement: Every convention review is dispatched with its lane
+
+Every shipped prompt that dispatches the `convention-review` agent SHALL name, in the brief, the absolute path of the worktree whose diff or held tests are to be reviewed, as a line `lane: <path>`.
+
+#### Scenario: A lane under an orchestrator is reviewed in its own worktree
+- **WHEN** an orchestrator session standing in worktree A runs a `tdd-implementer` for the change in worktree B, and that implementer dispatches the `convention-review` agent for task 1.1
+- **THEN** the brief carries `lane: <B's absolute path>`
+
+#### Scenario: The authored-set review names its lane
+- **WHEN** the `tdd-apply` loop, an orchestrator after a re-author, or a planner's preflight dispatches the `convention-review` agent in authored-set mode
+- **THEN** the brief carries `lane: <the absolute path of the worktree holding the change's held tests>`
+
+### Requirement: The reviewer reads only the lane its brief names
+
+When its brief names a lane, the `convention-review` agent SHALL run every Bash command with the prefix `cd <lane> && `, resolve every relative path it reads against the lane, and read no other worktree. When its brief names none, it SHALL run its commands unprefixed. A review whose lane-prefixed command is denied SHALL end with no verdict line.
+
+#### Scenario: The reviewer's reads run in the lane
+- **WHEN** the `convention-review` agent's brief carries `lane: /w/lane-b`
+- **THEN** it runs `cd /w/lane-b && git diff --staged` and `cd /w/lane-b && gates rules`, and reads the rules-doc at `/w/lane-b/<the path gates rules printed>`
+
+#### Scenario: A reviewer without a lane runs as before
+- **WHEN** the `convention-review` agent's brief names no lane
+- **THEN** it runs `git diff`, `gates rules` and the other reads without a prefix
+
+#### Scenario: A denied lane gives no verdict
+- **WHEN** the `convention-review` agent's `cd <lane> && git diff --staged` is denied
+- **THEN** its reply says the lane could not be read and has no verdict line

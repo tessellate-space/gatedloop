@@ -506,12 +506,12 @@ With `--against <ref>`, `gates plan check` SHALL report each path the plan names
 
 ### Requirement: The plan preflight is opt-in
 
-`loop.plan-preflight` SHALL accept `run` or `skip`, or a mapping with `mode` (`run` or `skip`), `rounds`, `full-at` (`tasks`, `files`, `surfaces`), `classifier`, `classifier-timeout`, `classifier-input-limit` and `dimensions`, and SHALL default to `skip`. PyYAML and `_mini_yaml` SHALL read both forms alike. `gates validate` SHALL refuse any other mode, an unknown key, a non-positive or boolean integer, and `run` together with `loop.test-author: inline`, naming both keys.
+`loop.plan-preflight` SHALL accept `run` or `skip`, or a mapping with `mode` (`run` or `skip`), `rounds`, `full-at` (`tasks`, `files`, `surfaces`), `classifier`, `classifier-timeout`, `classifier-input-limit` and `dimensions`, and SHALL default to `skip`. The shim's one YAML parser reads both forms. `gates validate` SHALL refuse any other mode, an unknown key, a non-positive or boolean integer, and `run` together with `loop.test-author: inline`, naming both keys.
 
 #### Scenario: A boolean-looking value
 
 - **WHEN** `.gates.yaml` declares `loop.plan-preflight: on`
-- **THEN** `gates validate` exits 1 naming the key and the accepted values `run` and `skip`, under either parser
+- **THEN** `gates validate` exits 1 naming the key and the accepted values `run` and `skip`
 
 #### Scenario: The mapping form
 
@@ -552,7 +552,7 @@ In preflight mode the test author SHALL write only to the store that `gates test
 
 ### Requirement: Held tests are never committed off a change branch
 
-`gates tests check`, which both commit hooks run, SHALL refuse a staged path under `.gatedloop/authored/` whenever the current branch resolves to no active change, naming each path. On a branch that names an active change, the verdict SHALL be unchanged.
+`gates tests check`, which both commit hooks run, SHALL refuse a staged path under `.gatedloop/authored/` whenever the current branch resolves to no active change, naming each path. On a branch that names an active change, the verdict SHALL be unchanged. The one exception is the merge of a change: while `gates merge <change>` is in progress in that checkout, a staged path under `.gatedloop/authored/<change>/` whose staged content equals that path on branch `<change>` SHALL be allowed. Any other staged `authored/` path SHALL still be refused, naming each path.
 
 #### Scenario: A held test staged on a plan branch
 
@@ -563,6 +563,26 @@ In preflight mode the test author SHALL write only to the store that `gates test
 
 - **WHEN** on the change branch `x`, the holding area is staged for the authoring commit
 - **THEN** `gates tests check` gives the verdict it gives today
+
+#### Scenario: An agent session merges a change that carries authored files
+
+- **WHEN** `gates merge x` runs under `local-squash-merge` with `CLAUDECODE` set and the git-layer `pre-commit` hook installed, and branch `x` carries `.gatedloop/authored/x/1.1/tests/a_test.py.authored` and `.gatedloop/authored/x/1.2/NO-TESTS`
+- **THEN** the step-3 squash commit is allowed, the merge completes, and the target holds both paths
+
+#### Scenario: Another change's held file rides along with a merge
+
+- **WHEN** `gates merge x` is in progress and `.gatedloop/authored/y/1.1/tests/b_test.py.authored` is staged on the detached target
+- **THEN** `gates tests check` exits 1 naming that path
+
+#### Scenario: A held file differs from its change branch during the merge
+
+- **WHEN** `gates merge x` is in progress and a staged `.gatedloop/authored/x/` path's content differs from that path on branch `x`
+- **THEN** `gates tests check` exits 1 naming that path
+
+#### Scenario: A merge record left behind by a dead process
+
+- **WHEN** the merge-state record names change `x` and a process that is no longer running, and a `.gatedloop/authored/x/` path is staged on a detached HEAD
+- **THEN** `gates tests check` exits 1 naming that path
 
 ### Requirement: A non-test rewrite path is advisory in plan checks
 

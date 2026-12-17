@@ -6297,6 +6297,46 @@ HALT_CAUSES = (
 
 
 REVIEW_SUBAGENT_TYPES = ("convention-review", "gatedloop:convention-review")
+# review-verdict-handback D1: tool calls through which a host hands a
+# subagent's reply back to its caller; the call's `message` is the reply.
+REVIEW_HANDBACK_TOOLS = ("SubagentHandback",)
+
+
+def _reviewer_reply(transcript: str, last_message):
+    """review-verdict-handback D1/D2: the reply the caller received. The last
+    hand-back call's message when no assistant text follows it, else
+    `last_assistant_message`. Reads tolerantly: anything unreadable or of
+    another shape is absent."""
+    try:
+        with open(transcript, encoding="utf-8") as f:
+            text = f.read()
+    except (OSError, UnicodeDecodeError):
+        return last_message
+    handback = None
+    for line in text.splitlines():
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(obj, dict) or obj.get("type") != "assistant":
+            continue
+        msg = obj.get("message")
+        content = msg.get("content") if isinstance(msg, dict) else None
+        if not isinstance(content, list):
+            continue
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            kind = block.get("type")
+            if kind == "text":
+                t = block.get("text")
+                if isinstance(t, str) and t.strip():
+                    handback = None
+            elif kind == "tool_use" and block.get("name") in REVIEW_HANDBACK_TOOLS:
+                inp = block.get("input")
+                if isinstance(inp, dict) and isinstance(inp.get("message"), str):
+                    handback = inp["message"]
+    return handback if handback is not None else last_message
 
 
 def _reviewer_verdict(message) -> str | None:
@@ -6367,7 +6407,9 @@ def _review_provenance(root: Path) -> int:
         "ts": _now_iso(), "gate": PROVENANCE_EVENT, "exit": 0, "change": change,
         "tree": tree, "approved_by": _read_approved_by(root, change),
         "agent_id": agent_id, "transcript": transcript,
-        "verdict": _reviewer_verdict(payload.get("last_assistant_message")),
+        "verdict": _reviewer_verdict(
+            _reviewer_reply(transcript, payload.get("last_assistant_message"))
+        ),
     })
     return 0
 
@@ -6425,8 +6467,12 @@ def cmd_review(m: dict, root: Path, args) -> int:
         elif seen is None:
             print(
                 f"gatedloop: the review subagent which stopped on tree {tree} "
-                "returned no verdict, so the verdict recorded is the caller's "
-                "own (via: inline); re-dispatch the review to get one.",
+                "returned no verdict the host recorded (its stop record has no "
+                "verdict line), so this row is via: inline. If the reply you "
+                "received ends with a verdict line, that is the verdict to "
+                "record, and you recorded it: continue. If the reply you "
+                "received has none, re-dispatch the review once; a second "
+                "reply with none is a halt.",
                 file=sys.stderr,
             )
         else:

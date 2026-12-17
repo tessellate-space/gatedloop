@@ -83,7 +83,53 @@ incoming commit as its `sync`.
 #### Scenario: Another tree is refused
 
 - **WHEN** a `sync-red` row exists and one more project file is then staged
-- **THEN** the commit is denied as it is today
+- **THEN** the commit is denied with the same kind of denial as the unrecorded sync
+  got before the row was made: a non-zero exit, no `sync-red` token, no known-red allow
+  line, and the same closing line naming the gate the commit needs; the lines that name
+  the staged tree or files differ, since the tree did
+
+### Requirement: The authored-test lock lets a pure sync commit with the started task's placed tests unstaged
+
+While a pure sync is open, `gates tests check` SHALL NOT refuse a path of the started
+task's in-force placement only because it is not staged, when its index entry equals
+`HEAD`'s and its working-tree copy equals the placed blob. Every other lock condition,
+every other task's placed paths, a placed path staged with other content, a placed path
+edited in the working tree, a commit with no pure sync open, and the lock evaluated at a
+commit (`--ref`) SHALL be judged exactly as before.
+
+#### Scenario: A recorded known-red sync commits with the placed tests unstaged
+
+- **WHEN** task 1.2 is started, its placed tests are in the working tree unedited and
+  unstaged, the target is merged and its result staged, and a `sync-red` row records the
+  staged tree and the incoming commit
+- **THEN** `gates tests check` exits 0, and `git commit` through the tool hook succeeds
+  with the known-red allow line, leaving the placed tests unstaged
+
+#### Scenario: The lock does not depend on the record
+
+- **WHEN** the same pure sync is staged with the placed tests unstaged and no `sync-red`
+  row exists
+- **THEN** `gates tests check` exits 0: the lock reads the sync, not the commit's
+  verdict, so a sync the commit gate allows green passes it the same way
+
+#### Scenario: An edited placed test is still refused
+
+- **WHEN** a placed test of the started task is edited in the working tree and left
+  unstaged during the same sync
+- **THEN** `gates tests check` exits 1 naming that path, as it does today
+
+#### Scenario: A placed test staged with other content is still refused
+
+- **WHEN** a placed test of the started task is staged with content other than its
+  placed blob during the same sync
+- **THEN** `gates tests check` exits 1 naming that path, as it does today
+
+#### Scenario: Outside a pure sync the placed tests must be staged
+
+- **WHEN** the started task's placed tests are unstaged and either no merge is open, or
+  an untracked project file sits beside the open sync
+- **THEN** `gates tests check` exits 1 with "placed test is not staged" for each, as it
+  does today
 
 ### Requirement: The audit accepts a known-red record as the sync commit's evidence
 

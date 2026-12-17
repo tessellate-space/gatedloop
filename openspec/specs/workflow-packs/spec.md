@@ -45,8 +45,16 @@ commands.
 - **THEN** it decides from the resolved schema's own structure, so a plausible-looking but empty instruction response cannot be mistaken for permission to proceed
 
 #### Scenario: The dispatch decision needs no third-party dependency
-- **WHEN** the route is decided on a machine without PyYAML
-- **THEN** it is decided correctly from the schema's top-level `apply` and flow declarations, and a shape the built-in reader does not recognise fails loud rather than being read as absent
+- **WHEN** the route is decided on a machine with no YAML library installed
+- **THEN** it is decided correctly from the schema's `apply` and flow declarations as the bundled parser reads them, whatever YAML style the schema uses for them
+
+#### Scenario: A schema that is not valid YAML
+- **WHEN** the selected schema's `schema.yaml` cannot be parsed
+- **THEN** dispatch fails loud naming the file and the position, and does not fall back to the default loop
+
+#### Scenario: A schema that repeats a dispatch key
+- **WHEN** the selected schema's `schema.yaml` declares `apply:` twice
+- **THEN** dispatch fails loud with one line naming the repeated key and its position, and does not route on either block
 
 ### Requirement: The bugfix pack inverts the test-first order
 The `bugfix` schema SHALL carry a `report` artifact recording the failing reproduction and the root cause, and its flow SHALL treat that reproduction as the oracle rather than deriving a test from a spec.
