@@ -1605,7 +1605,7 @@ git-cwd` exits 3 for it; every guarding hook turns that into the denial.)
 **The reviewer's lane.** The `convention-review` agent starts in the top-level
 session's directory, so every review brief names its lane as `lane: <absolute path>`
 and the reviewer prefixes its reads with `cd <lane> && `. The hook accepts only a
-literal absolute path that is a worktree of the same repository; `git -C` stays
+literal absolute path, with no `.` or `..` component, that is a worktree of the same repository (an entry `git worktree list` marks `prunable` or `bare` is not one); `git -C` stays
 denied, and a session whose working directory is outside the repository can name no
 lane.
 
