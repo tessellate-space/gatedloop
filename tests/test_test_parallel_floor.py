@@ -52,13 +52,13 @@ def _load_script(env_value):
 class FloorProblemTest(unittest.TestCase):
     def test_at_or_above_the_floor_is_fine(self):
         mod = _load_script(None)
-        self.assertIsNone(mod.floor_problem((3, 15, 0)))
+        self.assertIsNone(mod.floor_problem((3, 13, 0)))
         self.assertIsNone(mod.floor_problem((3, 16, 1)))
 
     def test_below_the_floor_names_both_versions(self):
-        message = _load_script(None).floor_problem((3, 14, 9))
-        self.assertIn("3.15", message)
-        self.assertIn("3.14.9", message)
+        message = _load_script(None).floor_problem((3, 12, 9))
+        self.assertIn("3.13", message)
+        self.assertIn("3.12.9", message)
         self.assertNotIn("\n", message.strip())
 
     def test_the_scripts_floor_equals_the_shims(self):

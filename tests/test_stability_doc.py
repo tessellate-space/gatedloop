@@ -111,16 +111,41 @@ class PythonFloorDeclaredTest(unittest.TestCase):
                     for v in lists[0].split(",") if v.strip()]
         self.assertEqual(min(versions), tuple(gates.PYTHON_FLOOR))
 
+    def test_the_ci_matrix_runs_the_floor_and_the_newest_stable(self):
+        lists = re.findall(r"^\s*python:\s*\[([^\]]*)\]", WORKFLOW.read_text(), re.MULTILINE)
+        self.assertTrue(lists, "gatedloop.yml's ci matrix has no `python:` list")
+        versions = [v.strip().strip("'\"") for v in lists[0].split(",") if v.strip()]
+        self.assertEqual(versions, ["3.13", "3.15"])
+
     def test_every_python_version_is_a_quoted_floor_literal_or_the_matrix(self):
         for path in (WORKFLOW, LATEST_WORKFLOW):
-            values = re.findall(r"python-version:\s*(.+?)\s*$", path.read_text(), re.MULTILINE)
-            self.assertTrue(values, f"{path.name} sets no python-version")
-            for value in values:
+            lines = path.read_text().splitlines()
+            found = 0
+            for i, line in enumerate(lines):
+                m = re.match(r"^(\s*)(?:-\s+)?python-version:\s*(.+?)\s*$", line)
+                if not m:
+                    continue
+                found += 1
+                value = m.group(2)
+                if value == "|":
+                    indent = len(line) - len(line.lstrip())
+                    for nxt in lines[i + 1:]:
+                        if not nxt.strip():
+                            continue
+                        if len(nxt) - len(nxt.lstrip()) <= indent:
+                            break
+                        item = nxt.strip()
+                        self.assertTrue(
+                            item == _floor() or re.fullmatch(r"\$\{\{\s*matrix\.python\s*\}\}", item),
+                            f"{path.name}: python-version block line {item!r} must be the "
+                            f"unquoted floor {_floor()} or the matrix")
+                    continue
                 if re.fullmatch(r"\$\{\{\s*matrix\.python\s*\}\}", value):
                     continue
                 self.assertRegex(value, r"""^(['"])\d+\.\d+\1$""",
                                  f"{path.name}: python-version {value} must be a quoted literal")
                 self.assertEqual(value.strip("'\""), _floor(), path.name)
+            self.assertTrue(found, f"{path.name} sets no python-version")
 
     def test_the_record_job_sets_up_python_before_the_first_gates_call(self):
         m = re.search(r"^  record:\n(.*?)(?=^  \w[\w-]*:|\Z)", WORKFLOW.read_text(),
