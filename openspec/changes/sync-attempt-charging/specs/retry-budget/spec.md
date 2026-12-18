@@ -9,12 +9,18 @@ never be budgeted. A run given no `--task` SHALL belong to the latest task start
 the handoff, unless that task is checked in the change's `tasks.md` at `HEAD`, or the run
 is on a pure sync of the merge target; then the run SHALL belong to no task, and its
 ledger row SHALL record no task. A pure sync is an open merge of one commit the merge
-target contains, with nothing unstaged and nothing untracked outside the state
+target contains and `HEAD` does not, whose staged tree outside the state directory is
+exactly git's merge of `HEAD` and that commit (`git merge-tree --write-tree`), except
+that the change's `tasks.md` may instead be the target's with `HEAD`'s ticks; with no
+conflicted path of that merge outside the state directory other than that `tasks.md`;
+with no index entry outside the state directory marked assume-unchanged or
+skip-worktree; and with nothing unstaged and nothing untracked outside the state
 directory except the started task's placed tests whose content is the content their
-placement recorded, and every staged path outside the state directory one the sync's own result
-accounts for (the target's content, git's automatic merge, or the change's `tasks.md` as
-the target's with `HEAD`'s ticks). Every `unit` or `ci` row written on a pure sync SHALL
-record the incoming commit as its `sync`. A run given `--task` SHALL belong to that task
+placement recorded, untracked files being judged against the tree's `.gitignore` files
+only. A run SHALL be a sync's run only if the sync is still pure, on the same incoming
+commit, after the gate ran; otherwise its row SHALL record the task the run would have
+belonged to without the sync, and no `sync`. Every other `unit` or `ci` row written on a
+pure sync SHALL record the incoming commit as its `sync`. A run given `--task` SHALL belong to that task
 whether or not it is checked, and whether or not a sync is open.
 
 #### Scenario: The budget is used
@@ -101,3 +107,57 @@ whether or not it is checked, and whether or not a sync is open.
 - **WHEN** the open merge's one incoming commit is not contained in the merge target
 - **THEN** a plain `gates run unit` belongs to the started task and its row records no
   `sync`
+
+#### Scenario: A sync that deletes branch code stays the task's
+
+- **WHEN** a sync of the target is open with its result staged, and a file an earlier,
+  committed task added is removed with `git rm`
+- **THEN** a plain `gates run unit` belongs to the started task, is budgeted, and its
+  row records no `sync`
+
+#### Scenario: A sync that drops an incoming file stays the task's
+
+- **WHEN** a sync of the target is open and a file the incoming commit adds is removed
+  from the index and the working tree
+- **THEN** a plain `gates run unit` belongs to the started task and its row records no
+  `sync`
+
+#### Scenario: A forged merge head is no sync
+
+- **WHEN** the lane already contains the target's head, and that head's SHA is written to
+  the lane's `MERGE_HEAD` file with nothing staged
+- **THEN** a plain `gates run unit` belongs to the started task, is budgeted, and its row
+  records no `sync`
+
+#### Scenario: A conflict resolved by taking one side stays the task's
+
+- **WHEN** a sync conflicts on a project file and the conflict is resolved by staging one
+  side's version of it
+- **THEN** a plain `gates run unit` belongs to the started task and its row records no
+  `sync`
+
+#### Scenario: A tick conflict resolved by the tick rule stays pure
+
+- **WHEN** a sync's only conflict outside the state directory is the change's `tasks.md`,
+  resolved as the target's text with `HEAD`'s ticks
+- **THEN** a plain `gates run unit` records no task and the incoming commit as `sync`
+
+#### Scenario: A hidden edit keeps the run the task's
+
+- **WHEN** a pure sync is open and a tracked project file is edited while marked
+  assume-unchanged or skip-worktree, or an untracked project file is ignored only through
+  the repository's `info/exclude`, or an untracked `.gitignore` ignores itself
+- **THEN** a plain `gates run unit` belongs to the started task and its row records no
+  `sync`
+
+#### Scenario: A file a tree's ignore rule covers leaves the sync pure
+
+- **WHEN** a pure sync brings a `.gitignore` ignoring `*.log`, and an untracked `x.log`
+  exists
+- **THEN** a plain `gates run unit` records no task and the incoming commit as `sync`
+
+#### Scenario: A gate that edits the tree charges its own run
+
+- **WHEN** a pure sync is open and the `unit` gate's run writes to a tracked project file
+- **THEN** that run's row records the started task and no `sync`, and the task's
+  failed-attempt count includes it
