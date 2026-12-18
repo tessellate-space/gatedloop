@@ -621,10 +621,16 @@ def _is_worktree_of(path: str, cwd: str) -> bool:
     if out.returncode != 0:
         return False
     want = os.path.realpath(path)
-    return any(
-        os.path.realpath(line[len("worktree "):]) == want
-        for line in out.stdout.splitlines() if line.startswith("worktree ")
-    )
+    for entry in out.stdout.split("\n\n"):
+        lines = entry.splitlines()
+        if "bare" in lines or "prunable" in lines \
+                or any(ln.startswith("prunable ") for ln in lines):
+            continue
+        for line in lines:
+            if line.startswith("worktree ") \
+                    and os.path.realpath(line[len("worktree "):]) == want:
+                return True
+    return False
 
 
 _BRACE_LIST = re.compile(r"\{[^{}]*(,|\.\.)[^{}]*\}")
@@ -666,7 +672,8 @@ def reviewer_command_allowed(command: str, cwd: str = "") -> bool:
         if len(tokens) < 3 or tokens[2] != "&&" or simple[0] != tokens[:2]:
             return False
         path = tokens[1]
-        if not path.startswith("/") or any(c in path for c in "$~*?["):
+        if not path.startswith("/") or any(c in path for c in "$~*?[") \
+                or "." in path.split("/") or ".." in path.split("/"):
             return False
         if not _is_worktree_of(path, cwd):
             return False
