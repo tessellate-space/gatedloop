@@ -3,7 +3,8 @@
 ### Requirement: An archive by directory move is guarded like `openspec archive`
 
 The archive hook SHALL treat a shell move of a change directory into the archive
-(`mv` or `git mv` of `openspec/changes/<name>` to `openspec/changes/archive/<target>`)
+(`mv` or `git mv` of `openspec/changes/<name>` into `openspec/changes/archive/`, however
+the destination is spelled)
 as an archive of `<name>`, and SHALL apply the same merge-before-archive check it
 applies to `openspec archive <name>`, in the repository that holds the change. A
 command that does not have that shape SHALL NOT be treated as an archive.
@@ -31,4 +32,29 @@ command that does not have that shape SHALL NOT be treated as an archive.
 #### Scenario: A move that is not an archive
 
 - **WHEN** an agent runs `mv openspec/changes/add-x/notes.md openspec/changes/add-x/old-notes.md` or moves any path that is not a change directory into `changes/archive/`
+- **THEN** the hook does not treat it as an archive
+
+#### Scenario: The date is built by command substitution
+
+- **WHEN** an agent runs `mv openspec/changes/add-x openspec/changes/archive/$(date +%Y-%m-%d)-add-x`, or the same with backticks, unquoted, for an unmerged change
+- **THEN** the hook treats it as an archive of `add-x` and denies it
+
+#### Scenario: The destination is the archive directory
+
+- **WHEN** an agent runs `mv openspec/changes/add-x openspec/changes/archive/` or `mv openspec/changes/add-x openspec/changes/archive`
+- **THEN** the hook treats it as an archive of `add-x`
+
+#### Scenario: The move runs from inside the changes directory
+
+- **WHEN** an agent runs `cd openspec/changes && mv add-x archive/2026-12-16-add-x`
+- **THEN** the hook treats it as an archive of `add-x`
+
+#### Scenario: The destination is given with `-t`
+
+- **WHEN** an agent runs `mv -t openspec/changes/archive openspec/changes/add-x`
+- **THEN** the hook treats it as an archive of `add-x`
+
+#### Scenario: A change is moved out of the archive, or renamed inside it
+
+- **WHEN** an agent runs `mv openspec/changes/archive/2026-12-16-add-x openspec/changes/add-x` or `mv openspec/changes/archive/2026-12-16-add-x openspec/changes/archive/2026-12-17-add-x`
 - **THEN** the hook does not treat it as an archive
