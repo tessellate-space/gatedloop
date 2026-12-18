@@ -17,6 +17,8 @@ Stdlib only. Run with: python3 -m unittest discover -s tests
 from __future__ import annotations
 
 import ast
+import importlib.machinery
+import importlib.util
 import json
 import os
 import subprocess
@@ -38,6 +40,10 @@ COMMIT_HOOK = REPO / "hooks" / "gate-commit.sh"
 BRIEF_HOOK = REPO / "hooks" / "session-brief.sh"
 BAD = "/nonexistent/python"
 
+_loader = importlib.machinery.SourceFileLoader("gates_shim_hooks_floor", str(REPO / "bin" / "gates"))
+gates = importlib.util.module_from_spec(importlib.util.spec_from_loader(_loader.name, _loader))
+_loader.exec_module(gates)
+
 
 class BaselineSyntaxTest(unittest.TestCase):
     def test_helpers_parse_as_python_3_9(self):
@@ -50,7 +56,7 @@ class BaselineSyntaxTest(unittest.TestCase):
 
 class OldInterpreterTest(unittest.TestCase):
     def setUp(self):
-        found = old_interpreter((3, 15))
+        found = old_interpreter(gates.PYTHON_FLOOR)
         if found is None:
             self.skipTest(NO_OLD_INTERPRETER)
         self.old = found.path
@@ -90,7 +96,7 @@ class CommitHookTest(unittest.TestCase):
     def test_a_guarded_commit_is_denied_with_the_floor_message(self):
         r = self._run("git commit -m x")
         self.assertEqual(r.returncode, 2, r.stderr)
-        self.assertIn("Python 3.15", r.stderr)
+        self.assertIn("Python 3.13", r.stderr)
         self.assertIn(BAD, r.stderr)
 
     def test_an_unguarded_command_passes(self):
@@ -111,7 +117,7 @@ class SessionBriefTest(unittest.TestCase):
 
     def test_a_missing_interpreter_is_reported_with_the_remedy(self):
         context = self._context(BAD)
-        self.assertIn("Python 3.15", context)
+        self.assertIn("Python 3.13", context)
         self.assertIn("/gatedloop:gates-init", context)
 
     def test_a_present_interpreter_adds_no_floor_line(self):

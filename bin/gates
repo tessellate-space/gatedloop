@@ -1,6 +1,6 @@
 #!/bin/sh
 """":
-floor=15
+floor=13
 code=78
 py=""
 src=""
@@ -81,7 +81,7 @@ exec "$py" "$0" "$@"
 # A polyglot: `sh` reads the block above (line 2 is the no-op `:`, and it ends in
 # `exec` or `exit`, so it never reaches the closing quotes), and Python reads the
 # same block as a string and carries on below. The launcher picks the interpreter
-# (python-floor D2, D3); the `15` and the `78` in it must equal PYTHON_FLOOR and
+# (python-floor D2, D3); the `13` and the `78` in it must equal PYTHON_FLOOR and
 # PYTHON_FLOOR_EXIT_CODE below, and tests/test_launcher.py checks the message does.
 # gatedloop — the deterministic gate/surface shim.
 #
@@ -160,7 +160,7 @@ OPENSPEC_MAX_TESTED = "2.4.1"
 # The lowest Python this shim runs on (python-floor D1). One exact minor, the
 # newest stable when it was set; docs/stability.md states the same value and
 # says how it may rise (tests/test_stability_doc.py checks they agree).
-PYTHON_FLOOR = (3, 15)
+PYTHON_FLOOR = (3, 13)
 
 
 def _python_floor_message(found: list[tuple[str, str]]) -> str:

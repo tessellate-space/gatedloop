@@ -38,7 +38,7 @@ from pathlib import Path
 
 # This script's own copy of the shim's PYTHON_FLOOR: it is not shipped and cannot
 # import the shim, so tests/test_test_parallel_floor.py pins the two together.
-PYTHON_FLOOR = (3, 15)
+PYTHON_FLOOR = (3, 13)
 
 
 def floor_problem(version_info) -> str | None:
