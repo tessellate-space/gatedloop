@@ -3372,13 +3372,13 @@ def _working_set_files() -> list[str]:
     """Unstaged + staged + untracked files — the working tree's own diff."""
     files: set[str] = set()
     for cmd in (
-        ["git", "diff", "--name-only", "HEAD"],
-        ["git", "diff", "--name-only", "--staged"],
-        ["git", "ls-files", "--others", "--exclude-standard"],
+        ["git", "diff", "--name-only", "-z", "HEAD"],
+        ["git", "diff", "--name-only", "-z", "--staged"],
+        ["git", "ls-files", "-z", "--others", "--exclude-standard"],
     ):
         try:
             out = subprocess.run(cmd, capture_output=True, text=True).stdout
-            files.update(x for x in out.splitlines() if x.strip())
+            files.update(_nul_paths(out))
         except Exception:
             pass
     return sorted(files)
@@ -3460,12 +3460,12 @@ def _merge_base_diff(root: Path, target: str) -> list[str] | None:
             return None
         merge_base = base.stdout.strip()
         out = subprocess.run(
-            ["git", "diff", "--name-only", f"{merge_base}..HEAD"],
+            ["git", "diff", "--name-only", "-z", f"{merge_base}..HEAD"],
             cwd=root, capture_output=True, text=True,
         )
         if out.returncode != 0:
             return None
-        return [x for x in out.stdout.splitlines() if x.strip()]
+        return _nul_paths(out.stdout)
     except Exception:
         return None
 
@@ -15642,12 +15642,12 @@ def _staged_diff_paths(root: Path) -> list[str] | None:
     failed (an unreadable git state -- the caller falls back to the full
     `ci` requirement rather than trusting an empty result)."""
     out = subprocess.run(
-        ["git", "diff", "--cached", "--name-only"],
+        ["git", "diff", "--cached", "--name-only", "-z"],
         cwd=root, capture_output=True, text=True,
     )
     if out.returncode != 0:
         return None
-    return [p for p in out.stdout.splitlines() if p.strip()]
+    return _nul_paths(out.stdout)
 
 
 def _qualifying_merge_head(root: Path) -> str | None:
@@ -18609,14 +18609,14 @@ def _merged_diff_for_confirm(root: Path, change: str, tip: str) -> tuple[list[st
     paths `git diff --name-only <tip> HEAD` names, without `.gatedloop/` and
     `openspec/changes/<change>/tasks.md` (named by `change`: the checkout is
     detached here). An unreadable diff is `(None, why)`, which runs full."""
-    diff = _git(root, "diff", "--name-only", tip, "HEAD")
+    diff = _git(root, "diff", "--name-only", "-z", tip, "HEAD")
     if diff.returncode != 0:
         detail = "; ".join(ln.strip() for ln in (diff.stderr or "").splitlines() if ln.strip())
         return None, f"the merged diff could not be read: {detail or f'git exited {diff.returncode}'}"
     own_tasks = f"openspec/changes/{change}/tasks.md"
     return [
-        p for p in diff.stdout.splitlines()
-        if p.strip() and not p.startswith(STATE_DIR_NAME + "/") and p != own_tasks
+        p for p in _nul_paths(diff.stdout)
+        if not p.startswith(STATE_DIR_NAME + "/") and p != own_tasks
     ], None
 
 
