@@ -89,6 +89,11 @@ fails the doctor, `gates validate` or onboarding.
 - **WHEN** `gates doctor` runs where `openspec-propose` is under `.agents/skills/` and under no `.claude/skills/` directory
 - **THEN** it warns that the propose skill is installed but not linked for Claude Code, naming where it is
 
+#### Scenario: HOME is unset
+
+- **WHEN** `gates doctor` or `gates openspec steps` runs with no `HOME` in the environment
+- **THEN** the personal-skill candidate (unless `CLAUDE_CONFIG_DIR` is set and non-empty) and the home `.agents/skills/` candidate are skipped, every other step resolves as usual, and the command completes with no error
+
 #### Scenario: 1.x command files on a 2.x CLI
 
 - **WHEN** `gates doctor` runs with OpenSpec 2.4.1 in a project holding `.claude/commands/opsx/`
