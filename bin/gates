@@ -2474,13 +2474,17 @@ _OPENSPEC_STEPS = (
 )
 
 
-def _personal_skills_dir(env) -> Path:
+def _personal_skills_dir(env) -> "Path | None":
     """Where Claude Code loads personal skills from: `$CLAUDE_CONFIG_DIR/skills`
-    when that is set and non-empty, else `$HOME/.claude/skills`."""
+    when that is set and non-empty, else `$HOME/.claude/skills` when HOME is
+    non-empty, else None (no personal location is knowable)."""
     cfg = env.get("CLAUDE_CONFIG_DIR")
     if cfg:
         return Path(cfg) / "skills"
-    return Path(env["HOME"]) / ".claude" / "skills"
+    home = env.get("HOME")
+    if home:
+        return Path(home) / ".claude" / "skills"
+    return None
 
 
 def _openspec_steps(root: Path, installed, env=os.environ) -> dict:
@@ -2488,22 +2492,24 @@ def _openspec_steps(root: Path, installed, env=os.environ) -> dict:
     The first hit wins: a project skill, a personal skill, a 1.x command; a
     skill only under `.agents/skills/` is `unlinked`; else `missing`."""
     personal = _personal_skills_dir(env)
-    home = Path(env["HOME"])
+    home = env.get("HOME")
     steps = {}
     for step, skill, command in _OPENSPEC_STEPS:
         entry = {"state": "missing", "via": None, "skill": skill, "invoke": None, "path": None}
         project_skill = root / ".claude" / "skills" / skill / "SKILL.md"
-        personal_skill = personal / skill / "SKILL.md"
+        personal_skill = personal / skill / "SKILL.md" if personal is not None else None
         cmd_file = root / ".claude" / "commands" / "opsx" / f"{command}.md"
         if project_skill.is_file():
             entry.update(state="ok", via="project-skill", invoke=f"/{skill}", path=str(project_skill))
-        elif personal_skill.is_file():
+        elif personal_skill is not None and personal_skill.is_file():
             entry.update(state="ok", via="personal-skill", invoke=f"/{skill}", path=str(personal_skill))
         elif cmd_file.is_file():
             entry.update(state="ok", via="command", invoke=f"/opsx:{command}", path=str(cmd_file))
         else:
-            for cand in (root / ".agents" / "skills" / skill / "SKILL.md",
-                         home / ".agents" / "skills" / skill / "SKILL.md"):
+            cands = [root / ".agents" / "skills" / skill / "SKILL.md"]
+            if home:
+                cands.append(Path(home) / ".agents" / "skills" / skill / "SKILL.md")
+            for cand in cands:
                 if cand.is_file():
                     entry.update(state="unlinked", path=str(cand))
                     break
