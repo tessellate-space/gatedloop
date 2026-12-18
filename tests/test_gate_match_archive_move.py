@@ -75,6 +75,9 @@ class ArchiveMoveMatches(unittest.TestCase):
     def test_the_first_matching_simple_command_wins(self):
         self.assert_matches(f"echo hi && mv {SRC} {DST} && mv openspec/changes/other {DST}-2")
 
+    def test_three_positionals_into_the_archive_match(self):
+        self.assert_matches(f"mv {SRC} openspec/changes/other {DST}")
+
     def test_the_existing_openspec_archive_still_matches(self):
         self.assert_matches("openspec archive add-x")
         self.assertEqual(archive("openspec archive add-x --yes").get("change"), "add-x")
@@ -99,9 +102,6 @@ class NotAnArchiveMove(unittest.TestCase):
     def test_the_archive_directory_itself(self):
         self.assert_not_matched("mv openspec/changes/archive openspec/changes/archive-old")
         self.assert_not_matched("mv openspec/changes/archive/ /tmp/archive")
-
-    def test_three_positionals(self):
-        self.assert_not_matched(f"mv {SRC} openspec/changes/other {DST}")
 
     def test_one_positional(self):
         self.assert_not_matched(f"mv {SRC}")

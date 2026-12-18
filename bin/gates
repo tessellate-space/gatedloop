@@ -4825,7 +4825,7 @@ def _find_kind_command_index(gm, commands: list[list[str]], kind: str) -> int | 
                 return i
         elif kind == "openspec-archive":
             if (gm._match_openspec_tokens(c, ["archive"]) is not None
-                    or gm._match_archive_move(c) is not None):
+                    or gm._match_archive_move(c, gm._cd_prefix(commands[:i])) is not None):
                 return i
         elif kind == "openspec-scaffold":
             if gm._match_openspec_tokens(c, ["new", "change"]) is not None:

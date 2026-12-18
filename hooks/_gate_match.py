@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import json
 import os
+import posixpath
 import shlex
 import subprocess
 import sys
@@ -305,11 +306,38 @@ def _match_openspec_tokens(tokens: list[str], want: list[str]) -> list[str] | No
     return rest[len(want):]
 
 
-def _match_archive_move(tokens: list[str]) -> tuple[str, str] | None:
-    """If this simple command moves a change directory into
-    `changes/archive/` (`mv` or `git mv`, flags dropped, exactly two
-    positionals), return `(change name, source)`; else `None`
-    (openspec-2-compat D4: upstream's archive skill runs such an `mv`)."""
+def _cd_prefix(commands: list[list[str]]) -> str:
+    """The directory a `cd` chain leaves the next command in, relative to
+    where the chain started (openspec-2-compat D4). An absolute `cd` target
+    replaces the prefix and a relative one is joined onto it; a `cd` that is
+    not a plain one-argument path (`cd`, `cd -`, `cd ~/x`, `cd $X`) resets it
+    to `""`, since where it lands cannot be read from the text."""
+    prefix = ""
+    for tokens in commands:
+        toks = list(tokens)
+        while toks and toks[0] == "(":
+            toks = toks[1:]
+        if not toks or toks[0] != "cd":
+            continue
+        if (len(toks) == 2 and toks[1] != "-"
+                and not toks[1].startswith(("~", "$"))):
+            target = toks[1]
+            prefix = target if target.startswith("/") else posixpath.join(prefix, target)
+        else:
+            prefix = ""
+    return prefix
+
+
+def _match_archive_move(tokens: list[str], cwd: str = "") -> tuple[str, str] | None:
+    """If this simple command moves a change directory into the archive
+    (`mv` or `git mv`), return `(change name, resolved source)`; else `None`
+    (openspec-2-compat D4: upstream's archive skill runs such an `mv`).
+    `-t`/`--target-directory` name the destination; other flags are dropped.
+    The first positional is the source, resolved against `cwd` (the prefix of
+    a preceding `cd` chain) unless absolute; it must be a direct child of a
+    `changes/` directory other than `archive`. It matches when the target or
+    any later token contains `changes/archive`, is `archive`, or starts with
+    `archive/` (the last two being what a `cd` chain leaves)."""
     prog, rest = _prog_and_rest(tokens)
     if prog == "git":
         rest = _skip_git_global_flags(rest)
@@ -318,15 +346,35 @@ def _match_archive_move(tokens: list[str]) -> tuple[str, str] | None:
         rest = rest[1:]
     elif prog != "mv":
         return None
-    positionals = [t for t in rest if not t.startswith("-")]
-    if len(positionals) != 2:
+    target = None
+    positionals: list[tuple[int, str]] = []
+    i = 0
+    while i < len(rest):
+        t = rest[i]
+        if t in ("-t", "--target-directory"):
+            if i + 1 < len(rest):
+                target = rest[i + 1]
+            i += 2
+            continue
+        if t.startswith("--target-directory="):
+            target = t.split("=", 1)[1]
+        elif not t.startswith("-"):
+            positionals.append((i, t))
+        i += 1
+    if not positionals:
         return None
-    src = positionals[0].rstrip("/")
-    dst = positionals[1].rstrip("/")
-    sp, dp = PurePosixPath(src), PurePosixPath(dst)
-    if (sp.parent.name == "changes" and sp.name != "archive"
-            and dp.parent.name == "archive" and dp.parent.parent.name == "changes"):
-        return sp.name, src
+    idx, first = positionals[0]
+    src = first.rstrip("/")
+    resolved = posixpath.normpath(
+        src if (src.startswith("/") or not cwd) else posixpath.join(cwd, src))
+    rp = PurePosixPath(resolved)
+    if rp.parent.name != "changes" or rp.name == "archive":
+        return None
+    candidates = ([target] if target is not None else []) + list(rest[idx + 1:])
+    for cand in candidates:
+        if ("changes/archive" in cand or cand.rstrip("/") == "archive"
+                or cand.startswith("archive/")):
+            return rp.name, resolved
     return None
 
 
@@ -576,11 +624,11 @@ def match(kind: str, command: str) -> dict:
         }
 
     if kind == "openspec-archive":
-        for c in commands:
+        for i, c in enumerate(commands):
             rest = _match_openspec_tokens(c, ["archive"])
             if rest is not None:
                 return {"matched": 1, "change": _first_non_flag(rest)}
-            moved = _match_archive_move(c)
+            moved = _match_archive_move(c, _cd_prefix(commands[:i]))
             if moved is not None:
                 return {"matched": 1, "change": moved[0]}
         return {"matched": 0, "change": ""}
