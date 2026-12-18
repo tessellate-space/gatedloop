@@ -30,6 +30,27 @@ Bash brace expansion runs before every other expansion and needs no `$`: `--{out
 
 Globs and `~` stay allowed in non-`cd` words. Pathname expansion replaces a word only with names of files that already exist in the working directory; producing `--output=x` needs a file of that name to be present, and the reviewer's own Bash cannot create one. Reviewers legitimately pass pathspecs such as `-- 'docs/*.md'`. `~` expands to a home path, never to a flag. Recording this boundary here is the point: a later change that finds a way to plant such a file reopens it.
 
+**Amendment (task 1.5).** A security review of the implementation found the pattern defeated by nesting: it needs a brace-free run on each side of the comma, so `{@{0},--output=out.txt}` (bash: `@{0} --output=out.txt`), `{HEAD@{0},--ext-diff}` and `{--output=/tmp/p{x},HEAD}` match nothing and pass, and bash writes the file. Matching bash's nesting is a second parser; the rule is turned around instead, to name the one brace form a reviewer needs and deny every other. `_BRACE_LIST` is replaced by `_brace_expandable(word)`, which is true when the word has a `{` not immediately preceded by `@`, or an `@{` whose contents (the text up to the next `}`, or to the end of the word when there is none) contain `{`, `,` or `..`:
+
+```python
+def _brace_expandable(word: str) -> bool:
+    """Whether bash could brace-expand `word`: any `{` that does not open a git
+    ref form `@{...}`, or an `@{...}` holding `{`, `,` or `..`
+    (harden-review-locks D2's amendment). A superset, so it errs toward denial."""
+    for i, c in enumerate(word):
+        if c != "{":
+            continue
+        if i == 0 or word[i - 1] != "@":
+            return True
+        end = word.find("}", i + 1)
+        inner = word[i + 1:] if end == -1 else word[i + 1:end]
+        if "{" in inner or "," in inner or ".." in inner:
+            return True
+    return False
+```
+
+`@{u}`, `@{0}`, `@{-1}`, `HEAD@{1}` and `@{u}..HEAD` stay allowed. `HEAD@{1,2}` and `@{0..2}` are now denied (bash does expand them), and so is `@{@{0},x}`, whose first `@{` holds a `{`. A lone `{` that bash would leave alone (`git log {x}`) is denied too; no reviewer read needs one. `import re` goes with the pattern, its only use. The denial message's "no {a,b} brace list" and the docs' wording still describe the limit a reviewer meets and are not changed.
+
 ### D3. No `.` or `..` component in the lane path
 
 Deny the lane prefix when `"." in path.split("/")` or `".." in path.split("/")`, checked with the existing `$ ~ * ? [` test and before `_is_worktree_of`. Bash `cd` (without `-P`) collapses `..` against the text, `realpath` against the filesystem; with no dot component the two agree. A trailing `/` and a repeated `/` produce empty components and stay allowed, as both resolutions agree on them. Alternative rejected: resolving the path textually with `os.path.normpath` before `realpath` and comparing both. It is longer and still judges a spelling nobody needs; a brief names its lane as `git rev-parse --show-toplevel` prints it, which has no dot component.
@@ -79,6 +100,12 @@ In the script's double-quoted string each `$` is written `\$`, as the existing `
 ### D7. Tests drive the real hook and the real shim
 
 Hook tests send `hooks/gate-reviewer-bash.sh` a `PreToolUse` payload on stdin with `CLAUDE_PLUGIN_ROOT` set to this repository and `GIT_*` stripped, through one shared helper, `tests/_reviewer_hook.py` (added by task 1.1), so the three new hook test modules do not each carry a copy; `tests/test_gate_reviewer_bash.py` and `tests/test_reviewer_lane.py` keep their own and are not rewritten. The denial message is pinned by one golden phrase, the whole added clause, in one test; the behaviour behind each limit is pinned by the allow/deny tests, not by the wording. Shim tests build real repositories, set `core.quotePath true` in each (a developer's global config may set it false, which would hide the defect), set `CLAUDECODE` explicitly, and run `bin/gates` as a subprocess; only `_merged_diff_for_confirm`, which runs inside `gates merge` after a squash, is called directly, through the module loader `tests/_plan_fixture.py` uses.
+
+### D8. `#` is an ordinary character to the tokenizer
+
+`shlex` starts a comment at `#` anywhere it reads one; bash only at the start of a word. So `git status -- x#y; touch pwned` lexes as `git status -- x` and is allowed, while bash runs `touch pwned`; `git log -1 x# --output=/tmp/p` hides a forbidden flag and `git diff x#${y}` a `$`. Set `lexer.commenters = ""` on every `shlex` lexer in `hooks/_gate_match.py`, which are three: `_split_segment` (behind `_split_simple_commands`), `_lexer_tokens`, and the redirection scan at the top of `reviewer_command_allowed`. A `#` is then part of the word it is in. A `#` that starts a word (a real bash comment) becomes a word of its own: a command that starts with it has program `#` and is denied, and one after an allowed read (`git status # ; touch pwned`) is judged on every word after it, so it errs toward denial. Bash would not run those words; the reviewer has no reason to write a comment.
+
+`_split_segment` is shared by every gate matcher (commit, merge, archive, scaffold), so they read `#` the same way: a commented-out command's words become visible to them, which errs toward matching, the safe direction for a gate. Their existing tests pass unchanged. Alternative rejected: a reviewer-only tokenizer. Two lexers that disagree about `#` would be the same defect one layer down.
 
 ## Risks / Trade-offs
 
