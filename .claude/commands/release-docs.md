@@ -28,7 +28,7 @@ paths, so docs edits have to be merged before the release is cut. `cut` also run
    interpreter, so an older `python3` stops it with exit 78):
 
    ```bash
-   python3.15 scripts/release status --json
+   python3.13 scripts/release status --json
    ```
 
    Exit 1 means a release is due; exit 0 means nothing shipped, so stop and say so. From
@@ -61,7 +61,7 @@ paths, so docs edits have to be merged before the release is cut. `cut` also run
 4. **Run the inventory check until it is clean:**
 
    ```bash
-   python3.15 scripts/release docs
+   python3.13 scripts/release docs
    ```
 
    Each line is one gap with its file and line. An undocumented item gets a mention in

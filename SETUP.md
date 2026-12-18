@@ -16,18 +16,18 @@ gatedloop does not author artifacts — OpenSpec does, through its own `/opsx:` 
 
    Non-negotiable — the workflow is built around it. `openspec list --json` working proves the first half; `.claude/commands/opsx/` existing proves the second. Without the `--tools claude` half you get the CLI but no way to author a change, and the loop has nothing to consume. `/gatedloop:gates-init` checks both and offers to fix the second.
 2. **A task runner** — any of `just` / `npm` / `make` / `cargo` / … You write the recipe bodies; gatedloop only calls their names.
-3. **Python 3.15+** for the `gates` shim; [How the shim finds its Python](#how-the-shim-finds-its-python) says where it looks. Python only: the plugin bundles its YAML parser (PyYAML 6.0.4, pure Python, nothing to install), and [How the shim reads YAML](#how-the-shim-reads-yaml) lists what that changes for a manifest written for a looser reader.
+3. **Python 3.13+** for the `gates` shim; [How the shim finds its Python](#how-the-shim-finds-its-python) says where it looks. Python only: the plugin bundles its YAML parser (PyYAML 6.0.4, pure Python, nothing to install), and [How the shim reads YAML](#how-the-shim-reads-yaml) lists what that changes for a manifest written for a looser reader.
 
 #### How the shim finds its Python
 
 `bin/gates` starts with a small `sh` launcher that picks the interpreter, in this order, and uses the first match:
 
 1. `GATEDLOOP_PYTHON`, when set and non-empty: a path to an executable, never looked up on `PATH`. A value that is not an executable file is an error, not skipped.
-2. `python3.15`, then `python3.16` to `python3.20`, on `PATH`.
+2. `python3.13`, then `python3.14` to `python3.20`, on `PATH`.
 3. `python3`, when it is at or above the floor.
-4. `uv python find --system '>=3.15'`, when `uv` is on `PATH`.
+4. `uv python find --system '>=3.13'`, when `uv` is on `PATH`.
 
-`gates doctor` names the one it found. The quickest install is `uv python install 3.15`; python.org and Homebrew work too. macOS's `/usr/bin/python3` is older than the floor, so a Mac with no other Python needs one of these. If none is found, the shim exits `78` with a message that says where it looked and how to install one; `/gatedloop:gates-init` offers the install.
+`gates doctor` names the one it found. The quickest install is `uv python install 3.13`; python.org and Homebrew work too. macOS's `/usr/bin/python3` is older than the floor, so a Mac with no other Python needs one of these. If none is found, the shim exits `78` with a message that says where it looked and how to install one; `/gatedloop:gates-init` offers the install.
 
 The `gates` command itself needs no setup: the plugin's `bin/` directory is added to the Bash tool's PATH automatically while gatedloop is enabled, so `gates …` just works once the plugin is installed. Where that injection is missing, gatedloop's SessionStart hook adds a fallback PATH entry (see "Troubleshooting: the plugin is active but `gates` is not found" below).
 

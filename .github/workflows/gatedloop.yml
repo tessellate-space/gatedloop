@@ -16,7 +16,7 @@
 # (stability-contract D6): each supported OS, the Python floor and the
 # newest stable (one leg while they are the same minor), and the OpenSpec minimum and highest tested version (one value
 # while OPENSPEC_MIN == OPENSPEC_MAX_TESTED in bin/gates; widening the range
-# adds the other end here). Every leg runs `gates run ci`, and a red leg
+# adds the other end here). Every leg on the floor runs `gates run ci` and every other leg runs the same `ci` body under its own Python (python-floor-313 D7); a red leg
 # fails the run, but only the primary leg (ubuntu, latest Python, highest
 # tested OpenSpec) publishes the `gatedloop/*` statuses, so branch
 # protection keeps reading one context per gate. The weekly run against
@@ -59,15 +59,15 @@ jobs:
       fail-fast: false   # every leg reports, so one red leg doesn't hide another
       matrix:
         os: [ubuntu-latest, macos-latest]
-        python: ['3.15']
+        python: ['3.13', '3.15']
         openspec: ['1.14.3']   # OPENSPEC_MIN .. OPENSPEC_MAX_TESTED in bin/gates
         include:   # the highest tested on one leg; the primary leg stays on the minimum (openspec-1-16 D2)
           - os: ubuntu-latest
-            python: '3.15'
+            python: '3.13'
             openspec: '1.16.0'
     runs-on: ${{ matrix.os }}
     env:
-      PRIMARY: ${{ matrix.os == 'ubuntu-latest' && matrix.python == '3.15' && matrix.openspec == '1.14.3' }}
+      PRIMARY: ${{ matrix.os == 'ubuntu-latest' && matrix.python == '3.13' && matrix.openspec == '1.14.3' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -75,13 +75,25 @@ jobs:
           fetch-depth: 0                                   # scripts/release check reads v* tags
       - uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python }}
+          # python-floor-313 D7: the floor first, the leg's own Python last.
+          # setup-python puts both on PATH by their versioned names and makes
+          # the last one `python3`.
+          python-version: |
+            3.13
+            ${{ matrix.python }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: npm install -g @fission-ai/openspec@${{ matrix.openspec }} @anthropic-ai/claude-code
       - run: python3 --version && openspec --version
-      - run: ./bin/gates run ci
+      # python-floor-313 D7: .gates.yaml's gate bodies name the floor's
+      # python3.13, so a leg off the floor runs the ci body itself, under
+      # its own interpreter; a 3.15 leg that ran the suite on 3.13 would
+      # prove nothing about 3.15.
+      - if: matrix.python == '3.13'
+        run: ./bin/gates run ci
+      - if: matrix.python != '3.13'
+        run: python${{ matrix.python }} scripts/test-parallel && python${{ matrix.python }} scripts/release check && claude plugin validate .
       - if: env.PRIMARY == 'true'
         run: ./bin/gates marker publish ci
       - if: env.PRIMARY == 'true'
@@ -96,7 +108,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.15'
+          python-version: '3.13'
       - uses: actions/setup-node@v4
         with:
           node-version: 22

@@ -41,8 +41,8 @@ _loader = importlib.machinery.SourceFileLoader("gates_shim_launcher", str(GATES)
 gates = importlib.util.module_from_spec(importlib.util.spec_from_loader(_loader.name, _loader))
 _loader.exec_module(gates)
 
-FIRST_LINE = "gatedloop: gates needs Python 3.15 or later and found none."
-INSTALL_LINE = "  install one:   uv python install 3.15"
+FIRST_LINE = "gatedloop: gates needs Python 3.13 or later and found none."
+INSTALL_LINE = "  install one:   uv python install 3.13"
 NEW = "3.16.0"
 OLD = "3.9.6"
 
@@ -78,7 +78,7 @@ class LauncherCase(unittest.TestCase):
         path = self.bin / "uv"
         path.write_text(
             "#!/bin/sh\n"
-            f'[ "$*" = "python find --system >=3.15" ] && {{ echo "{interpreter}"; exit 0; }}\n'
+            f'[ "$*" = "python find --system >=3.13" ] && {{ echo "{interpreter}"; exit 0; }}\n'
             "exit 1\n"
         )
         path.chmod(0o755)
@@ -111,10 +111,18 @@ class LauncherCase(unittest.TestCase):
 
 class PickingTest(LauncherCase):
     def test_the_floors_versioned_name_wins_over_an_old_python3(self):
-        py = self.fake("python3.15")
+        py = self.fake("python3.13")
         self.fake("python3", version=OLD, code=1)
         r = self.run_gates("validate", "--x")
-        self.assertRan(py, "python3.15", ["validate", "--x"])
+        self.assertRan(py, "python3.13", ["validate", "--x"])
+        self.assertEqual(r.returncode, 0)
+
+    def test_the_floors_own_name_is_tried_before_a_newer_minor(self):
+        floor = self.fake("python3.13")
+        newer = self.fake("python3.15")
+        r = self.run_gates("validate", "--x")
+        self.assertRan(floor, "python3.13", ["validate", "--x"])
+        self.assertIsNone(self.record(newer))
         self.assertEqual(r.returncode, 0)
 
     def test_a_newer_versioned_name_is_found(self):
@@ -136,21 +144,21 @@ class PickingTest(LauncherCase):
 
     def test_gatedloop_python_wins_over_a_versioned_name(self):
         chosen = self.fake("chosen", directory=self.cwd)
-        other = self.fake("python3.15")
+        other = self.fake("python3.13")
         self.run_gates("validate", "--x", env_extra={"GATEDLOOP_PYTHON": str(chosen)})
         self.assertRan(chosen, "env", ["validate", "--x"])
         self.assertIsNone(self.record(other))
 
     def test_an_empty_gatedloop_python_counts_as_unset(self):
-        py = self.fake("python3.15")
+        py = self.fake("python3.13")
         self.run_gates("validate", "--x", env_extra={"GATEDLOOP_PYTHON": ""})
-        self.assertRan(py, "python3.15", ["validate", "--x"])
+        self.assertRan(py, "python3.13", ["validate", "--x"])
 
     def test_dash_dash_python_prints_the_choice_and_runs_nothing(self):
-        py = self.fake("python3.15")
+        py = self.fake("python3.13")
         r = self.run_gates("--python")
         self.assertEqual(r.returncode, 0)
-        self.assertEqual(r.stdout.strip(), f"{py} python3.15")
+        self.assertEqual(r.stdout.strip(), f"{py} python3.13")
         self.assertIsNone(self.record(py))
 
 
@@ -175,7 +183,7 @@ class NoMatchTest(LauncherCase):
         self.assertIsNone(self.record(py))
 
     def test_a_non_executable_gatedloop_python_is_reported_not_replaced(self):
-        py = self.fake("python3.15")
+        py = self.fake("python3.13")
         r = self.run_gates("validate", env_extra={"GATEDLOOP_PYTHON": "/nonexistent/python"})
         self.assertEqual(r.returncode, 78)
         self.assertIn("  looked for: GATEDLOOP_PYTHON (/nonexistent/python: not executable)",
@@ -183,10 +191,10 @@ class NoMatchTest(LauncherCase):
         self.assertIsNone(self.record(py))
 
     def test_a_bare_name_is_a_path_never_looked_up_on_path(self):
-        py = self.fake("python3.15")
-        r = self.run_gates("validate", env_extra={"GATEDLOOP_PYTHON": "python3.15"})
+        py = self.fake("python3.13")
+        r = self.run_gates("validate", env_extra={"GATEDLOOP_PYTHON": "python3.13"})
         self.assertEqual(r.returncode, 78)
-        self.assertIn("  looked for: GATEDLOOP_PYTHON (python3.15: not executable)",
+        self.assertIn("  looked for: GATEDLOOP_PYTHON (python3.13: not executable)",
                       r.stderr.splitlines())
         self.assertIsNone(self.record(py))
 
@@ -222,7 +230,7 @@ class DirectUseTest(unittest.TestCase):
             loader.exec_module(fresh)
         except SystemExit as exc:
             self.fail(f"loading bin/gates as a module exited: {exc.code!r}")
-        self.assertEqual(tuple(fresh.PYTHON_FLOOR), (3, 15))
+        self.assertEqual(tuple(fresh.PYTHON_FLOOR), (3, 13))
 
     def test_the_file_compiles_without_warnings(self):
         source = GATES.read_text()
