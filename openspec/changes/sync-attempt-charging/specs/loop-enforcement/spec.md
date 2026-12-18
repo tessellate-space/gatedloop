@@ -64,6 +64,20 @@ Otherwise it SHALL refuse with exit 1, name the remedy and write no row.
   under `agent` it lets the call through, and a command that only mentions the phrase in
   a quoted argument is not denied
 
+#### Scenario: Pointing git at another repository does not get past `human`
+
+- **WHEN** the lane's `loop.sync-red` is `human`, and from a repository declaring
+  `agent` an agent's Bash tool call runs `GIT_DIR=<lane git dir> GIT_WORK_TREE=<lane>
+  gates sync accept-red …`, `env GIT_WORK_TREE=<lane> gates sync accept-red …`, or
+  `export GIT_DIR=<lane git dir>; gates sync accept-red …`
+- **THEN** the `PreToolUse` hook denies the call before it runs, naming the variable
+
+#### Scenario: A forged merge head records nothing
+
+- **WHEN** the lane already contains the target's head, that head's SHA is written to
+  the lane's `MERGE_HEAD` file, and a commit-gate run on the staged tree is red
+- **THEN** `gates sync accept-red` refuses as not a pure sync and writes no row
+
 ### Requirement: A recorded known-red sync commits on its record, and only that tree
 
 On an active change branch, when no marker allows a commit, the commit check SHALL allow
