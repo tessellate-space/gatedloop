@@ -3363,6 +3363,11 @@ def cmd_conventions_sync(m: dict, root: Path, _args) -> int:
 # completion must still select the whole change (F1). `--changed`/`--all`
 # override both paths identically.
 
+def _nul_paths(text: str) -> list[str]:
+    """The paths of a git `-z` listing, in order: NUL-separated, never quoted."""
+    return [p for p in text.split("\0") if p]
+
+
 def _working_set_files() -> list[str]:
     """Unstaged + staged + untracked files — the working tree's own diff."""
     files: set[str] = set()
@@ -8802,13 +8807,13 @@ def _tests_check(m: dict, root: Path, args) -> int:
         # branch. A staged path under `authored/` here (a plan branch, the
         # merge target, any branch naming no change) is refused; a staged
         # deletion carries no held test, so it is not.
-        staged = _git(root, "diff", "--cached", "--name-only", "--diff-filter=d")
+        staged = _git(root, "diff", "--cached", "--name-only", "-z", "--diff-filter=d")
         if staged.returncode != 0:
             print("gatedloop: tests check could not read the git index — refusing rather "
                   "than reporting a pass.", file=sys.stderr)
             return 1
         prefix = _state_rel(root, "authored") + "/"
-        held = [p for p in staged.stdout.splitlines() if p.startswith(prefix)]
+        held = [p for p in _nul_paths(staged.stdout) if p.startswith(prefix)]
         carried = len(held)
         held = _merge_carries_authored(root, held) if held else held
         if carried and not held:
