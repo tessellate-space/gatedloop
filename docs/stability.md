@@ -22,7 +22,7 @@ that release's `CHANGELOG.md` section. 0.15.0's raise from 3.9 to 3.15 is the ex
 the raise rule: it was decided with no earlier release to announce it in. The release after
 it lowered the floor to 3.13 under this rule (`python-floor-313`).
 
-Pull-request ci runs `gates run ci` on the operating systems with the floor and the
+Pull-request ci runs the suite, each leg under its own Python, on the operating systems with the floor and the
 newest stable Python (one leg each while they are the same minor; today the floor is 3.13
 and the newest stable is 3.15, so two per operating system), all against the minimum OpenSpec (`1.14.3`). One further
 leg runs the highest tested OpenSpec (`1.16.0`) on Ubuntu with Python 3.13 only, so
