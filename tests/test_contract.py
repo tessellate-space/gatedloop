@@ -73,6 +73,7 @@ CONTRACT_INTERNAL = {
     "ledger record-merge": "called only by the bundled merge (gates merge step 4)",
     "review provenance": "called only by the bundled SubagentStop hook (hooks/record-review-provenance.sh)",
     "tests reads": "called only by the bundled hook (hooks/record-author-reads.sh)",
+    "openspec": "called only by the bundled session brief, gates doctor and /gatedloop:gates-init",
 }
 
 # surface-trim D1: a subcommand is `unstable` only when it is listed here,

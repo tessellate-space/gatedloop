@@ -602,3 +602,33 @@ first reported heuristic miss.
 **Against the rejection test.** Authors nothing and names no stack command, and it makes a stated guarantee enforceable.
 
 **Why not now.** The case needs a fixture in which the reviewer alone cannot run its commands while the implementer's `git` works. The harness loads no project settings and runs the plugin's hooks for every agent, so no fixture in `evals/_fixture/scaffold.sh` does that today, and one built on a fixture that breaks the whole run would grade as `HARNESS`. Promote when the harness can deny one agent's commands (`review-verdict-binding` D7).
+
+## Amend a plan through `openspec-update-change`
+
+**What.** Delegate plan amendments to OpenSpec 2.x's `openspec-update-change` skill instead of editing the artifacts by hand.
+
+**Why it is a good fit.** It keeps the proposal, design, specs and tasks coherent with one another after a revision, which a hand edit can miss.
+
+**Against the rejection test.** Amending is authoring, which is upstream's job; delegating would remove prose rather than add a guarantee.
+
+**Why not now.** Amendments by hand work on every supported version, and the skill is 2.x only (`openspec-2-compat` D6). Promote when the supported minimum reaches 2.x or an adopter's amendments are seen drifting.
+
+## Lifecycle actions for the archive guarantees (2.3+)
+
+**What.** An OpenSpec 2.3 lifecycle action that runs `gates approval check` and `gates discipline check-archive` before upstream's archive, and commits after.
+
+**Why it is a good fit.** It would make verify-then-archive and merge-before-archive hold on the `/openspec` router's path as well, which skips the archive commit `/gatedloop:archive` adds.
+
+**Against the rejection test.** Makes a stated guarantee enforceable.
+
+**Why not now.** It is advisory where the archive hook enforces, only exists from 2.3, and writes the adopter's `config.yaml`, which is an onboarding question (`openspec-2-compat` D6). Promote when adopters archive through the router and the hook's `mv` match is seen missing it.
+
+## Drop the 1.x layout
+
+**What.** Raise `OPENSPEC_MIN` to 2.1.1 and remove the `/opsx:*` command fallback, the 1.x ci leg and the aside in the prompts.
+
+**Why it is a good fit.** The prompts could say "the skill" with no qualification, and one code path would remain.
+
+**Against the rejection test.** Gets a team running faster, with one layout to explain.
+
+**Why not now.** Raising the minimum would make each 1.x adopter run `openspec update`, which deletes their tracked `.claude/commands/opsx/`, as a condition of upgrading (`openspec-2-compat` D1). Promote when the maintainer's checkout and lanes have moved to 2.x and one release has announced it, as the Python floor's notice rule in `docs/stability.md` does.
