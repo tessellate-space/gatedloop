@@ -184,6 +184,7 @@ def _split_segment(command: str) -> list[list[str]] | None:
         return []
     try:
         lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+        lexer.commenters = ""
         lexer.whitespace_split = True
         tokens = list(lexer)
     except ValueError:
@@ -650,6 +651,7 @@ def _brace_expandable(word: str) -> bool:
 
 def _lexer_tokens(command: str) -> list[str]:
     lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.commenters = ""
     lexer.whitespace_split = True
     return list(lexer)
 
@@ -665,6 +667,7 @@ def reviewer_command_allowed(command: str, cwd: str = "") -> bool:
         return False
     try:
         lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+        lexer.commenters = ""
         lexer.whitespace_split = True
         if any(_is_redirection_operator(t) for t in lexer):
             return False
