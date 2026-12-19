@@ -38,6 +38,8 @@ New helper `_pure_sync_head(root, change) -> str | None`, beside `_sync_own_path
 3. `git ls-files --unmerged` is empty;
 4. every path of `_staged_diff_paths(root)` outside `STATE_PREFIXES` is in `_sync_own_paths(root, change, staged)`. An unreadable staged diff (`None`) is not pure.
 
+**Amended after the implementation review:** condition 4 is replaced by D13 (the staged tree is the merge's result, and the incoming commit is not already in `HEAD`), condition 2 reads untracked files against the committed `.gitignore` files only and an index entry may not hide an edit (D14), and a run's purity is judged again after the gate ran (D15).
+
 `STATE_PREFIXES` (`.gatedloop/`) is excluded because the ledger conflict resolves to the branch's rows followed by the target's (sync-merge-lock D5's prompt rule), which equals neither side, and the held tests and outputs live there too; none of it is project code a gate judges as the task's work.
 
 **The placed set (amended after the 0.16 audit).** `gates tests place` writes the started task's held tests into the working tree and stages nothing, and `skills/tdd-apply/SKILL.md` expects them to stay there, unstaged, through a sync ("Stage only the merge's result"). Without an exemption, #367's own sequence (task T started, its tests placed and red, the target merged) is never pure, and the run is charged to T exactly as in 0.15. The placed set is: for the started task (`_current_task_after_handoff(rows)`; none when no task is started), each path of its latest `tests-placed` row (`tests: {task: {path: blob}}`) whose working-tree blob (`_file_blob(root, path)`) equals the blob that row records. Such a path is exempt from conditions 1 and 2 only. Condition 4 is unchanged: a placed test that is staged is not the sync's result, and the skill already tells the lane to unstage it. A placed path whose content has moved since placement (any edit to it), and every other unstaged or untracked project file, keeps the run the task's. That includes the task's own implementation edits made mid-attempt: a sync taken with them in the working tree charges the task, as it does today.
@@ -118,6 +120,8 @@ Added to `LOOP_KEYS`, validated like `loop.ci-at` (any other value fails `gates 
 - New `gates discipline check-sync-red`: exit 0 when the manifest's `loop.sync-red` is `agent`, else exit 1 printing `gatedloop: \`gates sync accept-red\` is human-only here (loop.sync-red: <value or "human (absent)">) — a human records it from a terminal; the lane halts`. It reads no environment.
 - New `hooks/gate-sync-red.sh`, on the pattern of `hooks/gate-implement.sh` (match, resolve the repository, exit 2 on an unresolvable `cd`, run the check, exit 2 with its message and the repository on 1), registered in `hooks/hooks.json` under `PreToolUse` `Bash`.
 
+The hook never judges a repository other than the one the verb runs in: a `GIT_*` assignment on the command is denied outright (D12).
+
 A human in a terminal never fires the hook, so `human` keeps its meaning. D4 check 1 stays for hosts without the plugin's hooks. The residual is layer 1's known one (issue #2): a command that reaches the verb by indirection (a script, a subshell the matcher cannot see into) is not caught, and its row then says `session: human`. SETUP states it in those words.
 
 *Alternative considered:* call the default advisory and say so. Rejected: the bypass named is a one-token prefix, the move an agent makes after a refusal (the #2 precedent), and the row it leaves claims a human recorded the red, which is false evidence in the PR. The hook costs one matcher kind and one script on an existing pattern.
@@ -162,6 +166,44 @@ This holds for any pure sync, green or recorded known-red: the exemption is abou
 
 *Alternative considered:* exempt only a commit whose verdict token is `sync-red`. Rejected: the same lane, the same placed tests and a green sync hit the same refusal, and the lock has no verdict token to read (the hooks call `gates tests check` separately). *Alternative considered:* stage the placed tests with the sync. Rejected: the sync stops being pure (D1 condition 4), so its gate runs are charged to T again, and T's tests land in a commit that is not T's (done ⟺ committed).
 
+### D12. The `sync-red` hook denies a command that names its repository through the environment (amended after the implementation review)
+
+`_repo_root()` honours `GIT_DIR` and `GIT_WORK_TREE`, so the verb run as `GIT_DIR=<lane git dir> GIT_WORK_TREE=<lane> gates sync accept-red …` acts on the lane. `_git_dash_c_and_env_dir` reads those assignments only when the program is `git`, so for kind `sync-accept-red` `gates hook git-cwd` fell through to the hook's cwd, and `hooks/gate-sync-red.sh` judged the session's repository: from a repository declaring `loop.sync-red: agent`, the call passed and the lane gained a `sync-red` row under `human`.
+
+The kind's resolution does not try to reproduce git's environment discovery. In `_resolve_command_cwd`, for kind `sync-accept-red` only: when any token of the simple commands up to and including the matched one is an assignment (`NAME=value`) whose name starts with `GIT_`, it raises `_UnresolvedEnv(name)`, which `_hook_git_cwd` reports as `gatedloop: \`<name>\` is set on this command — \`gates sync accept-red\` is judged in the repository its working directory names; drop the variable and \`cd\` to the repository instead` and exits `GIT_CWD_UNRESOLVED_EXIT` (3). `hooks/gate-sync-red.sh` already denies on 3 (exit 2), so it needs no change. That covers a leading assignment, `env NAME=… gates …`, and `export NAME=…` (or a bare assignment) in an earlier simple command of the same line. A literal `GIT_…=` token elsewhere in the line (a quoted commit message, say) also denies: deny-biased, and a human can run the verb from a terminal. Every other kind resolves exactly as before.
+
+*Alternative considered:* resolve `GIT_WORK_TREE`/`GIT_DIR` for this kind as the `git` kinds do. Rejected: a linked worktree's `GIT_DIR` is `.git/worktrees/<lane>`, not a `.git`-suffixed path, so the resolution needs git's own discovery; and the verb has no reason to take its repository from the environment.
+
+### D13. A pure sync's staged tree is the merge's result, and the merge brings something (amended after the implementation review)
+
+D1 condition 4 judged each staged path alone (`_sync_own_paths`: the path equals `MERGE_HEAD`'s state or the merge-tree's). That passes three things a sync is not: a staged deletion of branch code (`git rm` of an earlier task's file: absent at `MERGE_HEAD`, so "equal" to its state), a dropped incoming file (a path missing from the staged diff is never checked), and a forged `MERGE_HEAD` on an up-to-date lane (`git rev-parse origin/main > "$(git rev-parse --git-path MERGE_HEAD)"`), which made every plain run unbudgeted and let a red two-parent commit through `sync-red`. In `_pure_sync_head`, condition 4 becomes, for `H = _qualifying_merge_head(root)`:
+
+- **4a. The merge brings something.** `git merge-base --is-ancestor H HEAD` exits 1. Exit 0 (already contained) or any other exit is not pure.
+- **4b. The merge's result.** `git merge-tree --write-tree --name-only HEAD H`: exit 0 or 1 with a non-empty first line gives the merged tree `M` (the first line); on exit 1 the conflicted paths `C` are the non-empty lines after the first, up to the first empty line. Any other exit, or no tree, is not pure (git older than 2.38 included, see Risks).
+- **4c. Nothing else staged.** `git diff-index --cached --name-only -z M` (a non-zero exit is not pure) lists the paths where the index differs from `M`, deletions and missing paths included. Every path of that list and of `C` outside `STATE_PREFIXES` must be the change's `tasks.md` whose staged blob is the blob of the tick-rule text: `MERGE_HEAD`'s `tasks.md` with `HEAD`'s ticks applied, exactly as `_sync_own_paths` builds it. That text is factored into a helper `_sync_tasks_text(root, change, merge_head) -> str | None` (`None` when either side lacks the file or a `HEAD`-ticked id is missing at the target), used by both; `_sync_own_paths`' result does not change, and the lock (sync-merge-lock) keeps using it unchanged. A `None` tick text accepts nothing.
+
+**A conflict.** D1 already kept a hand-resolved conflict the task's. With 4c, a conflicted path outside `STATE_PREFIXES` is pure only when it is the change's `tasks.md` resolved by the tick rule; taking one side of a conflict in any other file (`git checkout --theirs`) is a hand resolution too, since it drops the other side's lines, and keeps the run the task's. The ledger's conflict stays exempt (`STATE_PREFIXES`). This is narrower than `_sync_own_paths`, which still accepts a side's state per path for the lock's own purpose (not implementing), and deliberately so: purity spends no budget.
+
+Conditions 1-3 (unstaged, untracked, unmerged) and the placed set are unchanged, apart from D14. Since the index has to equal `M`, a forged `MERGE_HEAD` passes only with the target's whole merged result staged, which is a real sync.
+
+*Alternative considered:* keep the per-path rule and add a check for paths missing from the staged diff. Rejected: it still accepts a staged deletion and a one-sided resolution, and comparing the whole tree is one git call.
+
+### D14. Nothing hides an edit from the purity check (amended after the implementation review)
+
+D1 reads the working tree through `git diff` and `git ls-files --others --exclude-standard`. An index entry marked assume-unchanged or skip-worktree hides its working-tree edit from the first, and a path in `$GIT_DIR/info/exclude` (or a repository-local `core.excludesFile`) hides an untracked file from the second, so a gate run could judge an edit while the sync read as pure. `_pure_sync_head` is not pure when:
+
+- **Flags.** `git ls-files -v -z` lists an entry outside `STATE_PREFIXES` whose tag is a lowercase letter (assume-unchanged) or `S` (skip-worktree). A non-zero exit is not pure.
+- **Untracked.** Condition 2 lists untracked files with `git ls-files --others --exclude-per-directory=.gitignore` instead of `--exclude-standard`: only the `.gitignore` files in the tree count, never `info/exclude` or `core.excludesFile`. An untracked `.gitignore` is itself an untracked path and makes the sync impure, unless it ignores itself; so the sync is also not pure when `git ls-files --others --ignored --exclude-per-directory=.gitignore --directory` lists a path outside `STATE_PREFIXES` whose last component is `.gitignore`. (`--directory` lists an ignored directory once, so a tracked ignore rule's directory, such as a dependency tree, is not walked.)
+
+Files ignored by a `.gitignore` the tree holds are not judged; that is what a committed ignore rule means. The cost: an untracked file ignored only by a global `core.excludesFile` (an editor's directory, `.DS_Store`) makes a sync impure, so its runs stay the task's, as in 0.15. The remedy is to commit the pattern to `.gitignore`; SETUP says so.
+
+*Alternative considered:* honour a global `core.excludesFile` but not the repository's. Rejected: telling git's config scopes apart is more code, and a repository-local `core.excludesFile` is the same hole as `info/exclude`.
+
+### D15. A run's purity is judged again after the gate ran (amended after the implementation review)
+
+D2 computed `sync` once, before the run. A gate that edits project files (a formatter, a generator, a recipe writing into the tree) leaves the sync impure, but its row was already decided. In `cmd_run`, for `unit` and `ci`, after the gate ran (single run and union) and before the run row is written, when the pre-run `sync` was not `None`, `_pure_sync_head(root, change)` is computed again; when it is not the same head, the row records `sync: None`, and, when the run's task was dropped to `None` by D2's sync rule, the row records that task instead (the task the budget would have charged without the sync), so `_attempt_state` counts it. The budget refusal before the run is unchanged (the run was allowed on what the tree was), and precondition-failure and lock-busy rows, which ran nothing, keep the pre-run value. A run that was impure before and pure after stays the task's.
+
+
 ## Risks / Trade-offs
 
 - [A sync left open becomes a free retry loop] → Only while the working tree holds nothing but the sync's own result (D1); the moment task code is staged, unstaged or untracked, runs are the task's again.
@@ -171,7 +213,10 @@ This holds for any pure sync, green or recorded known-red: the exemption is abou
 - [A mid-task sync halts under `human`] → By construction while the started task's tests are red (D1); the prompt says to sync before implementation edits or after the commit, and `agent` lets the lane record it.
 - [D11 lets a commit through with an authored test missing from it] → Only the started task's, only unedited and unstaged, only on a pure sync; the task's own commit still needs it staged at its placed blob, and every head check still needs it committed.
 - [Ids that are substrings of unrelated output lines] → The check is a sanity check, not proof (D5); a reviewer reads the ids.
-- [`merge-tree` unavailable (git < 2.38)] → `_sync_own_paths` already drops that candidate and fails closed, so a sync needing it is not pure and stays the task's, as today.
+- [`merge-tree` unavailable (git < 2.38)] → D13 needs `git merge-tree --write-tree`, so on older git no sync is pure and every sync run stays the task's, as in 0.15 (fail closed).
+- [A global ignore file makes syncs impure (D14)] → Runs stay the task's, as in 0.15; committing the pattern to `.gitignore` restores the exemption.
+- [A `GIT_…=` token in an unrelated part of the command line denies the verb (D12)] → Deny-biased; the agent drops it, or a human runs the verb from a terminal.
+- [A one-sided conflict resolution is no longer pure (D13)] → It drops lines, which is the task's judgement; such a sync's runs stay the task's, as D1 already said of a hand resolution.
 - [`logs` on every `unit`/`ci`/`confirm` row grows the ledger] → One short path per run.
 
 ## Migration Plan
