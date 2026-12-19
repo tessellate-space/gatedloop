@@ -128,7 +128,7 @@ Rule: Ship no command, skill, or template that reproduces an asset OpenSpec or a
 
 gatedloop ships no command, skill, or template that reproduces an asset
 maintained upstream by OpenSpec or by a community schema. Artifact-authoring
-references point at `/opsx:*`; the `/gatedloop:*` namespace is reserved for
+references point at OpenSpec's `openspec-*` skills (`/opsx:*` on 1.x); the `/gatedloop:*` namespace is reserved for
 assets with no upstream equivalent.
 A command MAY delegate to an upstream one in order to add a guarantee upstream
 does not make, provided it holds no copy of the upstream prompt — one such
@@ -240,7 +240,7 @@ answer: `commands/explore.md`, `commands/propose.md`, and `commands/archive.md`
 were renamed copies of OpenSpec's own commands. Applied to them, question one
 rejects all three — they author artifacts, and upstream already maintains
 better-kept originals. The copies had, in fact, already gone stale (missing
-`--store`, the `planningHome`/`artifactPaths` fields, and `/opsx:sync`
+`--store`, the `planningHome`/`artifactPaths` fields, and `openspec-sync-specs`
 entirely) — evidence the test would have caught the drift, not just the
 duplication. `explore` and `propose` were deleted; `archive` was reduced to a
 thin delegation that adds one guarantee upstream doesn't (it commits the

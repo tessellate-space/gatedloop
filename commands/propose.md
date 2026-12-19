@@ -7,7 +7,7 @@ tags: [workflow, propose]
 
 Author a change's plan and leave it somewhere a human can argue with it.
 
-**This command owns exactly one step.** OpenSpec's `/opsx:propose` does the authoring —
+**This command owns exactly one step.** OpenSpec's propose step (its `openspec-propose` skill; `/opsx:propose` on an OpenSpec 1.x project without the skill) does the authoring —
 generating the proposal, design, specs, and tasks. It leaves the artifacts on the
 working tree. A plan is not finished when its artifacts are written — it is finished
 when a human has reviewed it and agreed (design D11) — so this command adds the branch,
@@ -16,7 +16,7 @@ when the project opts in, its loop (`plan-preflight`), which judge the plan befo
 asks for approval.
 
 **Input**: A short description of the change, forwarded straight through to
-`/opsx:propose`; it handles inference and prompting.
+the propose step; it handles inference and prompting.
 
 **Why this exists**: `harden-unattended-loop` D10 refuses to start implementation until
 a change's plan is present on `main` **and** carries a populated, still-matching
@@ -34,14 +34,14 @@ somewhere a human can grant it — this command is that somewhere.
    there never leaves a stranded change directory. Writing a plan artifact is denied
    only from inside that change's implementation (`hook-correctness` D5).
 
-2. **Delegate the authoring.** Run `/opsx:propose`, forwarding the description. Do not
+2. **Delegate the authoring.** Run OpenSpec's propose step, forwarding the description: the `openspec-propose` skill, or the step `gates openspec steps` names for `propose` when it is `/opsx:propose`. If `gates openspec steps` reports the propose step missing or unlinked, stop and report its line; there is nothing to author with. Do not
    re-implement any part of it — not artifact generation, not the schema choice, not
    validation. If it stops or fails, stop here and report what it said; there is
    nothing to branch or commit. This step runs on the merge target or an already-based
    `plan/*` branch, so it never touches the `check-propose` hook.
 
-3. **Read back the change name** from `/opsx:propose`'s own summary — never assume a
-   layout, the same discipline `/gatedloop:archive` uses reading `/opsx:archive`'s
+3. **Read back the change name** from the propose step's own summary — never assume a
+   layout, the same discipline `/gatedloop:archive` uses reading the archive step's
    summary.
 
 4. **Cut a plan branch — `plan/<change-name>`, not `<change-name>`.** The
@@ -215,6 +215,6 @@ than refusing an in-progress review's own amendments.
 **Maintenance note**
 
 If this file ever grows a step that reproduces upstream behaviour rather than adding a
-guarantee, it has become a fork of `/opsx:propose` and the `no-forked-upstream-assets`
+guarantee, it has become a fork of the propose step and the `no-forked-upstream-assets`
 rule rejects it. The delegation in step 2 is the whole of its authoring content by
 design; everything else here is the PR guarantee upstream doesn't make.

@@ -1,8 +1,8 @@
 # A weekly early warning (stability-contract D6): `gates run ci` and
 # `gates doctor` on main against OpenSpec's latest release, outside the
 # range bin/gates declares. It publishes no status and is never required;
-# a failure shows as a red scheduled run, and pull-request ci on the
-# declared range stays green. A break here is the cue to fix the shim and
+# a failure opens or updates one issue labelled `openspec-canary`, and the
+# next passing run closes it; pull-request ci on the declared range stays green. A break here is the cue to fix the shim and
 # widen OPENSPEC_MAX_TESTED (and the ci matrix) in a change of its own.
 name: openspec-latest
 
@@ -13,10 +13,13 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 jobs:
   ci:
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,6 +31,27 @@ jobs:
         with:
           node-version: 22
       - run: npm install -g @fission-ai/openspec@latest @anthropic-ai/claude-code
-      - run: openspec --version
+      - id: version
+        run: echo "version=$(openspec --version)" >> "$GITHUB_OUTPUT" && openspec --version
       - run: ./bin/gates doctor
       - run: ./bin/gates run ci
+      - name: report the failure
+        if: failure()
+        run: |
+          RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          BODY="The weekly run against OpenSpec ${{ steps.version.outputs.version }} failed: ${RUN_URL}."
+          gh label create openspec-canary --color B60205 --description "the weekly openspec-latest run is red" --force
+          N=$(gh issue list --label openspec-canary --state open --json number --jq '.[0].number')
+          if [ -n "$N" ]; then
+            gh issue comment "$N" --body "$BODY"
+          else
+            gh issue create --title "openspec-latest is failing" --label openspec-canary --body "$BODY"
+          fi
+      - name: close the report
+        if: success()
+        run: |
+          RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          N=$(gh issue list --label openspec-canary --state open --json number --jq '.[0].number')
+          if [ -n "$N" ]; then
+            gh issue close "$N" --comment "Passing again on OpenSpec ${{ steps.version.outputs.version }}: ${RUN_URL}."
+          fi

@@ -562,6 +562,20 @@
    "positionals": [],
    "visibility": "public"
   },
+  "openspec": {
+   "options": [],
+   "positionals": [],
+   "reason": "called only by the bundled session brief, gates doctor and /gatedloop:gates-init",
+   "visibility": "internal"
+  },
+  "openspec steps": {
+   "options": [
+    "--json"
+   ],
+   "positionals": [],
+   "reason": "called only by the bundled session brief, gates doctor and /gatedloop:gates-init",
+   "visibility": "internal"
+  },
   "plan": {
    "options": [],
    "positionals": [],
