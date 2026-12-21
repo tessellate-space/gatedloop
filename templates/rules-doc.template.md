@@ -57,5 +57,5 @@ Rule: End each task line with its oracle tag: `[oracle: <gate>]` (red first on t
 
 Keep this rule if your plans declare each task's oracle (the `task-oracle` adoption
 item); delete it otherwise. `gates conventions sync` projects it into
-`openspec/config.yaml`'s `rules.tasks`, so `/opsx:propose` writes the tags, and the
+`openspec/config.yaml`'s `rules.tasks`, so OpenSpec's propose step writes the tags, and the
 test author, the handoff and the commit lock then hold each task to its tag.

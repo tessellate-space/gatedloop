@@ -48,7 +48,7 @@ comes from the user; if it hasn't been given, ask for it before the first send.
    main`, using the project's integration target in place of `main`. Work only there.
 
 2. **Propose, and run the plan loop.** Run `/gatedloop:propose` with the description.
-   It authors the plan through `/opsx:propose`, runs `gates plan check <change>`, runs
+   It authors the plan through OpenSpec's propose step (`openspec-propose`), runs `gates plan check <change>`, runs
    the plan loop under `loop.plan-preflight: run`, commits the plan with the change's
    ledger on `plan/<change>` and opens the plan PR. The loop is your job, not an
    exception to the "Never" list: on your own `plan/<change>` branch, in your own

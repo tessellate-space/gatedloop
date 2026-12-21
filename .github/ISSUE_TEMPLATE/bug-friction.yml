@@ -30,7 +30,7 @@ body:
     id: command-or-gate
     attributes:
       label: Command or gate involved
-      description: The `/gatedloop:*` or `/opsx:*` command, or the abstract gate name (`ci`, `unit`, …). The gate NAME only — never the command it maps to.
+      description: The `/gatedloop:*` command, the OpenSpec skill (`openspec-*`, or `/opsx:*` on 1.x), or the abstract gate name (`ci`, `unit`, …). The gate NAME only — never the command it maps to.
       placeholder: "/gatedloop:tdd-apply  ·  gate: ci"
     validations:
       required: false

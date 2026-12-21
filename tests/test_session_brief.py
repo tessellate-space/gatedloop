@@ -20,9 +20,16 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+TESTS = Path(__file__).resolve().parent
+if str(TESTS) not in sys.path:
+    sys.path.insert(0, str(TESTS))
+
+from _openspec_home import openspec_env  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 SESSION_BRIEF = REPO / "hooks" / "session-brief.sh"
@@ -65,10 +72,18 @@ def scratch_repo():
         yield root
 
 
-def _openspec_init(root: Path) -> None:
+@contextlib.contextmanager
+def openspec_home():
+    """A temporary HOME for OpenSpec (openspec-2-compat D8): a 2.x `init`
+    installs skills globally, and the brief reads them from the same home."""
+    with tempfile.TemporaryDirectory() as tmp:
+        yield openspec_env(Path(tmp))
+
+
+def _openspec_init(root: Path, env: dict) -> None:
     subprocess.run(
         ["openspec", "init", "--tools", "claude", "--no-animation"],
-        cwd=root, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+        cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
         check=True, timeout=60,
     )
 
@@ -79,9 +94,9 @@ def _add_manifest(root: Path, name: str, text: str) -> None:
     _git(root, "commit", "-q", "-m", f"add {name}")
 
 
-def run_brief(root: Path) -> str:
+def run_brief(root: Path, env: dict | None = None) -> str:
     """Run the real script against `root`, return its additionalContext."""
-    env = dict(os.environ)
+    env = dict(os.environ if env is None else env)
     env["CLAUDE_PLUGIN_ROOT"] = str(REPO)
     env["CLAUDE_PROJECT_DIR"] = str(root)
     proc = subprocess.run(
@@ -100,8 +115,8 @@ class TestSessionBriefThreeStates(unittest.TestCase):
     that does not exist."""
 
     def test_no_openspec_offers_onboarding_only(self):
-        with scratch_repo() as root:
-            ctx = run_brief(root)
+        with scratch_repo() as root, openspec_home() as env:
+            ctx = run_brief(root, env)
         self.assertIn("no OpenSpec state", ctx)
         self.assertIn("/gatedloop:gates-init", ctx)
         self.assertNotIn("/gatedloop:archive", ctx)
@@ -110,19 +125,19 @@ class TestSessionBriefThreeStates(unittest.TestCase):
     def test_openspec_without_manifest_offers_gates_init_only(self):
         """The third branch this change adds: OpenSpec is set up, but no
         .gates.yaml exists yet — offer exactly one step, not the loop menu."""
-        with scratch_repo() as root:
-            _openspec_init(root)
-            ctx = run_brief(root)
+        with scratch_repo() as root, openspec_home() as env:
+            _openspec_init(root, env)
+            ctx = run_brief(root, env)
         self.assertIn("no gatedloop gate manifest", ctx)
         self.assertIn("/gatedloop:gates-init", ctx)
         self.assertNotIn("/gatedloop:archive", ctx)
         self.assertNotIn("gates run ci", ctx)
 
     def test_fully_onboarded_offers_the_loop_menu(self):
-        with scratch_repo() as root:
-            _openspec_init(root)
+        with scratch_repo() as root, openspec_home() as env:
+            _openspec_init(root, env)
             _add_manifest(root, ".gates.yaml", GATES_MANIFEST)
-            ctx = run_brief(root)
+            ctx = run_brief(root, env)
         self.assertIn("/gatedloop:archive", ctx)
         self.assertIn("gates run ci", ctx)
         self.assertNotIn("no gatedloop gate manifest", ctx)
@@ -134,10 +149,10 @@ class TestSessionBriefThreeStates(unittest.TestCase):
         project that still only has the old filename is the same
         "no gatedloop gate manifest" state as one with no manifest at all,
         not the fully-onboarded state."""
-        with scratch_repo() as root:
-            _openspec_init(root)
+        with scratch_repo() as root, openspec_home() as env:
+            _openspec_init(root, env)
             _add_manifest(root, ".harness.yaml", LEGACY_MANIFEST)
-            ctx = run_brief(root)
+            ctx = run_brief(root, env)
         self.assertIn("no gatedloop gate manifest", ctx)
         self.assertNotIn("/gatedloop:archive", ctx)
 

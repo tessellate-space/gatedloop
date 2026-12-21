@@ -51,7 +51,23 @@ changes_summary=$(openspec list --json 2>/dev/null | python3 "${HELPER}" 2>/dev/
 os_source=$(openspec list --json 2>/dev/null \
   | python3 -c 'import json,sys; print(json.load(sys.stdin)["root"]["source"])' 2>/dev/null \
   || echo "implicit")
-opsx() { [ -f ".claude/commands/opsx/$1.md" ]; }
+# Which of OpenSpec's authoring steps resolve, and how they are invoked on this
+# layout (skills on 2.x and 1.x, `/opsx:*` on a 1.x project that kept only the
+# commands): one call, tolerated to fail (no output means no step resolves).
+steps_json=$("${GATES}" openspec steps --json 2>/dev/null || true)
+# step_invoke <step>: print the step's invoke when its state is ok, else fail.
+step_invoke() {
+  printf '%s' "${steps_json}" | python3 -c '
+import json, sys
+try:
+    got = json.load(sys.stdin)["steps"][sys.argv[1]]
+except Exception:
+    sys.exit(1)
+if got.get("state") != "ok" or not got.get("invoke"):
+    sys.exit(1)
+print(got["invoke"])
+' "$1" 2>/dev/null
+}
 
 # Same manifest names `bin/gates` itself resolves — the legacy `.harness.*`
 # fallback is retired (`remove-harness-compat`), so this check can't disagree
@@ -87,9 +103,17 @@ OpenSpec is set up, but this project has no gatedloop gate manifest (.gates.yaml
 At the START of your first reply, greet in one line, say that plainly, and offer exactly ONE next step: /gatedloop:gates-init, which detects candidate gates, confirms them with you, and writes a valid manifest. Do not list the loop commands — they would read a file that doesn't exist. Start nothing unprompted."
 else
   menu=""
-  if opsx explore || opsx propose; then
+  explore_cmd=$(step_invoke explore || true)
+  propose_cmd=$(step_invoke propose || true)
+  if [ -n "${explore_cmd}" ] && [ -n "${propose_cmd}" ]; then
     menu="${menu}
-- think through an idea, or author a change: /opsx:explore, then /opsx:propose"
+- think through an idea, or author a change: ${explore_cmd}, then ${propose_cmd}"
+  elif [ -n "${propose_cmd}" ]; then
+    menu="${menu}
+- author a change: ${propose_cmd}"
+  elif [ -n "${explore_cmd}" ]; then
+    menu="${menu}
+- think through an idea: ${explore_cmd}"
   fi
   menu="${menu}
 - continue a change already underway: /gatedloop:tdd-apply <name>
@@ -106,13 +130,14 @@ else
 - for a change the status above lists as apply-ready but \"not yet approved\": name
   the missing approval step it reports instead of offering to spawn the implementer
   — implementation cannot start until the plan is merged and approved."
-  if opsx sync; then
+  sync_cmd=$(step_invoke sync || true)
+  if [ -n "${sync_cmd}" ]; then
     menu="${menu}
-- sync edited specs back: /opsx:sync"
+- sync edited specs back: ${sync_cmd}"
   fi
   menu="${menu}
 - verify a change before archiving: run the verify skill"
-  if opsx archive; then
+  if step_invoke archive >/dev/null; then
     menu="${menu}
 - archive a completed change: /gatedloop:archive"
   fi
@@ -123,7 +148,7 @@ else
 
 At the START of your first reply, greet in one line and present a SHORT tailored menu of what to do next, grounded in the status above. Offer concrete entry points and let the user pick.
 
-Two projects own two halves, so name the right one: OpenSpec (/opsx:) authors the artifacts, gatedloop (/gatedloop:) runs the loop over them.${menu}
+Two projects own two halves, so name the right one: OpenSpec (its openspec-* skills; /opsx:* on a 1.x project) authors the artifacts, gatedloop (/gatedloop:) runs the loop over them.${menu}
 Keep it to a few lines — surface only the entries the status above makes relevant. Do not run tools before greeting unless the user already gave a concrete task."
 fi
 

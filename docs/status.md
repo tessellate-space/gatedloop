@@ -1,6 +1,6 @@
 # gatedloop status
 
-**Tested by one maintainer, on their own projects, against OpenSpec 1.14.3 to 1.16.0, on macOS and Linux with Python 3.13 and 3.15.** Nobody
+**Tested by one maintainer, on their own projects, against OpenSpec 1.14.3 to 2.4.1, on macOS and Linux with Python 3.13 and 3.15.** Nobody
 else has reported running the loop end to end. This page says what has been
 exercised, where the plugin is fragile, and what depends on OpenSpec staying the way
 it is. It is kept current with each release; [`README.md`](../README.md) has the
@@ -26,7 +26,7 @@ mostly one host: Claude Code, locally and on the web.
 | Workflow packs (`bugfix`, `architecture`) and `workflow-select` | lightly | installed and dispatched; few real changes run through them |
 | Token usage rows, `gates stats --cost` and `loop.token-budget` | lightly | usage recorded on this repository's own changes since `token-ledger` merged; the budget has not halted a real change |
 | `/gatedloop:planner` and `/gatedloop:orchestrator` | not yet | new in 0.10.0; the planner/orchestrator split they encode has run by hand, as in [`topology.md`](./topology.md) |
-| The stability contract (row `v`, `tests/contract.json`, the ci matrix) | yes, in ci | every pull request runs Ubuntu and macOS with Python 3.13 and 3.15 on OpenSpec 1.14.3, plus one Ubuntu, Python 3.13 leg on OpenSpec 1.16.0; the snapshot fails ci on any drift in the public surface; a weekly job runs OpenSpec's latest release |
+| The stability contract (row `v`, `tests/contract.json`, the ci matrix) | yes, in ci | every pull request runs Ubuntu and macOS with Python 3.13 and 3.15 on OpenSpec 1.14.3, plus one Ubuntu, Python 3.13 leg on OpenSpec 2.4.1; the snapshot fails ci on any drift in the public surface; a weekly job runs OpenSpec's latest release |
 | A task's `rewrites:` clause (`gates tests show --diff`) | not yet | new in 0.11.1; covered by the `unittest` suite only, no real change has declared one |
 | `loop.ci-at: ready` and `loop.ci-scope: union` | not yet | new in 0.12.0; covered by the `unittest` suite only, no real change has run under either |
 | The plan loop (`loop.plan-preflight`, `gates plan …`, the `plan-review` agent) | not yet | new in 0.12.0; the shim side is covered by the `unittest` suite, including an end-to-end fixture loop, and the prompts have not run a real plan; it replaces the interim preflights adopters ran by hand |
@@ -285,7 +285,7 @@ announced in the release before it ([`stability.md`](./stability.md)).
 
 `/gatedloop:gates-init` validates an existing `.gates.yaml` and asks before
 regenerating it, and stops to confirm before `openspec init` regenerates
-locally edited `/opsx:*` command files. Both are prompt rules, not code: back up a
+locally edited generated OpenSpec skill or `/opsx:*` command files. Both are prompt rules, not code: back up a
 hand-tuned manifest before re-running it.
 
 ### Installed workflow packs don't update — *shipped limitation*
@@ -307,7 +307,7 @@ approval keys.
 ## Upstream coupling
 
 gatedloop does not author anything; OpenSpec does, and the shim reads what OpenSpec
-prints. Supported: **OpenSpec 1.14.3 to 1.16.0**, the range [`stability.md`](./stability.md)
+prints. Supported: **OpenSpec 1.14.3 to 2.4.1**, the range [`stability.md`](./stability.md)
 declares. Pull-request ci runs the minimum on every leg and the highest tested on one
 (Ubuntu, Python 3.13), and a weekly job runs OpenSpec's latest release. `gates doctor`
 warns, without failing, outside the range.
@@ -319,7 +319,7 @@ warns, without failing, outside the range.
 | `openspec instructions <artifact> --change <name> --json` | `tdd-apply` step 2 (the context files to read) | the loop reads less context than it should, and nothing refuses |
 | `openspec validate` | the commit hook's check of each staged change in a planning commit; the plan-check job; this repository's close-out | planning commits are denied, or a malformed plan passes |
 | `openspec archive <change> --yes` | `gates merge` (its archive step), `gates record-merged`, `/gatedloop:archive` | the merge stops at its archive step, after the merge row |
-| the generated `/opsx:*` commands | `/gatedloop:propose` delegates to `/opsx:propose`, `/gatedloop:archive` to `/opsx:archive` | propose or archive does whatever the new upstream prompt does; `openspec update --force` regenerates them without asking |
+| OpenSpec's generated skills (`/opsx:*` on 1.x) | `/gatedloop:propose` delegates to `openspec-propose`, `/gatedloop:archive` to `openspec-archive-change` | propose or archive does whatever the new upstream prompt does; `openspec update --force` regenerates them without asking |
 | `.openspec.yaml` accepting `x-` keys | the approval keys (`x-gatedloop-approved-*`) and `x-gatedloop-epic` | `validate --strict` fails on every approved change |
 
 Workflow packs also read `openspec schemas --json` and `openspec schema which`.

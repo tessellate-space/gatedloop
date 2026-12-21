@@ -16,6 +16,7 @@ The workflow's hard rules used to live only in prompt text:
 | Resumable — done ⟺ committed | `agents/tdd-implementer.md` §2 | unchanged in mechanism (git itself), but now also backed by the durable per-change ledger (`.gatedloop/runs/<change>.jsonl`) and `hooks/persist-loop-state.sh` |
 | Proposals run on `main` | (implicit, D9) | `hooks/gate-propose.sh` (`PreToolUse` on `Write`) |
 | Merge precedes archive | (implicit, D9) | `hooks/gate-archive.sh` (`PreToolUse` on `Bash(openspec archive *)`) |
+| Merge precedes an archive done by directory move | openspec-2-compat D4 | `hooks/gate-archive.sh` also matches `mv`/`git mv` of `openspec/changes/<name>` into `openspec/changes/archive/` (the form upstream's archive skill runs); a copy-then-remove or a script that moves the directory stays unguarded |
 | Implementation starts only on a merged, approved plan | (new, D10) | `hooks/gate-implement.sh` (`PreToolUse` on `Bash(git checkout -b *)`/`git switch -c *`) |
 | An epic is never implemented | epic-linkage D3 | `hooks/gate-implement.sh`: `gates discipline check-implement` refuses first, before the approval check, for a change any active change names in `x-gatedloop-epic`, naming those children, whatever the epic's schema |
 | An epic archives only after every child | epic-linkage D4 | `hooks/gate-archive.sh`: `gates discipline check-archive` refuses while any child is not archived, listing each with its `gates epics` state; the merge check still applies to the epic |
@@ -432,9 +433,9 @@ above existed. Their disposition:
   not a denial — nothing blocks on it, because the failure it addresses is an agent
   reasoning from memory, and the remedy for that is data it can consult.
 - **Unattended archive** — declared out of scope for unattended runs, not fixed.
-  `/gatedloop:archive` delegates to `/opsx:archive` (design D2/`no-forked-upstream-assets`:
+  `/gatedloop:archive` delegates to OpenSpec's archive skill (design D2/`no-forked-upstream-assets`:
   it holds no copy of the upstream prompt, so it cannot itself pass a `-y` flag through
-  a confirmation upstream owns), and `/opsx:archive`'s interactive confirmation is
+  a confirmation upstream owns), and the archive skill's interactive confirmation is
   upstream OpenSpec's surface. `openspec archive -y --json` (the direct CLI, 4 seconds)
   is the unattended-safe path when archiving is genuinely needed as part of an
   automated run; SETUP.md's "Running headless" section states this plainly rather than

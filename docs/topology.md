@@ -31,7 +31,7 @@ orchestrator:
 git worktree add ../plans/<change> -b plan/<change> main
 ```
 
-In that worktree, the planner runs `/gatedloop:propose`. `/opsx:propose` writes the
+In that worktree, the planner runs `/gatedloop:propose`. OpenSpec's `openspec-propose` writes the
 proposal, design, specs and tasks, and `/gatedloop:propose` commits them and opens
 the plan PR. A planner never dispatches an implementer.
 
