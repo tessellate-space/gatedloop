@@ -12,7 +12,7 @@ This passes the rejection test as "makes a stated guarantee enforceable": the re
 
 ## What Changes
 
-- **No shell expansion in a reviewer command.** The reviewer hook denies a command when any token contains `$`, except a token that is exactly `${CLAUDE_PLUGIN_ROOT}/bin/gates`, and when any token holds a brace list that bash would expand (`{` … `,` or `..` … `}`). `@{u}`, `HEAD@{1}` and other braces without a comma or `..` stay allowed. Amended after a security review of the implementation: a nested brace (`{@{0},--output=p}`) slipped past the first pattern, so the rule is now that every `{` must open a git ref form `@{…}` whose contents hold no `{`, `,` or `..`; and `#` is read as an ordinary character, as bash reads it mid-word, so `git status -- x#y; touch p` no longer hides its second command from the hook.
+- **No shell expansion in a reviewer command.** The reviewer hook denies a command when any token contains `$`, except a token that is exactly `${CLAUDE_PLUGIN_ROOT}/bin/gates`, and when any token holds a brace list that bash would expand (`{` … `,` or `..` … `}`). `@{u}`, `HEAD@{1}` and other braces without a comma or `..` stay allowed. Amended after a security review of the implementation: a nested brace (`{@{0},--output=p}`) slipped past the first pattern, so the rule is now that every `{` must open a git ref form `@{…}` whose contents hold no `{`, `,` or `..`; and `#` is read as an ordinary character, as bash reads it mid-word, so `git status -- x#y; touch p` no longer hides its second command from the hook. A second review found that the shared tokenizer's new reading of `#` regressed the commit, merge, archive, branch and scaffold gates (a trailing `# --help` made `git commit -m x # --help` unmatched), so the gate matchers cut each simple command at a word that begins with `#`, as bash and `main` do, while the reviewer keeps judging every word.
 - **No `.` or `..` in the lane path.** The lane prefix is denied when its path has a `.` or `..` component. A `git worktree list --porcelain` entry marked `prunable` or `bare` is no longer a worktree the reviewer may enter.
 - **The denial names the new limits.** The hook's stderr adds "no $ expansion except ${CLAUDE_PLUGIN_ROOT}/bin/gates, no {a,b} brace list, no . or .. component in the cd path".
 - **Git paths are read NUL-separated.** `bin/gates` reads with `-z` and splits on NUL in the off-branch held-test check, the working set (`gates surfaces`, `gates rules`, `unit` scoping), the merge-base diff (the change-level set `live-check` selects on), the staged diff (`ci` scoping) and the merged diff (`confirm` scoping). Every other `--name-only`, `--name-status`, `ls-files` and `ls-tree` reader is left as it is, for the reasons the design's audit records.
@@ -29,15 +29,16 @@ None.
 
 - `review-provenance`: three added requirements, that a reviewer command carries no shell expansion, that a `#` in it hides nothing, and that a lane path has no dot component and names a live, non-bare worktree.
 - `plan-preflight`: an added requirement, that the off-branch held-test refusal holds whatever characters a held path contains.
+- `loop-enforcement`: an added requirement, that a comment in a gated command never feeds the matcher's help-drop or flag parsing.
 - `gate-binding`: an added requirement, that the changed-file sets that select surfaces and scope gates name every path exactly as git stores it.
 
 ## Impact
 
-- `hooks/_gate_match.py`: `reviewer_command_allowed` and `_is_worktree_of`.
+- `hooks/_gate_match.py`: `reviewer_command_allowed`, `_is_worktree_of`, and `match()` with a new `_drop_comment_words` helper (D9).
 - `hooks/gate-reviewer-bash.sh`: the denial message.
 - `bin/gates`: a new `_nul_paths` helper; `_tests_check`, `_working_set_files`, `_merge_base_diff`, `_staged_diff_paths`, `_merged_diff_for_confirm`.
-- `hooks/_gate_match.py`'s shared tokenizer `_split_segment` also reads `#` as an ordinary character (D8), so every gate matcher built on it does too.
-- Tests: a shared helper `tests/_reviewer_hook.py`; new `tests/test_reviewer_shell_expansion.py`, `tests/test_reviewer_lane_paths.py`, `tests/test_held_path_quoting.py`, `tests/test_changed_paths_quoting.py`, `tests/test_reviewer_comment_char.py`. Task 1.5 rewrites `tests/test_reviewer_shell_expansion.py` (added by task 1.1) to add the nested-brace cases; no test that predates this change is rewritten.
+- `hooks/_gate_match.py`'s shared tokenizer `_split_segment` also reads `#` as an ordinary character (D8), so every gate matcher built on it does too; amended (D9) so the gate matchers still read a word that begins with `#` as the end of its simple command, as `main` did, and a trailing comment never feeds their help-drop or flag parsing.
+- Tests: a shared helper `tests/_reviewer_hook.py`; new `tests/test_reviewer_shell_expansion.py`, `tests/test_reviewer_lane_paths.py`, `tests/test_held_path_quoting.py`, `tests/test_changed_paths_quoting.py`, `tests/test_reviewer_comment_char.py`, `tests/test_gate_match_comments.py`. Task 1.5 rewrites `tests/test_reviewer_shell_expansion.py` (added by task 1.1) to add the nested-brace cases; no test that predates this change is rewritten.
 - README.md, SETUP.md, AUTOMATION.md.
 - No `gates` subcommand, flag, manifest key, ledger field or exit code changes; `tests/contract.json` is unaffected.
 - Fixes #398, #399, #400.
