@@ -552,6 +552,21 @@ def _fallback_match(kind: str, command: str) -> dict:
     return result
 
 
+def _drop_comment_words(commands: list[list[str]]) -> list[list[str]]:
+    """Each simple command cut at its first word that begins with `#`, as bash
+    reads a comment, and the commands left empty dropped (harden-review-locks D9).
+    The reviewer never calls this: it judges every word (D8)."""
+    kept: list[list[str]] = []
+    for c in commands:
+        for i, tok in enumerate(c):
+            if tok.startswith("#"):
+                c = c[:i]
+                break
+        if c:
+            kept.append(c)
+    return kept
+
+
 def match(kind: str, command: str) -> dict:
     """Does `command` contain a `kind` invocation in command position, and
     what are its arguments? Returns a dict with at least `matched` (0 or 1)
@@ -563,6 +578,7 @@ def match(kind: str, command: str) -> dict:
         return _fallback_match(kind, "\n".join(_heredoc_segments(command)))
     # hook-correctness D1: a help request (`--help`/`-h`) is never the
     # guarded act -- drop those simple commands before matching.
+    commands = _drop_comment_words(commands)
     commands = [c for c in commands if not _HELP_FLAGS.intersection(c)]
 
     if kind == "git-commit":
