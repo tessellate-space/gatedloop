@@ -36,22 +36,6 @@ The reviewer hook SHALL deny a `convention-review` agent's command when any of i
 - **WHEN** the `tdd-implementer` agent runs `git diff --ou${x}tput=/tmp/p`
 - **THEN** this hook does not deny it
 
-### Requirement: A `#` in a reviewer command hides nothing
-
-The reviewer hook SHALL read a `#` as an ordinary character of the word it is in, as bash does mid-word, so no text after a `#` is hidden from the judgement. A word that starts with `#` SHALL be judged as a word, which errs toward denial.
-
-#### Scenario: A `#` mid-word hides nothing
-- **WHEN** the `convention-review` agent runs `git status -- x#y; touch pwned`, `git log -1 x# --output=/tmp/p`, `git diff x#${y}` or `git status # ; touch pwned`
-- **THEN** the call is denied
-
-#### Scenario: A leading comment word smuggles nothing
-- **WHEN** the `convention-review` agent runs `# x; touch pwned`, `#; touch pwned` or `# git diff`
-- **THEN** the call is denied
-
-#### Scenario: A `#` in an allowed read is still allowed
-- **WHEN** the `convention-review` agent runs `git log --grep=#412 -1` or `git diff -- 'docs/a#b.md'`
-- **THEN** the call proceeds
-
 ### Requirement: A lane path has no dot component and names a live worktree
 
 The reviewer hook SHALL deny a lane prefix `cd <path> && ` whose `<path>` has a `.` or `..` component, and SHALL NOT count an entry of `git worktree list --porcelain` marked `prunable` or `bare` as a worktree the prefix may name. The denial SHALL say the `cd` path takes no `.` or `..` component.
