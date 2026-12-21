@@ -107,9 +107,45 @@ Hook tests send `hooks/gate-reviewer-bash.sh` a `PreToolUse` payload on stdin wi
 
 `_split_segment` is shared by every gate matcher (commit, merge, archive, scaffold), so they read `#` the same way: a commented-out command's words become visible to them, which errs toward matching, the safe direction for a gate. Their existing tests pass unchanged. Alternative rejected: a reviewer-only tokenizer. Two lexers that disagree about `#` would be the same defect one layer down.
 
+**Superseded in part by D9.** The claim that the gate matchers only err toward matching was wrong: a word after a comment also feeds their help-drop and their flag and ref parsing, which errs toward *not* matching (`git commit -m x # --help` is dropped as a help request). D9 restores the matchers' reading of a comment; the tokenizer itself stays as D8 sets it.
+
+### D9. A comment word ends the simple command for the gate matchers
+
+D8's tokenizer is right for the reviewer and wrong for the gate matchers that share it. With `#` an ordinary character, the words of a trailing comment reach `match()`: its help-drop discards a simple command holding `--help` or `-h` anywhere, and its flag and ref parsers read every word. On the implementation branch after task 1.6 these are unmatched, so the hook lets them through, while `main` matches them as bash runs them: `git commit -m x # --help`, `git merge x # -h`, `openspec archive foo # --help`, `git checkout -b foo # -h`, `openspec new change foo # --help`. `git merge # --abort` is read with the ref `#` (bash runs `git merge` with no ref), and `git merge x # --abort` as a sequencer step with no ref (bash merges `x`).
+
+The fix lives in `match()` alone, never in the shared tokenizer, so the reviewer keeps D8 exactly. Add to `hooks/_gate_match.py`, directly above `def match(`:
+
+```python
+def _drop_comment_words(commands: list[list[str]]) -> list[list[str]]:
+    """Each simple command cut at its first word that begins with `#`, as bash
+    reads a comment, and the commands left empty dropped (harden-review-locks D9).
+    The reviewer never calls this: it judges every word (D8)."""
+    kept: list[list[str]] = []
+    for c in commands:
+        for i, tok in enumerate(c):
+            if tok.startswith("#"):
+                c = c[:i]
+                break
+        if c:
+            kept.append(c)
+    return kept
+```
+
+In `match()`, call it on the result of `_split_simple_commands` before the help-drop, so `commands = _drop_comment_words(commands)` is the line directly above `commands = [c for c in commands if not _HELP_FLAGS.intersection(c)]`. The fallback path (`_fallback_match`, taken when tokenizing fails) is unchanged.
+
+What it does, case by case:
+
+- A word that begins with `#` (`#`, `#x`) is a comment, as bash reads an unquoted `#` at the start of a word; it and every later word of that simple command are dropped. The five commands above match with the same extras as on `main`; `git merge # --abort` is a merge whose ref cannot be parsed (`ref_parse: failed`), and `git merge x # --abort` merges `x`, both as on `main`.
+- A `#` inside a word is ordinary, as in bash and as D8 made it: `git checkout -b foo#bar` names the branch `foo#bar` (on `main`, `foo`).
+- The cut stops at the end of the simple command. Bash's comment runs to the end of the line, so `git status # ; git commit -m y` runs no commit, but the matcher still sees `git commit -m y` and matches it. That errs toward matching, the safe direction for a gate; `main` did not match it.
+- The tokenizer has dropped quotes by now, so a quoted word that begins with `#` (`git commit -m '#412 fix'`) is cut too. Cutting removes words: for commit and scaffold the guarded words come first and still match; a branch or change name beginning with `#` is never a change directory, so `check-implement` and the archive gate lose nothing they act on; a merge ref beginning with `#` becomes an unparsed ref, which the merge hook already refuses. And a `--help` after such a word no longer drops the command, so the error is again toward matching.
+
+Alternative rejected: a quote-aware scan of the raw text for comment starts. It would tell `'#x'` from `#x`, but it is a second shell parser (D1's objection), and the token rule errs only toward matching.
+
 ## Risks / Trade-offs
 
 - [A reviewer prompt that passes a literal `$`] → none of the shipped prompts do (the shim spelling is the exception); a denied reviewer command ends with no verdict, which the loop already handles.
 - [The brace pattern denies a quoted `'{a,b}'`] → errs toward denial, by D2; no reviewer read needs one.
 - [`-z` and a non-UTF-8 locale] → the 3.15 floor runs in UTF-8 mode unless an adopter forces it off; the same decoding already applies to every other git read in the shim.
 - [Collision with `reviewer-lane-cwd`'s unarchived delta] → this change only ADDS requirements to `review-provenance`.
+- [A quoted word beginning with `#` in a gated command] → D9 cuts it as a comment; every matcher then errs toward matching or toward an unparsed ref, which the hooks already refuse.
