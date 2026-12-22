@@ -174,9 +174,11 @@ openspec-sync-specs   → push edited specs back                 ┘ copy of the
 - `agents/convention-review.md` (Sonnet, read-only) is deliberately cheap: diff →
   `gates rules` → read only those rules → judge. Under ~10 tool calls; every
   finding cites its rule-id. It starts without `CLAUDE.md` (`omitClaudeMd`),
-  `hooks/gate-reviewer-bash.sh` holds its Bash to a read-only allowlist, and a
-  `SubagentStop` hook records its provenance, so each `review` row says `via: subagent`
-  or `via: inline`.
+  `hooks/gate-reviewer-bash.sh` holds its Bash to a read-only allowlist (with a
+  `cd <absolute worktree path> && ` prefix only into the lane its brief names as
+  `lane: <path>`), and a `SubagentStop` hook records its provenance, so each `review`
+  row says `via: subagent` or `via: inline`; the hook reads the verdict from the
+  reviewer's hand-back message when the host returns its reply through one.
 - `skills/verify/SKILL.md` is the pre-archive gate: spec `#### Scenario:` →
   acceptance coverage, then `gates run verify`. It reports; it never fixes.
 - `hooks/session-brief.sh` + `hooks/_session_brief.py` inject a tailored menu at
@@ -261,8 +263,15 @@ it reads back (which is why the contract is an exit code and nothing else), and 
 
 ## In-flight work
 
-`openspec list --json` is the source; this list is a snapshot from 0.15.0. No change is
-in flight. When one is, read its `design.md` before touching the area it covers.
+`openspec list --json` is the source; this list is a snapshot from 0.16.0. Read a
+change's `design.md` before touching the area it covers.
+
+- **`sync-attempt-charging`** — a gate run on a pure sync of the merge target into a
+  change branch is not charged to the started task's attempt budget, and `gates sync
+  accept-red` records a known red so that sync, and only it, can commit (#367, #370).
+- **`harden-review-locks`** — the reviewer's Bash hook, its lane prefix and the
+  off-branch held-test check judge a command or path as bash and git see it, so
+  expansion, symlinks and quoted paths cannot walk around them (#398, #399, #400).
 
 Ideas that pass the rejection test but aren't scheduled live in `docs/candidates.md`.
 
