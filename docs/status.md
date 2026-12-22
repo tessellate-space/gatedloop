@@ -40,7 +40,10 @@ mostly one host: Claude Code, locally and on the web.
 | A surface's own `confirm` (`surfaces[].gates.confirm`) | not yet | new in 0.14.0, opt-in; covered by the `unittest` suite only, and this repository declares no `confirm` |
 | A commit after the final gates (`loop.stale-markers`, `gates ledger ack-stale`) | not yet | new in 0.15.0, opt-in to refuse; both modes and the acknowledgement are covered by the `unittest` suite only |
 | The Python launcher (`GATEDLOOP_PYTHON`, exit 78, `gates doctor`'s `python` row) | lightly | new in 0.15.0; ci runs the shim through it on Ubuntu and macOS, and the launcher's search and its exit 78 are covered by the `unittest` suite |
-| The bundled YAML parser (`vendor/pyyaml`, PyYAML 6.0.4) | yes | new in the next release; the `unittest` suite pins its files, its version and its isolation from a system `yaml` |
+| The bundled YAML parser (`vendor/pyyaml`, PyYAML 6.0.4) | yes | new in 0.16.0; the `unittest` suite pins its files, its version and its isolation from a system `yaml` |
+| A merge squash carrying its own change's held tests (`merge-carries-authored`) | not yet | new in 0.16.0; the `unittest` suite runs a full `gates merge` as an agent with the commit check on, but no merge in this repository has run it, since sessions here ran 0.15.0 |
+| The reviewer reading a named lane (`lane: <path>`, the `cd <worktree> && ` prefix) | not yet | new in 0.16.0; the hook reaches a session only on an installed 0.16.0, so it is covered by the `unittest` suite only |
+| Upstream steps resolved by skill name (`gates openspec steps`, `gates doctor`'s `openspec-skills` row) | lightly | new in 0.16.0; ci runs one leg on OpenSpec 2.4.1 and the suite builds the 1.x and 2.x layouts by hand; this repository still runs OpenSpec 1.x project files |
 | The READY report's gate block (`gates ledger record-ready`) | lightly | this repository's own changes since `loop-hardening` |
 | `/gatedloop:feedback` | barely | built for reports that never came |
 
@@ -272,7 +275,7 @@ its approval attested.
 
 ### Python 3.13 or later, found before any Python runs — *shipped*
 
-Since 0.15.0 (`python-floor`) the shim needs Python 3.15 or later. The next release (`python-floor-313`) lowered that to 3.13, because a fresh 3.15 rarely has PyYAML. `bin/gates` starts with
+Since 0.16.0 (`python-floor-313`) the shim needs Python 3.13 or later. 0.15.0 (`python-floor`) had set the floor at 3.15; 0.16.0 lowered it, because 3.13 is the newest minor that is widely installed. `bin/gates` starts with
 a `sh` launcher that looks for one (`GATEDLOOP_PYTHON`, then `python3.13` or a newer minor
 on `PATH`, then `python3` when it is new enough, then one `uv` manages) and, when it finds
 none, prints what it needs and how to get one and exits `78`. macOS's `/usr/bin/python3`

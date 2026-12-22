@@ -26,5 +26,5 @@ is governed by `vendored-verbatim`: never edit one. `SHA256SUMS` lists their dig
 3. Copy `lib/yaml/*.py` except `cyaml.py` into `vendor/pyyaml/yaml/`, and `LICENSE` to `vendor/pyyaml/LICENSE`, unmodified.
 4. In `vendor/pyyaml/`, run `shasum -a 256 LICENSE yaml/*.py > SHA256SUMS`.
 5. Update `BUNDLED_YAML_VERSION` in `bin/gates`, the pinned digests in `tests/test_bundled_yaml.py`, and this file.
-6. Regenerate the contract: `python3.15 tests/test_contract.py --write`.
+6. Regenerate the contract: `python3.13 tests/test_contract.py --write`.
 7. Run `gates run ci`. The release then carries a `### Breaking` entry for the bump.
