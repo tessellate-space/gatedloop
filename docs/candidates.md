@@ -632,3 +632,13 @@ first reported heuristic miss.
 **Against the rejection test.** Gets a team running faster, with one layout to explain.
 
 **Why not now.** Raising the minimum would make each 1.x adopter run `openspec update`, which deletes their tracked `.claude/commands/opsx/`, as a condition of upgrading (`openspec-2-compat` D1). Promote when the maintainer's checkout and lanes have moved to 2.x and one release has announced it, as the Python floor's notice rule in `docs/stability.md` does.
+
+## Refuse a full handoff that leaves any open task uncovered
+
+**What.** A full handoff refuses any unchecked task, gate-tagged or untagged, that holds neither tests nor a reason, as the commit check does at that task.
+
+**Why it is a good fit.** It catches the rest of the `missing-oracle` halts #423 describes at authoring time.
+
+**Against the rejection test.** Authors nothing, names no stack command, makes a stated guarantee enforceable.
+
+**Why not now.** An untagged task's kind is the author's to choose, and an inline author hands off per task, so the rule needs its own design; `handoff-none-reason` covered the tags whose content the plan fixes.
