@@ -7375,6 +7375,25 @@ def _remove_kept_holding(root: Path, change: str, task: str, area: Path,
     )
 
 
+def _no_reason_sentence(task: str) -> str:
+    return (f"task {task}: the handoff has neither tests nor a "
+            f"{NO_TESTS_FILE} reason for it")
+
+
+def _reasonless_tasks(root: Path, change: str, held_tests: dict,
+                      reasons: dict) -> list[tuple[str, dict]]:
+    """Open tasks the plan tags `none` or `preserve` that hold neither tests
+    nor a reason, in `tasks.md` order."""
+    tasks_md = root / "openspec" / "changes" / change / "tasks.md"
+    if not tasks_md.is_file():
+        return []
+    text = tasks_md.read_text()
+    checked = _checked_task_ids(text)
+    return [(t, o) for t, _body, o in _task_lines_text(text)
+            if o is not None and (o["gate"] is None or o.get("preserve"))
+            and t not in checked and t not in held_tests and t not in reasons]
+
+
 def _tests_handoff(m: dict, root: Path, args) -> int:
     change = args.change
     only = getattr(args, "task", None)
@@ -7427,6 +7446,18 @@ def _tests_handoff(m: dict, root: Path, args) -> int:
             "tags, which only an amended, re-approved plan changes:\n  - "
             + "\n  - ".join(contradictions) + "\n"
         )
+
+    if only is None:
+        found = _reasonless_tasks(root, change, held_tests, reasons)
+        if found:
+            return _tests_refuse(
+                f"refusing the full handoff for '{change}' — the plan says these tasks "
+                f"place no tests, so each holds its {NO_TESTS_FILE} reason:\n  - "
+                + "\n  - ".join(
+                    f"{_no_reason_sentence(t)} — it is tagged [oracle: {_oracle_label(o)}]; "
+                    f"write its one-line reason to {where}/{t}/{NO_TESTS_FILE}"
+                    for t, o in found) + "\n"
+            )
 
     rows = _read_ledger_rows(root, change)
     kept_before: set[str] = set()
@@ -8472,8 +8503,8 @@ def _lock_problems(root: Path, change: str, rows: list[dict], state: dict,
             )
         elif current not in state["no_behaviour"]:
             problems.append(
-                f"task {current}: the handoff has neither tests nor a "
-                f"{NO_TESTS_FILE} reason for it, and only the author may cover a "
+                _no_reason_sentence(current)
+                + f", and only the author may cover a "
                 f"task — re-dispatch the author, then `gates tests handoff "
                 f"{change} --task {current}`"
             )

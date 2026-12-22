@@ -17,7 +17,12 @@ with no index entry outside the state directory marked assume-unchanged or
 skip-worktree; and with nothing unstaged and nothing untracked outside the state
 directory except the started task's placed tests whose content is the content their
 placement recorded, untracked files being judged against the tree's `.gitignore` files
-only. A run SHALL be a sync's run only if the sync is still pure, on the same incoming
+only; with no untracked `.gitignore` outside the state directory that ignores itself,
+whatever the case of its name or the bytes of its path; with no non-empty
+`info/attributes` file and no `filter.*` key in the repository's or the command's git
+configuration; and judged with git's filesystem monitor off and its full stat checks on.
+A path git cannot decode as UTF-8 SHALL be judged like any other, never end the check.
+A run SHALL be a sync's run only if the sync is still pure, on the same incoming
 commit, after the gate ran; otherwise its row SHALL record the task the run would have
 belonged to without the sync, and no `sync`. Every other `unit` or `ci` row written on a
 pure sync SHALL record the incoming commit as its `sync`. A run given `--task` SHALL belong to that task
@@ -149,6 +154,35 @@ whether or not it is checked, and whether or not a sync is open.
   the repository's `info/exclude`, or an untracked `.gitignore` ignores itself
 - **THEN** a plain `gates run unit` belongs to the started task and its row records no
   `sync`
+
+#### Scenario: A quoted or differently cased self-ignoring `.gitignore` keeps the run the task's
+
+- **WHEN** a pure sync is open and an untracked `café/.gitignore`, `a"b/.gitignore` or
+  `sub/.GITIGNORE` containing `*` sits beside an untracked file in its directory
+- **THEN** a plain `gates run unit` belongs to the started task and its row records no
+  `sync` (`sub/.GITIGNORE` on a case-insensitive filesystem and a case-sensitive one alike)
+
+#### Scenario: Repository-local git state does not hide an edit
+
+- **WHEN** a pure sync is open and a tracked project file is edited while the lane's
+  config sets `core.fsmonitor` and the entry is marked fsmonitor-valid, or while
+  `core.trustctime` is `false` and the edit keeps the size and restores the mtime, or the
+  lane has a non-empty `info/attributes`, or a `filter.*` key in its local config
+- **THEN** a plain `gates run unit` belongs to the started task and its row records no
+  `sync`; a `filter.*` key only in the user's global config leaves the sync pure
+
+#### Scenario: A non-UTF-8 staged path is judged, not fatal
+
+- **WHEN** a pure sync is open and a project file whose path is not valid UTF-8 is staged
+- **THEN** a plain `gates run unit` runs, exits with the gate's status, and its row
+  records the started task and no `sync`
+
+#### Scenario: A gate's cache under a committed ignore rule leaves the sync pure
+
+- **WHEN** a pure sync brings a `.gitignore` naming `cache/`, and the `unit` gate's run
+  writes `cache/.gitignore` containing `*` and a file beside it
+- **THEN** that run and the next plain `gates run unit` record no task and the incoming
+  commit as `sync`
 
 #### Scenario: A file a tree's ignore rule covers leaves the sync pure
 

@@ -103,6 +103,8 @@ Hook tests send `hooks/gate-reviewer-bash.sh` a `PreToolUse` payload on stdin wi
 
 ### D8. `#` is an ordinary character to the tokenizer
 
+**Superseded by D10.** Task 1.6 implemented this decision; task 4.1 removes it. The text below is kept as the record of what was decided and why it was reversed.
+
 `shlex` starts a comment at `#` anywhere it reads one; bash only at the start of a word. So `git status -- x#y; touch pwned` lexes as `git status -- x` and is allowed, while bash runs `touch pwned`; `git log -1 x# --output=/tmp/p` hides a forbidden flag and `git diff x#${y}` a `$`. Set `lexer.commenters = ""` on every `shlex` lexer in `hooks/_gate_match.py`, which are three: `_split_segment` (behind `_split_simple_commands`), `_lexer_tokens`, and the redirection scan at the top of `reviewer_command_allowed`. A `#` is then part of the word it is in. A `#` that starts a word (a real bash comment) becomes a word of its own: a command that starts with it has program `#` and is denied, and one after an allowed read (`git status # ; touch pwned`) is judged on every word after it, so it errs toward denial. Bash would not run those words; the reviewer has no reason to write a comment.
 
 `_split_segment` is shared by every gate matcher (commit, merge, archive, scaffold), so they read `#` the same way: a commented-out command's words become visible to them, which errs toward matching, the safe direction for a gate. Their existing tests pass unchanged. Alternative rejected: a reviewer-only tokenizer. Two lexers that disagree about `#` would be the same defect one layer down.
@@ -110,6 +112,8 @@ Hook tests send `hooks/gate-reviewer-bash.sh` a `PreToolUse` payload on stdin wi
 **Superseded in part by D9.** The claim that the gate matchers only err toward matching was wrong: a word after a comment also feeds their help-drop and their flag and ref parsing, which errs toward *not* matching (`git commit -m x # --help` is dropped as a help request). D9 restores the matchers' reading of a comment; the tokenizer itself stays as D8 sets it.
 
 ### D9. A comment word ends the simple command for the gate matchers
+
+**Superseded by D10.** Task 3.1 implemented this decision; task 4.1 removes it. The text below is kept as the record.
 
 D8's tokenizer is right for the reviewer and wrong for the gate matchers that share it. With `#` an ordinary character, the words of a trailing comment reach `match()`: its help-drop discards a simple command holding `--help` or `-h` anywhere, and its flag and ref parsers read every word. On the implementation branch after task 1.6 these are unmatched, so the hook lets them through, while `main` matches them as bash runs them: `git commit -m x # --help`, `git merge x # -h`, `openspec archive foo # --help`, `git checkout -b foo # -h`, `openspec new change foo # --help`. `git merge # --abort` is read with the ref `#` (bash runs `git merge` with no ref), and `git merge x # --abort` as a sequencer step with no ref (bash merges `x`).
 
@@ -142,10 +146,25 @@ What it does, case by case:
 
 Alternative rejected: a quote-aware scan of the raw text for comment starts. It would tell `'#x'` from `#x`, but it is a second shell parser (D1's objection), and the token rule errs only toward matching.
 
+### D10. The shared tokenizer returns to `main`'s reading of `#` (supersedes D8 and D9)
+
+An independent differential review of the implementation branch against `origin/main` found that D8, even with D9's repair, makes the gate matchers (git-commit, git-merge, openspec-archive, implement-branch, openspec-scaffold) miss or misread commands `main` matches, in the safe-for-the-attacker direction:
+
+- `git -C /r commit -m x # it's done`: with `#` ordinary, the apostrophe in the comment opens an unterminated quote, the tokenizer raises, and `_fallback_match` does not match it. `main` matches it.
+- `git -C '#dir' commit -m x`: D9 cuts the quoted word `#dir` as a comment (quotes are gone by then), so the commit is unmatched. `main` matches it.
+- `git checkout '#x' -b foo`: cut the same way, unmatched. `main` matches it with the branch `foo`.
+- `git merge x '#x'`: cut to `git merge x`, read as a clean single ref `x`. `main` reads two refs and reports `ref_parse: failed`, which the merge hook refuses.
+
+D9's token rule cannot tell a quoted `#` from a comment, and D8's tokenizer cannot survive a quote inside a comment; fixing both is a quote-aware second shell parser, which D1 and D9 already rejected. So the tokenization returns exactly to `main`'s: the three `lexer.commenters = ""` lines task 1.6 added (in `_split_segment`, in `_lexer_tokens`, and in the redirection scan at the top of `reviewer_command_allowed`) are removed, and `_drop_comment_words` and its call in `match()` (task 3.1) are removed. `shlex`'s default comment handling then applies on every lexer in `hooks/_gate_match.py`, as on `main`: a `#` anywhere outside quotes starts a comment that runs to the end of the text.
+
+After task 4.1, `hooks/_gate_match.py` differs from `origin/main` only by tasks 1.1, 1.2 and 1.5 (`_brace_expandable`, the `$`/brace denial in `reviewer_command_allowed`, the lane path's dot components and `_is_worktree_of`'s entry scan). The gate matchers' results are `main`'s on every command; the rewritten `tests/test_gate_match_comments.py` pins that, with the expected values observed by loading `origin/main`'s `hooks/_gate_match.py` in-process and calling `match()`.
+
+The reviewer bypass D8 closed is reopened and accepted: see Risks. Alternative rejected: keeping D8 for the reviewer only, through a second lexer. D8 already rejected two lexers that disagree about `#`, and the reviewer's Bash access is itself being removed by `reviewer-without-bash`, which closes the whole family rather than one spelling of it.
+
 ## Risks / Trade-offs
 
 - [A reviewer prompt that passes a literal `$`] → none of the shipped prompts do (the shim spelling is the exception); a denied reviewer command ends with no verdict, which the loop already handles.
 - [The brace pattern denies a quoted `'{a,b}'`] → errs toward denial, by D2; no reviewer read needs one.
 - [`-z` and a non-UTF-8 locale] → the 3.15 floor runs in UTF-8 mode unless an adopter forces it off; the same decoding already applies to every other git read in the shim.
 - [Collision with `reviewer-lane-cwd`'s unarchived delta] → this change only ADDS requirements to `review-provenance`.
-- [A quoted word beginning with `#` in a gated command] → D9 cuts it as a comment; every matcher then errs toward matching or toward an unparsed ref, which the hooks already refuse.
+- [A `#` hides the rest of a reviewer command (accepted, D10)] → with `main`'s tokenizer, `shlex` reads a `#` mid-word as a comment where bash does not, so `git status -- x#y; touch pwned` is judged as `git status -- x` and allowed while bash runs `touch pwned`; `git log -1 x# --output=/tmp/p` hides a forbidden flag and `git diff x#${y}` a `$` the same way. This is open on `main` today and stays open after this change. It is one family of a general weakness, a hook that judges a command by re-parsing shell text, and the other families (any construct where `shlex` and bash disagree) remain too. The separate change `reviewer-without-bash` (planned for 0.17) removes Bash from the `convention-review` agent, which closes every such family at once; until it lands, the other locks (D1 to D4) still hold for every command whose text has no `#`.

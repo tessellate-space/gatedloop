@@ -72,6 +72,16 @@ Otherwise it SHALL refuse with exit 1, name the remedy and write no row.
   `export GIT_DIR=<lane git dir>; gates sync accept-red …`
 - **THEN** the `PreToolUse` hook denies the call before it runs, naming the variable
 
+#### Scenario: Other ways of setting git's variables or changing directory are denied
+
+- **WHEN** `loop.sync-red` is `agent` in the hook's working directory and an agent's
+  Bash tool call reaches `gates sync accept-red …` after `export GIT_DIR GIT_WORK_TREE;`,
+  `read -r GIT_DIR < f; export GIT_DIR;`, `printf -v GIT_DIR …`, `GIT_DIR+=…`,
+  `env -C <dir>`, `env --chdir=<dir>` or `pushd <dir> &&`
+- **THEN** the `PreToolUse` hook denies the call before it runs, naming the variable or
+  the directory change, and `env -u CLAUDECODE gates sync accept-red …` is still judged
+  by `loop.sync-red`
+
 #### Scenario: A forged merge head records nothing
 
 - **WHEN** the lane already contains the target's head, that head's SHA is written to
