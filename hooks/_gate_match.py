@@ -698,10 +698,32 @@ def _is_worktree_of(path: str, cwd: str) -> bool:
     if out.returncode != 0:
         return False
     want = os.path.realpath(path)
-    return any(
-        os.path.realpath(line[len("worktree "):]) == want
-        for line in out.stdout.splitlines() if line.startswith("worktree ")
-    )
+    for entry in out.stdout.split("\n\n"):
+        lines = entry.splitlines()
+        if "bare" in lines or "prunable" in lines \
+                or any(ln.startswith("prunable ") for ln in lines):
+            continue
+        for line in lines:
+            if line.startswith("worktree ") \
+                    and os.path.realpath(line[len("worktree "):]) == want:
+                return True
+    return False
+
+
+def _brace_expandable(word: str) -> bool:
+    """Whether bash could brace-expand `word`: any `{` that does not open a git
+    ref form `@{...}`, or an `@{...}` holding `{`, `,` or `..`
+    (harden-review-locks D2's amendment). A superset, so it errs toward denial."""
+    for i, c in enumerate(word):
+        if c != "{":
+            continue
+        if i == 0 or word[i - 1] != "@":
+            return True
+        end = word.find("}", i + 1)
+        inner = word[i + 1:] if end == -1 else word[i + 1:end]
+        if "{" in inner or "," in inner or ".." in inner:
+            return True
+    return False
 
 
 def _lexer_tokens(command: str) -> list[str]:
@@ -726,6 +748,13 @@ def reviewer_command_allowed(command: str, cwd: str = "") -> bool:
             return False
     except ValueError:
         return False
+    # Bash expands `$` and `{a,b}` after this parse, so a word carrying either
+    # is not the word the allowlist judged (harden-review-locks D1, D2).
+    for word in _lexer_tokens(command):
+        if word == "${CLAUDE_PLUGIN_ROOT}/bin/gates":
+            continue
+        if "$" in word or _brace_expandable(word):
+            return False
     simple = _split_simple_commands(command)
     if not simple:
         return False
@@ -734,7 +763,8 @@ def reviewer_command_allowed(command: str, cwd: str = "") -> bool:
         if len(tokens) < 3 or tokens[2] != "&&" or simple[0] != tokens[:2]:
             return False
         path = tokens[1]
-        if not path.startswith("/") or any(c in path for c in "$~*?["):
+        if not path.startswith("/") or any(c in path for c in "$~*?[") \
+                or "." in path.split("/") or ".." in path.split("/"):
             return False
         if not _is_worktree_of(path, cwd):
             return False
