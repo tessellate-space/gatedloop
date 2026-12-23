@@ -82,6 +82,16 @@ Otherwise it SHALL refuse with exit 1, name the remedy and write no row.
   the directory change, and `env -u CLAUDECODE gates sync accept-red …` is still judged
   by `loop.sync-red`
 
+#### Scenario: An `env` option's argument does not hide its directory change
+
+- **WHEN** `loop.sync-red` is `agent` in the hook's working directory and an agent's
+  Bash tool call reaches `gates sync accept-red …` through `env -u CLAUDECODE -C <dir>`,
+  `env -P /usr/bin -C <dir>`, `env -u CLAUDECODE --chdir=<dir>`, `env --ch=<dir>`,
+  `env -iC<dir>` or `env -S '<string>'`
+- **THEN** the `PreToolUse` hook denies the call before it runs, naming `env -C` or
+  `env -S`, and `env -uCLAUDECODE gates sync accept-red …` and
+  `env -u CLAUDECODE -i gates sync accept-red …` are still judged by `loop.sync-red`
+
 #### Scenario: A forged merge head records nothing
 
 - **WHEN** the lane already contains the target's head, that head's SHA is written to

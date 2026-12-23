@@ -232,6 +232,25 @@ D14's checks had four gaps, each reproduced on the lane:
 
 Nothing else in D13–D15 changes.
 
+### D18. The hook reads `env`'s option arguments, and the purity check reads filter keys record by record (amended after the section 6 review)
+
+Two defects in D16 and D17, each reproduced on the lane:
+
+- **`env`'s option arguments.** D16's scan of `env`'s options stopped at the first word not starting with `-`, so the argument of an option that takes one ended the scan before a later `-C`: `env -u CLAUDECODE -C <lane> gates sync accept-red …` and `env -P /usr/bin -C <dir> …` passed, and the hook judged the session's repository while the verb acted on the lane. It also read any single-dash word containing `C` as a chdir, so `env -uCLAUDECODE gates sync accept-red …` (unset `CLAUDECODE`, attached) was refused.
+- **A filter value with a blank line.** D17 read `git config --show-scope --get-regexp '^filter\.'` line by line and took each line's first field; a `filter.*` value in the user's config that spans lines (a `\n` in a quoted value) yields continuation lines, and a blank one raised `IndexError` in `_pure_sync_head`, an uncaught traceback in a gate the commit hook runs. A continuation line that is not blank was read as a scope other than `global` or `system`, so the same global filter made every sync impure.
+
+**`env`'s options, parsed.** `_unfollowed_chdir_word` walks the words after `env` (the simple command's first non-assignment word, as in D16) as both `env`s parse them, stopping at the first word that is not an option (`env` stops option parsing there on both): a lone `-` is `-i` and the walk goes on; `--` ends the options. The option set covered is the union of GNU coreutils `env` (`-0 -i -v`, `-u`/`--unset`, `-C`/`--chdir`, `-S`/`--split-string`, `-a`/`--argv0`, the `--…-signal` options, whose argument is only ever attached with `=`) and BSD/macOS `env` (`-0 -i -v`, `-u`, `-C`, `-P`, `-S`, and FreeBSD's `-L`/`-U`). The options that take an argument are `a C L P S U u`:
+
+- A single-dash cluster is read letter by letter. `C` raises `_UnfollowedChdir("env -C")`; `S` raises `_UnfollowedChdir("env -S")`; any other of `a L P U u` takes the rest of the cluster as its argument (`-uNAME`, `-P/usr/bin`), or, when it ends the cluster, the next word (`-u NAME`, `-iu NAME`), which the walk skips; `0 i v` take none. So `-uCLAUDECODE` is an unset, and `-iC<dir>` is a chdir.
+- A long option is matched by its name before any `=` as a non-empty prefix, as GNU's `getopt_long` accepts an unambiguous abbreviation: a prefix of `chdir` (`--chdir`, `--chdir=<dir>`, `--ch=<dir>`) raises `env -C`; a prefix of `split-string` raises `env -S`; a prefix of `unset` or `argv0` without `=` takes the next word, which the walk skips; any other long option takes none.
+- `-S` is refused wherever it appears among the options, without reading its string: it re-splits a command line (`env -S '-C <lane> gates …'`), which the matcher cannot follow statically. Its message is the `_UnfollowedChdir` message D16 gives, with the word `env -S`.
+
+A letter neither `env` knows makes both exit with an error before running the program, so the walk treats it as taking no argument. Treating a letter as argument-taking when one platform's `env` does not (`-a`, `-L`, `-U`, `-P` on GNU) can only skip a word the other platform reads as the program, after which the walk stops anyway: deny-biased at worst. A nested `env` (`env -u X env -C <dir> …`) is not followed, as D16 already does not follow a wrapper before `env`; that is the indirection residual D16 names.
+
+**Filter keys, read by record.** `_pure_sync_head` runs `git config -z --show-scope --get-regexp '^filter\.'` (git 2.53, checked: each record is `<scope>\0<key>\n<value>\0`, or `<scope>\0<key>\0` for a key with no value; a value may hold newlines, never a NUL). The output is split on NUL; it must end with a NUL and hold an even number of fields, each scope field non-empty with no newline and each key field starting `filter.`, or the sync is not pure (`None`). Otherwise the sync is not pure exactly when a record's scope is neither `global` nor `system`, as D17 says. Exit 1 (no key) is still pure and any other non-zero exit still not. A record that cannot be read never raises: the check returns `None`, and the run is the task's.
+
+Nothing else in D16 and D17 changes.
+
 ## Risks / Trade-offs
 
 - [A sync left open becomes a free retry loop] → Only while the working tree holds nothing but the sync's own result (D1); the moment task code is staged, unstaged or untracked, runs are the task's again.
@@ -249,6 +268,7 @@ Nothing else in D13–D15 changes.
 - [A gate's tool writes a self-ignoring cache directory (D17)] → The sync is impure from that run on, so its runs stay the task's, as in 0.15; a committed ignore rule naming the directory restores the exemption (SETUP.md).
 - [A filter defined in the repository's own config, such as a large-file filter installed with a local scope (D17)] → Every sync is impure, so its runs stay the task's; defining the filter in the user's config restores the exemption.
 - [Submodules (D14, D17)] → Not tested. A submodule's own working tree is not read: a submodule whose checked-out commit differs from the index shows in `git diff --name-only` and makes the sync impure, but `diff.ignoreSubmodules` or `submodule.<name>.ignore` set to `all` in the repository's config would hide that; edits inside a submodule never charge or spare a task of the superproject. Fail-open in that one case, deliberately not covered here.
+- [An `env` option only one platform knows is read as taking an argument (D18)] → It can only skip a word after which the walk stops; at worst a command is denied that would have been judged, and the agent drops the option or uses `cd <dir> &&`.
 - [`logs` on every `unit`/`ci`/`confirm` row grows the ledger] → One short path per run.
 
 ## Migration Plan
