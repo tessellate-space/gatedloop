@@ -20,7 +20,9 @@ placement recorded, untracked files being judged against the tree's `.gitignore`
 only; with no untracked `.gitignore` outside the state directory that ignores itself,
 whatever the case of its name or the bytes of its path; with no non-empty
 `info/attributes` file and no `filter.*` key in the repository's or the command's git
-configuration; and judged with git's filesystem monitor off and its full stat checks on.
+configuration, those keys being read record by record whatever their values hold and a
+listing that cannot be read making the sync not pure; and judged with git's filesystem
+monitor off and its full stat checks on.
 A path git cannot decode as UTF-8 SHALL be judged like any other, never end the check.
 A run SHALL be a sync's run only if the sync is still pure, on the same incoming
 commit, after the gate ran; otherwise its row SHALL record the task the run would have
@@ -170,6 +172,14 @@ whether or not it is checked, and whether or not a sync is open.
   lane has a non-empty `info/attributes`, or a `filter.*` key in its local config
 - **THEN** a plain `gates run unit` belongs to the started task and its row records no
   `sync`; a `filter.*` key only in the user's global config leaves the sync pure
+
+#### Scenario: A filter value spanning lines is read, not fatal
+
+- **WHEN** a pure sync is open and the user's global config holds a `filter.*` value
+  containing a blank line
+- **THEN** a plain `gates run unit` runs, exits with the gate's status, and its row
+  records no task and the incoming commit as its `sync`; the same value in the lane's
+  local config makes the row record the started task and no `sync`
 
 #### Scenario: A non-UTF-8 staged path is judged, not fatal
 
