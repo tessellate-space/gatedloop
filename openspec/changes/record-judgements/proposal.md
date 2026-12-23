@@ -41,6 +41,7 @@ None.
 - `review-provenance`: the provenance row and the review row carry each finding's rule-id, path and statement and the finding count, read by the host from the reviewer's reply; a `findings` verdict that cites no rule is recorded as uncited.
 - `plan-preflight`: `plan-review` rows carry the finding count and cited lens items; every loop ends with a row naming its outcome from a closed set; a row records the plan's pull request opening; an amendment may name the row that prompted it.
 - `escalation-record`: the shim appends a row when a blocking check refuses; a halt takes its cause from the refusal before it; the cause set gains `human-step` and `baseline-red`; an `ask` gains a closing row with its wait.
+- `merge-step`: a halted merge leaves the checkout as before except one appended `refusal` row in the change's ledger, written only when the checkout is on the change's branch.
 - `token-accounting`: a usage row recorded for a shipped subagent carries its role, and never counts toward the change's spend.
 - `gate-economics`: `gates stats` gains a view over these rows, with its `--json` shape and its data-quality disclosure.
 
