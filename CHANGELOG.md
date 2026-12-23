@@ -9,6 +9,32 @@ Sections from 0.5.0 on are drafted by `scripts/release cut` and edited before
 `scripts/release publish`. The three below were backfilled from their release
 commits (`2898ba5`, `9fe73de`, `7abcdb5`); only 0.4.0 is tagged.
 
+## 0.16.0 — 2026-12-23
+
+Headline: the fixes 0.15.0 needed. An agent can run `gates merge` again, every machine reads
+`.gates.yaml` with the same bundled parser, the Python floor drops to 3.13, OpenSpec 2.x is
+supported, and the convention reviewer can read any lane.
+
+- **merge-carries-authored**: `gates merge` (`local-squash-merge`) can land a change from an agent session again. During that change's own merge, the commit check lets through its `.gatedloop/authored/<change>/` files, only when each is identical to the copy on the change's branch; any other held path is still refused (#371).
+- **bundle-pyyaml**: `bin/gates` reads every YAML file with a pinned, pure-Python PyYAML 6.0.4 bundled under `vendor/pyyaml/`. The `_mini_yaml` fallback, which silently mis-parsed multi-line flow lists, zero-indented sequences, block scalars and more, is gone, so the same manifest means the same gates on every machine (#369).
+- **python-floor-313**: the Python floor is lowered from 3.15 to 3.13, the newest minor that is widely installed. Every interpreter that ran 0.15.0 still works. `docs/stability.md` now says how a floor is chosen, and that lowering one is not breaking.
+- **openspec-2-compat**: OpenSpec 1.14.3 to 2.4.1 is supported. gatedloop finds OpenSpec's steps by skill name (`openspec-propose`, `openspec-archive-change`, …), with `/opsx:*` as the 1.x fallback. The new `gates openspec steps` command, `gates doctor`, the session brief and `/gatedloop:gates-init` all use that lookup. An archive done with `mv` is now guarded too.
+- **reviewer-lane-cwd**: the `convention-review` agent can read the lane its brief names (`lane: <path>`), through a `cd <absolute worktree path> && ` prefix that the Bash hook allows only into a worktree of the same repository. Parallel lanes get real reviews (#368).
+- **review-verdict-handback**: on a host where a subagent replies through a hand-back tool call, the review provenance row reads the verdict from the hand-back. The implementer re-dispatches only when the reply it received has no verdict line (#366).
+- **handoff-none-reason**: a full `gates tests handoff`, and its `--dry-run`, refuse an open `[oracle: none]` or `preserve` task that holds no `NO-TESTS` reason. The test author finds out at handoff, not at the task's commit (#423).
+
+### Breaking
+
+- YAML parser changed from PyYAML when importable, otherwise _mini_yaml to PyYAML 6.0.4 (bundled): nothing to install, and a manifest that PyYAML read correctly reads the same. On a machine without PyYAML, a manifest that `_mini_yaml` mis-read is now read as written, so a gate or surface it used to drop may start running. Run `gates validate` and `gates surfaces` after upgrading to see what your manifest declares. Rolling back means installing 0.15.0.
+
+### Notes
+
+- Python floor lowered from 3.15 to 3.13 (not breaking: support widens).
+
+### Other changes
+
+- docs: reconcile for 0.16.0 (#435)
+
 ## 0.15.0 — 2026-12-14
 
 Headline: the "fix everything" release before 1.0. Gatedloop now needs Python 3.15 or later
