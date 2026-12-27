@@ -15,6 +15,15 @@ gatedloop does not author artifacts — OpenSpec does, through its own `openspec
    Supported: OpenSpec `1.14.3` to `2.4.1`, on macOS or Linux (Windows is not supported; the hooks are bash). [`docs/stability.md`](./docs/stability.md) declares the range, and `gates doctor` warns outside it. OpenSpec's npm install needs Node.js 22.12+ from 1.16; the standalone binary doesn't. `gates openspec steps` reports whether OpenSpec's five authoring steps resolve for Claude Code (exit 0 when they all do).
 
    Non-negotiable — the workflow is built around it. `openspec list --json` working proves the first half; `gates openspec steps` exiting 0 proves the second. Without the `--tools claude` half you get the CLI but no way to author a change, and the loop has nothing to consume. `/gatedloop:gates-init` checks both and offers to fix the second.
+   The loop needs four things from it:
+
+   | The loop uses | Without it |
+   |---|---|
+   | A task list (`tasks.md`, `- [ ]` checkboxes) | there is no unit of work to check or commit |
+   | Machine-readable status (`openspec status --json`) | a stopped run can't find where it left off |
+   | Spec scenarios (`specs/**/spec.md`) | tests and `verify` have nothing to check against |
+   | Change metadata (`.openspec.yaml`) | there is nowhere to record the approval |
+
 2. **A task runner** — any of `just` / `npm` / `make` / `cargo` / … You write the recipe bodies; gatedloop only calls their names.
 3. **Python 3.13+** for the `gates` shim; [How the shim finds its Python](#how-the-shim-finds-its-python) says where it looks. Python only: the plugin bundles its YAML parser (PyYAML 6.0.4, pure Python, nothing to install), and [How the shim reads YAML](#how-the-shim-reads-yaml) lists what that changes for a manifest written for a looser reader.
 
@@ -113,8 +122,13 @@ Adding gatedloop to an existing project with none of this yet — no OpenSpec, n
 2. `/gatedloop:gates-init` — detects your task runner from the repo layout, proposes gates + surfaces, offers to write a starter conventions doc, and asks you to confirm anything it can't infer. Writes `.gates.yaml`.
 3. `gates validate` — confirms the manifest itself is well-formed (`gates-init` already runs this before finishing, but it's yours to re-run any time you hand-edit).
 4. `gates run ci` — confirms whether the gate you just bound currently passes on this project's actual code. `gates-init` runs this once automatically and reports the result either way: **red here is not a setup failure** — a brownfield project commonly binds a gate it doesn't pass yet, and that gap is often exactly why you're adopting gatedloop. The point of this step is that you find out *now*, from onboarding, rather than from a confusing refusal the first time `/gatedloop:tdd-apply` tries to commit.
-5. `/openspec-propose <change>` (`/opsx:propose` on 1.x) — author your first change (OpenSpec's job: proposal, specs, design, tasks).
-6. `/gatedloop:tdd-apply` — run the gated loop over it.
+5. Commit and push `.gates.yaml` and `openspec/` to your main branch.
+6. `/openspec-propose <change>` (`/opsx:propose` on 1.x) — author your first change (OpenSpec's job: proposal, specs, design, tasks). `/gatedloop:propose <change>` does the same and also opens a pull request for the plan.
+7. Get the plan onto your main branch: merge its pull request, or, working alone, commit it there.
+8. Approve it with `gates approval attest <change>`, then **commit and push** what that writes. Use `--pr <n>` for a plan someone else approved in its pull request. Working alone, declare `approval: { plan: self }` and use `--merged <n>` or `--local` ("The declared approval policy" below). Until the approval is on the main branch, step 9 is refused; under the default `review` policy only the remote's copy counts.
+9. `/gatedloop:tdd-apply <change>` — run the gated loop over it. When every check passes it **merges and pushes on its own**, unless you declare `approval.acceptance` or pull-request mode.
+
+If you made the repository with `git init` rather than `git clone`, run `git remote set-head origin --auto` once. Without it gatedloop doesn't know your remote's main branch, and `gates merge` updates your local one without pushing.
 
 Steps 2–4 are what `/gatedloop:gates-init` does end to end; running it once takes you from step 1 to step 5's starting line.
 
@@ -1904,6 +1918,14 @@ The plugin was called Specloop until 0.7.0. `gates migrate-name` and `gates appr
 It exits 0 when nothing is left to migrate. Commit what it changed; the commit is planning- and ledger-grade. `gates doctor`'s `name` row warns while anything earlier remains. The adoption catalogue's recurring `rename` item offers the migration through `/gatedloop:upgrade` from 0.7.0.
 
 **The Claude Code side.** An existing `specloop@specloop` install keeps resolving the `specloop` entry of the marketplace it was added from, even after that marketplace's own name changed. Through 0.8.x that entry was a forwarder, which showed a notice at session start and answered each former `/specloop:*` command with the same notice. From 0.9.0 the entry and the forwarder are gone. Run `/plugin marketplace add tessellate-space/gatedloop`, then `/plugin install gatedloop@gatedloop`, then `/plugin uninstall specloop@specloop` and `/plugin marketplace remove specloop`. `gatedloop@gatedloop` resolves only once the new marketplace is added. The earlier repository, `tessellate-space/specloop`, is a private archive with no redirect.
+
+## Migrating from gatedloop's own authoring commands
+
+| Was | Now |
+|---|---|
+| `/gatedloop:explore` | `openspec-explore` (`/opsx:explore` on 1.x) |
+| `/gatedloop:propose` | the same name; OpenSpec now writes the plan and this command adds its pull request |
+| `/gatedloop:archive` | the same name; OpenSpec now archives and this command commits the move |
 
 ## Migrating from `harness`
 

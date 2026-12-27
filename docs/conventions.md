@@ -226,7 +226,7 @@ Ideas that pass the test but aren't scheduled belong in `docs/candidates.md`,
 with the reason for waiting recorded next to the reason for wanting them.
 
 **The four questions are instances of one.** Against the adoption ladder
-(README.md, "Where gatedloop sits"): **does it move an SDLC phase from `act`
+(each phase scored `none`, `advise`, `observe`, `act` or `close`): **does it move an SDLC phase from `act`
 to `close`, or move a team up a rung faster?** Authoring an artifact is real
 work, but it's a 0→3 move on the ladder — OpenSpec's, not gatedloop's. Naming
 a stack command is a binding, and the adopter's. The four questions stay
