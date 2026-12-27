@@ -302,7 +302,7 @@ reinstalling it. [`AGENT_INSTALL.md`](../AGENT_INSTALL.md) says the same.
 The plugin was renamed in 0.7.0, and the earlier names were read with a warning through
 0.8.x. From 0.9.0 nothing reads them: a project still holding the earlier state directory is refused
 by every command except `gates doctor` and `gates migrate-name`, which does the
-migration, and only `gatedloop/<gate>` statuses are posted. README's migration section
+migration, and only `gatedloop/<gate>` statuses are posted. SETUP.md's migration section
 has the steps. `gates migrate-name` is deprecated in 0.15.0 and removed in 1.0.0, with
 nothing replacing it, and so is `gates approval migrate`, which renames the 0.5.0
 approval keys.

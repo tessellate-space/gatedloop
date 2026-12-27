@@ -480,8 +480,8 @@ DOCS_EXEMPT = {
     ("gates subcommand", "ledger"): "`ledger record-merge` is run by the tdd-apply skill at merge",
     ("gates subcommand", "audit"): "run by the Stop hook and the merge gate (AUTOMATION.md, layer 3)",
     ("gates subcommand", "taint"): "`taint check` is read by the merge gate; `gates run ci` clears it",
-    ("command", "explore"): "retired; kept in README.md's migration table",
-    ("command", "harness-init"): "retired; kept in the README.md and SETUP.md migration tables",
+    ("command", "explore"): "retired; kept in SETUP.md's migration table",
+    ("command", "harness-init"): "retired; kept in SETUP.md's migration table",
 }
 
 _WORD = r"(?<![\w-]){}(?![\w-])"

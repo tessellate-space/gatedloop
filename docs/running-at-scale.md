@@ -126,7 +126,7 @@ permissions:
   pull-requests: write  # record job: open the follow-up PR
   statuses: write       # both jobs: post gatedloop/* statuses
 env:
-  GATEDLOOP_VERSION: v0.5.0   # the plugin version your project pins
+  GATEDLOOP_VERSION: v0.16.0  # the plugin version your project pins
   GH_TOKEN: ${{ github.token }}
 jobs:
   ci:
@@ -337,7 +337,7 @@ name: plan-check
 on:
   pull_request:
 env:
-  GATEDLOOP_VERSION: v0.5.0   # the plugin version your project pins
+  GATEDLOOP_VERSION: v0.16.0  # the plugin version your project pins
 jobs:
   plan-check:
     runs-on: ubuntu-latest

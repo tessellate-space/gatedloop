@@ -533,7 +533,7 @@ gates validate
     will refuse to commit until `ci` is green, and that this is expected
     and does not block finishing onboarding.
 - Print the final manifest and a short next-steps note:
-  > `.gates.yaml` is valid. Run OpenSpec's `openspec-propose` skill (`/openspec-propose`; `/opsx:propose` on 1.x) to author a change, then `/gatedloop:tdd-apply` to run the loop.
+  > `.gates.yaml` is valid. Run OpenSpec's `openspec-propose` skill (`/openspec-propose`; `/opsx:propose` on 1.x) to author a change. Get the plan onto your main branch, approve it with `gates approval attest <change>`, and commit and push the approval. Then run `/gatedloop:tdd-apply` to run the loop. It merges and pushes on its own when every check passes, unless `.gates.yaml` declares `approval.acceptance` or pull-request mode.
 
 ## Guardrails
 - Never invent a gate command that doesn't correspond to a real target — leave it as a `# TODO` for the user rather than a command that will fail at gate time.
